@@ -1,0 +1,92 @@
+#include "app.h"
+#include "dialogs.h"
+
+void Workbench::select(const string& id, const string& name, Json data) {
+    Json files = array;
+    if (name == "clear-range") {
+        if (!confirmRange(hwnd,data,english)) return result(id,nullptr);
+    } else if (name == "open-files" || name == "tool-path" || str(data,"type") == "import") {
+        files = pickOpen(hwnd,name,data,english);
+        if (files.empty()) return result(id,nullptr);
+    } else {
+        auto filename = name == "export" ? L"logcatch-page.log" :
+                        name == "favorites-share" ? L"logcatch-favorites.json" :
+                        name == "theme-share" ? L"logcatch-theme.json" :
+                        flag(data,"filtered") ? L"logcatch-matches-all.log" : L"logcatch-all.log";
+        auto path = pickSave(hwnd,filename);
+        if (path.empty()) return result(id,nullptr);
+        files.push_back(pathText(path));
+    }
+    control.post([this,id,name,data=std::move(data),files=std::move(files)]() mutable {
+        asyncDispatch(id,name,std::move(data),std::move(files));
+    });
+}
+
+// Source mutations are serialized. The two panels can find independently and export
+// from an immutable snapshot. Project cleanup waits for those snapshots to close.
+void Workbench::asyncDispatch(const string& id, const string& name, Json data, Json files) {
+    if (closing) return;
+    try {
+        if (name == "devices" || name == "processes" || name == "discover-tools") {
+            auto& s = settings.data;
+            Json config = {{"adb",s["adb"]},{"hdc",s["hdc"]},{"language",s["language"]}};
+            discovery.post([this,id,name,data=std::move(data),config]() mutable {
+                if (closing) return;
+                try {
+                    auto previous = config;
+                    auto value = devices.call(name,data,config);
+                    if (config != previous) control.post([this,previous,config] {
+                        Json changes = object;
+                        for (auto key : {"adb","hdc"})
+                            if (previous[key] != config[key] && settings.data[key] == previous[key])
+                                changes[key] = config[key];
+                        if (!changes.empty()) settings.save(changes);
+                    });
+                    result(id,std::move(value));
+                } catch (const std::exception& e) { failure(id,e); }
+            });
+            return;
+        }
+        if (name == "export-all" || name == "find-global") {
+            if (name == "export-all") {
+                checkTarget(wide(files[0].get<string>()));
+                data["destination"] = files[0];
+            }
+            auto& queue = name == "export-all" ? exports : str(data,"channel") == "hit" ? findHit : findAll;
+            queue.post([this,id,name,data=std::move(data),expected=engine.get()] {
+                try {
+                    std::shared_lock lock(lifetime);
+                    require(!closing && engine && engine.get() == expected,"text0246");
+                    result(id,engine->call(name,data));
+                } catch (const std::exception& e) { failure(id,e); }
+            });
+            return;
+        }
+        if (name == "clear-range" && flag(engine->call("stats"),"fileMode"))
+            throw std::runtime_error("text0199");
+        result(id,dispatch(name,data,files));
+    } catch (const std::exception& e) { failure(id,e); }
+}
+void Workbench::request(string id, string name, Json data) {
+    if (closing) return;
+    if (name == "update-cancel") {
+        updates.cancel();
+        return result(id,true);
+    }
+    if (name.starts_with("update-")) {
+        network.post([this,id,name,data=std::move(data)] {
+            if (closing) return;
+            try { result(id,updates.call(name,data.is_null() ? object : data,english)); }
+            catch (const std::exception& e) { failure(id,e); }
+        });
+    } else if (name == "open-files" || name == "tool-path" || name == "theme-share" || name == "favorites-share"
+               || name == "export" || name == "export-all" || name == "clear-range") {
+        dialogs.post([this,id,name,data=std::move(data)]() mutable {
+            if (closing) return;
+            try { select(id,name,std::move(data)); }
+            catch (const std::exception& e) { failure(id,e); }
+        });
+    } else {
+        control.post([this,id,name,data=std::move(data)]() mutable { asyncDispatch(id,name,std::move(data),array); });
+    }
+}

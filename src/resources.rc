@@ -1,0 +1,36 @@
+#pragma code_page(65001)
+#include <windows.h>
+1 ICON "ui/assets/logcatch.ico"
+101 RCDATA "ui/index.html"
+102 RCDATA "ui/index.en.html"
+103 RCDATA "ui/style.css"
+104 RCDATA "build/bridge.js"
+105 RCDATA "ui/theme-bootstrap.js"
+106 RCDATA "ui/theme-body.js"
+107 RCDATA "build/app.bundle.js"
+108 RCDATA "ui/assets/logcatch.svg"
+109 RCDATA "ui/assets/hmos.svg"
+110 RCDATA "ui/locales/zh-CN.json"
+111 RCDATA "ui/locales/en.json"
+112 RCDATA "build/licenses.txt"
+1 VERSIONINFO
+ FILEVERSION 1,18,11,0
+ PRODUCTVERSION 1,18,11,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo" BEGIN
+  BLOCK "040904b0" BEGIN
+    VALUE "CompanyName", "LogCatch contributors"
+    VALUE "FileDescription", "LogCatch Native"
+    VALUE "FileVersion", "1.18.11"
+    VALUE "InternalName", "LogCatchNative"
+    VALUE "OriginalFilename", "LogCatchNative.exe"
+    VALUE "ProductName", "LogCatch Native"
+    VALUE "ProductVersion", "1.18.11"
+  END
+ END
+ BLOCK "VarFileInfo" BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END

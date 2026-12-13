@@ -1,0 +1,184 @@
+<!-- 应用页面结构及启动资源，实际交互由分模块脚本初始化。 -->
+<!doctype html>
+<html lang="zh-CN" data-starting>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'"
+    />
+    <title>LogCatch</title>
+    <link rel="icon" href="assets/logcatch.svg" />
+    <script src="bridge.js"></script>
+    <script src="theme-bootstrap.js"></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <script src="theme-body.js"></script>
+    <header>
+      <div class="brand">
+        <img class="logo" src="assets/logcatch.svg" alt="LogCatch" /><strong>LogCatch</strong
+        ><span class="badge">DESKTOP</span>
+      </div>
+      <div class="header-right">
+        <span class="dot"></span> 本地设备日志工作台 <span class="version">v1.18.11</span>
+      </div>
+    </header>
+    <aside>
+      <div class="side-title">工作空间</div>
+      <div class="nav selected">▤ <span>实时日志</span><span class="nav-dot"></span></div>
+      <div class="side-title tools-title">设备工具</div>
+      <button id="adb" class="tool">⌘ <span>ADB 路径</span><small>↗</small></button
+      ><button id="hdc" class="tool">⌘ <span>HDC 路径</span><small>↗</small></button>
+      <div class="side-bottom">
+        <div class="small-title">存储策略</div>
+        <p>磁盘缓存 · 可配置采集上限</p>
+        <span>默认最长 2 小时 / 每项目 10 GiB<br />每页 200 行 · 增量读取</span>
+        <div class="storage-track"><i id="storage-fill"></i></div>
+        <small id="storage-text">0 MiB / 10 GiB</small>
+      </div>
+    </aside>
+    <main>
+      <section class="heading">
+        <div>
+          <div class="eyebrow">DEVICE LOG WORKBENCH</div>
+          <h1>让关键信息，浮出日志。</h1>
+          <p>实时捕获、关键词着色与双视图追踪。</p>
+        </div>
+        <button id="open-files" class="secondary">＋ 打开日志文件</button
+        ><button id="demo" class="secondary">▷ 体验演示</button>
+      </section>
+      <section class="connection">
+        <span class="label">设备</span
+        ><select id="devices">
+          <option value="">选择 Android / HarmonyOS NEXT 设备</option></select
+        ><button id="refresh" title="刷新设备">↻ 刷新</button
+        ><button id="start" class="primary">▶ 开始采集</button
+        ><button id="stop" disabled>■ 停止</button>
+        <div class="connection-status">
+          <span class="dot" id="live-dot"></span><span id="source">未连接</span>
+        </div>
+      </section>
+      <section class="filters">
+        <div class="search-line">
+          <span class="search-label">⌕ 关键词</span
+          ><input id="keyword" maxlength="200" placeholder="输入关键词，Enter搜索" />
+          <div class="control-group query-actions" role="group" aria-label="关键词操作">
+            <span class="control-group-caption">查询</span
+            ><input type="color" id="color" value="#ff0000" title="关键词颜色" /><button
+              id="apply"
+              class="primary"
+            >
+
+              搜索</button
+            ><button id="add" title="保留现有关键词并添加新条件">＋ 追加</button>
+          </div>
+          <div class="control-group match-options" role="group" aria-label="匹配条件">
+            <span class="control-group-caption">匹配</span
+            ><select id="mode">
+              <option value="any">OR</option>
+              <option value="all">AND</option></select
+            ><label><input type="checkbox" id="sensitive" /> 区分大小写</label
+            ><label title="RE2 正则，不能使用反向引用"
+              ><input type="checkbox" id="query-regex" /> 正则</label
+            ><label><input id="query-word" type="checkbox" />全词匹配</label
+            ><select id="query-level" aria-label="最低日志级别">
+              <option value="">全部级别</option>
+              <option value="V">V · Verbose+</option>
+              <option value="D">D · Debug+</option>
+              <option value="I">I · Info+</option>
+              <option value="W">W · Warn+</option>
+              <option value="E">E · Error+</option>
+              <option value="F">F · Fatal</option></select
+            ><button id="reset-rules">清除条件</button>
+          </div>
+          <span id="filter-state"></span>
+        </div>
+        <div id="rules"></div>
+      </section>
+      <div class="workspace-tools">
+        <div class="section-title">日志监视器 <span id="running-badge">IDLE</span></div>
+        <div class="workspace-actions">
+          <button id="fullscreen">⛶ 全屏日志</button>
+          <div class="control-group data-actions" role="group" aria-label="日志数据操作">
+            <span class="control-group-caption">数据</span
+            ><button id="pause">Ⅱ 暂停显示</button><button id="clear">清空缓存</button>
+          </div>
+        </div>
+      </div>
+      <section class="panels">
+        <article class="panel" id="all-panel">
+          <div class="panel-head">
+            <div>
+              <span class="panel-icon">≡</span><strong>全部日志</strong
+              ><span class="counter" id="all-count">0</span>
+            </div>
+            <label><input type="checkbox" id="all-follow" checked /> 跟随最新</label>
+          </div>
+          <div class="column-head" hidden aria-hidden="true"></div>
+          <div class="log-body" id="all-body"></div>
+          <footer>
+            <button id="all-prev">←</button><span id="all-page">1 / 1</span
+            ><button id="all-next">→</button><button id="all-last">最新页 ↓</button
+            ><button id="all-export" class="export">导出本页 ↗</button>
+          </footer>
+        </article>
+        <div class="bridge"><span>→</span><i></i><span class="bridge-label">MATCH</span></div>
+        <article class="panel filtered" id="hit-panel">
+          <div class="panel-head">
+            <div>
+              <span class="panel-icon">⌕</span><strong>命中结果</strong
+              ><span class="counter" id="hit-count">0</span>
+            </div>
+            <label><input type="checkbox" id="hit-follow" checked /> 跟随最新</label>
+          </div>
+          <div class="column-head" hidden aria-hidden="true"></div>
+          <div class="log-body" id="hit-body"></div>
+          <footer>
+            <button id="hit-prev">←</button><span id="hit-page">1 / 1</span
+            ><button id="hit-next">→</button><button id="hit-last">最新页 ↓</button
+            ><button id="hit-export" class="export">导出本页 ↗</button>
+          </footer>
+        </article>
+      </section>
+      <div id="notice" role="status">连接设备后开始采集，或点击「体验演示」查看效果。</div>
+    </main>
+    <div class="statusbar">
+      <span><i class="dot"></i><span id="status">就绪</span></span
+      ><span id="metrics">后台存储就绪</span
+      ><span
+        >UTF-8 <span class="separator">│</span> Native <span class="separator">│</span>
+        <span id="page-size-status">每页：全部 200 / 命中 200 行</span></span
+      >
+    </div>
+    <section id="favorites-panel" class="favorites-panel" aria-label="关键词收藏" hidden>
+      <div class="favorites-head">
+        <strong>★ 关键词收藏</strong><button id="favorites-close" title="关闭收藏">×</button>
+      </div>
+      <div class="favorite-save">
+        <input id="favorite-name" maxlength="80" placeholder="为当前查询取个名字" /><button
+          id="favorite-save"
+          class="primary"
+        >
+
+          收藏当前
+
+        </button>
+      </div>
+      <textarea
+        id="favorite-description"
+        maxlength="1000"
+        rows="1"
+        placeholder="描述（可选）：用途、场景、排查步骤…"
+        aria-label="收藏描述"
+      ></textarea
+      ><small>保存整组条件及颜色，也会包含输入框中尚未追加的关键词。</small
+      ><input id="favorite-search" placeholder="查找名称、关键词或描述…" aria-label="查找收藏" />
+      <div id="favorite-list"></div>
+      <div id="favorite-status" role="status"></div>
+    </section>
+    <script src="app.bundle.js"></script>
+  </body>
+</html>
+

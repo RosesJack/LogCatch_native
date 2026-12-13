@@ -1,0 +1,10 @@
+/build/
+/dist/
+*.obj
+*.pdb
+*.ilk
+*.res
+*.exp
+*.lib
+/node_modules/
+.vs/

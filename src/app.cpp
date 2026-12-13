@@ -1,0 +1,306 @@
+#include "app.h"
+#include "dialogs.h"
+#include <psapi.h>
+#include <shellapi.h>
+
+Json Workbench::bootstrap(bool loading) {
+    auto& s = settings.data;
+    return {{"language",s["language"]},{"theme",s["theme"]},{"loadingFiles",loading}};
+}
+Workbench::Workbench(HWND hwnd, const Launch& args, std::function<void(Json)> output)
+    : hwnd(hwnd), output(std::move(output)),
+      send([this](string event, Json value) {
+          if (closing) return;
+          bool changed = event == "query-state";
+          this->output({{"event",std::move(event)},{"value",std::move(value)}});
+          if (changed) this->output({{"event","changed"}});
+      }),
+      project(args), settings(args.root), english(settings.data["language"] == "en"),
+      devices(send,[this](std::vector<string> lines){engine->ingest(std::move(lines));}),
+      updates(args.root, hwnd, send) {
+    devices.language(english);
+    settings.data.update(normalizeQuery(project.meta.value("query", object)));
+    boot = bootstrap(!project.meta["files"].empty());
+    control.post([this] {
+        try { initEngine(); }
+        catch (const std::exception& e) { lastError = localize(english,e.what()); }
+    });
+}
+Workbench::~Workbench() {
+    closing = true;
+    updates.cancel();
+    dialogs.finish();
+    control.finish();
+    try { stop(); } catch (...) {}
+    if (engine) engine->cancel("all");
+    findAll.finish();
+    findHit.finish();
+    exports.finish();
+    discovery.finish();
+    network.finish();
+    engine.reset();
+}
+void Workbench::initEngine() {
+    engine = std::make_unique<Engine>(project.dir, send);
+    auto& s = settings.data;
+    engine->call("language",{{"language",s["language"]}});
+    if (s.contains("annotationDefault")) engine->call("annotation-default",s["annotationDefault"]);
+    engine->call("rules",normalizeQuery(s));
+    auto limits = pageLimits(engine->call("stats"));
+    for (auto key : {"all","hit"})
+        if (s["pageSizes"][key] > limits["max"]) s["pageSizes"][key] = limits["max"];
+}
+void Workbench::result(const string& id, Json value) {
+    if (id.empty() || closing) return;
+    Json message = object;
+    message["id"] = id;
+    message["value"] = std::move(value);
+    output(std::move(message));
+}
+void Workbench::failure(const string& id, const std::exception& e) {
+    auto error = localize(english, e.what());
+    if (!id.empty() && !closing) output({{"id",id},{"error",error.empty() ? "LogCatch" : error}});
+}
+void Workbench::stop() {
+    devices.stop();
+    if (started) {
+        project.meta["captureElapsed"] = baseElapsed + GetTickCount64() - started;
+        started = 0;
+        project.save();
+    }
+}
+string Workbench::limitReason() const {
+    auto& caps = settings.data.at("captureLimits");
+    auto elapsed = baseElapsed + (started ? GetTickCount64() - started : 0);
+    if (elapsed >= caps.value("hours",2.) * 3600000.) return localize(english,"text0088");
+    if (project.bytes() >= caps.value("gib",10.) * 1073741824.) return localize(english,"text0089");
+    return {};
+}
+void Workbench::timer() {
+    control.post([this] {
+        if (!started) return;
+        lastError = limitReason();
+        if (!lastError.empty() || !devices.running()) {
+            stop();
+            send("changed",nullptr);
+        } else if (GetTickCount64() - checkpoint >= 5000) {
+            checkpoint = GetTickCount64();
+            project.meta["captureElapsed"] = baseElapsed + checkpoint - started;
+            project.save();
+        }
+    });
+}
+Json Workbench::openFiles(const Json& paths) {
+    send("project-load", {{"loading",true}});
+    try {
+        require(paths.is_array() && !paths.empty(), "text0216");
+        require(paths.size() <= 1000, "text0217");
+        for (auto& path : paths)
+            require(path.is_string() && fs::is_regular_file(wide(path.get<string>())),
+                    localize(english,"text0143") + " " + dump(path));
+        stop();
+        lastError.clear();
+        auto response = engine->call("files", {{"paths",paths}});
+        project.meta["files"] = paths;
+        project.meta["source"] = localize(english,"text0167");
+        project.meta["cleared"] = false;
+        project.save();
+        return response;
+    } catch (const std::exception& e) {
+        lastError = localize(english,e.what());
+        send("project-load", {{"error",lastError}});
+        throw;
+    }
+}
+void Workbench::clearCurrent() {
+    stop();
+    if (engine) engine->cancel("all");
+    std::unique_lock lock(lifetime);
+    engine.reset();
+    try {
+        project.erase(project.id);
+        settings.data.update(normalizeQuery(object));
+        lastError.clear();
+    } catch (...) {
+        initEngine();
+        throw;
+    }
+    initEngine();
+    auto revision = engine->call("stats").at("revision");
+    send("annotations-changed",nullptr);
+    send("external-files-opened",{{"revision",revision},{"cleared",true}});
+    send("changed",nullptr);
+}
+
+void Workbench::checkTarget(const fs::path& path) {
+    auto p = fs::weakly_canonical(path);
+    auto same = [&](const fs::path& other) {
+        return !_wcsicmp(p.c_str(), fs::weakly_canonical(other).c_str()) ||
+               (fs::exists(p) && fs::exists(other) && fs::equivalent(p,other));
+    };
+    auto under = [&](const fs::path& dir) {
+        auto prefix = fs::weakly_canonical(dir).wstring() + L"\\";
+        return !_wcsnicmp(p.c_str(),prefix.c_str(),prefix.size());
+    };
+    auto& root = project.root;
+    require(!same(executable()) && !same(root / "settings.json") && !same(root / "favorites.json")
+            && !same(root / "last-project.json") && !under(root / "projects") && !under(root / "updates"), "text0267");
+    for (auto& file : project.meta["files"])
+        require(!same(wide(file.get<string>())), "text0125");
+}
+
+static Json enabled(const Json& rules) {
+    Json result = array;
+    for (auto& r : rules) if (!flag(r,"disabled")) result.push_back(r);
+    return result;
+}
+Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
+    auto& s = settings.data;
+    if (name == "ui-ready") {
+        project.ready(hwnd);
+        if (booting) {
+            booting = false;
+            if (engine && !project.meta["files"].empty()) {
+                auto paths = project.meta["files"];
+                try { send("external-files-opened",openFiles(paths)); } catch (...) {}
+            }
+        }
+        return true;
+    }
+    if (name == "project-caches") return project.list();
+    if (name == "project-open") return project.open(str(input,"id"));
+    if (name == "project-window-state") return project.poll(str(input,"requestId"));
+    if (name == "clear" || name == "project-cache-clear") {
+        require(flag(input,"confirmed"),"text0237");
+        Json ids = name == "clear" ? Json::array({project.id}) : input.at("ids");
+        require(ids.is_array(),"text0255");
+        for (auto& key : ids) {
+            if (key == project.id) clearCurrent();
+            else project.erase(key.get<string>());
+        }
+        return project.list();
+    }
+    if (name == "settings") return s;
+    require(engine != nullptr,lastError);
+    if (name == "feedback") {
+        require(INT_PTR(ShellExecuteW(nullptr,L"open",L"https://github.com/RosesJack/LogCatch/issues/new",
+                                      nullptr,nullptr,SW_SHOWNORMAL)) > 32, "text0130");
+        return true;
+    }
+    if (name == "copy-text") { copyText(hwnd,input); return true; }
+    if (name == "preferences") {
+        auto value = settings.handle(name,input);
+        bool en = value["language"] == "en";
+        if (en != english) {
+            english = en;
+            devices.language(en);
+            engine->call("language",value);
+            output({{"reload",bootstrap(false)}});
+        }
+        return value;
+    }
+    if (name == "theme") {
+        auto value = settings.handle(name,input);
+        output({{"theme",value}});
+        return value;
+    }
+    if (name == "open-files") return openFiles(files);
+    if (name == "tool-path" || name == "favorites-share" || name == "theme-share" || name == "export") {
+        fs::path file = wide(files[0].get<string>());
+        if (name == "export" || str(input,"type") == "export") checkTarget(file);
+        if (name == "export") {
+            require(input.is_array() && input.size() <= 20000,"text0241");
+            string content;
+            for (size_t i=0; i<input.size(); i++) {
+                if (i) content += "\r\n";
+                content += input[i].at("text").get_ref<const string&>();
+            }
+            writeText(file,content);
+            return true;
+        }
+        return settings.handle(name,input,file);
+    }
+    if (name == "stats") {
+        Json stats = engine->call(name);
+        auto state = devices.stats();
+        if (flag(stats,"fileMode")) {
+            state["source"] = localize(english,"text0168") + std::to_string(project.meta["files"].size()) +
+                              localize(english,"text0169");
+            state["error"] = "";
+        }
+        auto error = str(stats,"error");
+        stats.update(state);
+        stats["error"] = !error.empty() ? localize(english,error) :
+                         !lastError.empty() ? lastError : localize(english,str(state,"error"));
+        stats["captureReason"] = lastError;
+        stats["captureLimits"] = s["captureLimits"];
+        stats["projectBytes"] = project.bytes();
+        PROCESS_MEMORY_COUNTERS memory{sizeof(memory)};
+        GetProcessMemoryInfo(GetCurrentProcess(),&memory,sizeof(memory));
+        stats["memory"] = (memory.WorkingSetSize + 524288) >> 20;
+        return stats;
+    }
+    if (name == "start") {
+        stop();
+        baseElapsed = project.meta.value("captureElapsed",uint64_t{});
+        auto reason = limitReason();
+        require(reason.empty(),reason + localize(english,"text0225"));
+        engine->call("live");
+        lastError.clear();
+        devices.call(name,input,s);
+        project.meta["files"] = array;
+        project.meta["cleared"] = false;
+        project.meta["source"] = str(input,"kind") == "demo" ? localize(english,"text0222") :
+                                  localize(english,"text0223") + str(input,"label",str(input,"id"));
+        started = checkpoint = GetTickCount64();
+        project.save();
+        return true;
+    }
+    if (name == "stop") {
+        stop();
+        return engine->call("cancel-files");
+    }
+    if (name == "page-limits" || name == "page-size") {
+        auto limits = pageLimits(engine->call("stats"));
+        if (name == "page-limits") return limits;
+        auto panel = str(input,"panel");
+        auto size = input.at("size");
+        require((panel == "all" || panel == "hit") && size.is_number_integer() && size >= limits["min"] &&
+                size <= limits["max"], localize(english,"text0192") + "50–" + dump(limits["max"]) + localize(english,"text0193"));
+        Json sizes = s["pageSizes"];
+        sizes[panel] = size;
+        settings.save({{"pageSizes",sizes}});
+        return sizes;
+    }
+    if (name == "rules" || name == "rule-state") {
+        auto query = normalizeQuery(input);
+        Json response = true;
+        if (name == "rules") response = engine->call(name, query);
+        else {
+            require(enabled(s["rules"]) == enabled(query["rules"]), "text0231");
+            auto rules = query["rules"];
+            query = normalizeQuery(s);
+            query["rules"] = rules;
+        }
+        s.update(query);
+        project.meta["query"] = std::move(query);
+        project.save();
+        return response;
+    }
+    if (name == "page" || name == "locate" || name == "clear-range") {
+        input["size"] = s["pageSizes"][flag(input,"filtered") ? "hit" : "all"];
+        return engine->call(name,input);
+    }
+    if (name == "annotations" || name == "annotation-style" || name == "annotation-list" ||
+        name == "annotation-jump" || name == "cancel-query" || name == "find-cancel" || name == "find-page") {
+        auto response = engine->call(name,input.is_null() ? object : input);
+        if (name == "annotation-style" && input.is_object() && input.contains("value"))
+            settings.save({{"annotationDefault",engine->call("annotation-default")}});
+        if (name == "annotation-jump" && response.contains("openFile")) {
+            response = openFiles(Json::array({response["openFile"]}));
+            response["opened"] = true;
+        }
+        return response;
+    }
+    return settings.handle(name,input);
+}

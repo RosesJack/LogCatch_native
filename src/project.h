@@ -1,0 +1,30 @@
+#pragma once
+#include "common.h"
+
+struct Launch {
+    fs::path root;
+    string reopen;
+    Json paths = array;
+    bool fresh = false;
+};
+
+class Project {
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    std::map<string, std::pair<string, ULONGLONG>> requests;
+    fs::path directory(const string& id) const;
+    bool claim(const string& id);
+    HWND visible(const string& id) const;
+public:
+    fs::path root, dir;
+    string id;
+    Json meta;
+    explicit Project(const Launch& args);
+    ~Project();
+    void save();
+    void ready(HWND hwnd);
+    Json list() const;
+    uint64_t bytes() const;
+    Json open(const string& key);
+    Json poll(const string& requestId);
+    void erase(const string& key);
+};

@@ -1,0 +1,30 @@
+#pragma once
+#include "common.h"
+
+// 所有 call 由更新队列顺序执行。cancel 只发送中断信号，可从任意线程调用。
+class Updates {
+public:
+    using Chunk = std::function<void(std::string_view)>;
+    using Fetch = std::function<void(const wstring&, const wstring&, HANDLE, const Chunk&)>;
+    Updates(fs::path root, HWND window, Send send, Fetch fetch = {});
+    ~Updates();
+    Updates(const Updates&) = delete;
+    Updates& operator=(const Updates&) = delete;
+    Json call(const string& name, const Json& input, bool english);
+    void cancel();
+
+private:
+    fs::path root, download;
+    HWND window;
+    Send send;
+    Fetch fetch;
+    bool installer;
+    Json state;
+    HANDLE interrupted;
+
+    void emit(const Json& fields);
+    Json check(bool automatic, bool en);
+    bool save(bool en);
+    bool launch(bool en);
+    void cleanup(bool en);
+};

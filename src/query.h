@@ -1,0 +1,24 @@
+#pragma once
+
+#include <memory>
+#include <string_view>
+#include <nlohmann/json.hpp>
+
+using Json = nlohmann::json;
+
+// 规则快照不可变，多个扫描线程可以共用。所有返回给页面的位置均为 UTF-16 单元。
+class Query {
+public:
+    // 接受 rules 的完整参数，或 find-global / find-page 的 {query, options}。
+    explicit Query(const Json& data);
+    bool active() const;
+    bool matches(std::string_view utf8) const;
+    // 普通关键词由页面着色。此时返回 null，区别于需要高亮但未命中的空数组。
+    Json ranges(std::string_view utf8, int limit = 1000) const;
+    Json find(std::string_view utf8, int offset, bool forward) const;
+    static Json findPage(const Json& data);
+
+private:
+    struct Impl;
+    std::shared_ptr<const Impl> impl_;
+};

@@ -1,0 +1,63 @@
+// 搜索进度展示、取消任务及完成/错误时的加载状态复位。
+(() => {
+  let scanning = false,
+    started = 0,
+    wasRunning = false,
+    wasScanning = false;
+  const timing = document.createElement('span');
+  document.querySelector('.statusbar').append(timing);
+  const task = document.createElement('div');
+  task.id = 'search-task';
+  task.hidden = true;
+  task.innerHTML = L('text0424');
+  $('notice').before(task);
+  window.updateSearchProgress = (stats) => {
+    // IPC 尚未确认时，后台可能仍返回上一轮完成状态；保持不确定进度。
+    if (querySubmitting) stats = { queryRunning: true, indexing: true };
+    scanning = !!stats.scanning;
+    $('search-task-cancel').title = scanning ? L('cancelLoading') : L('cancelSearch');
+    const running = stats.scanning || (stats.queryRunning ?? stats.indexing);
+    if (running && !wasRunning) started = performance.now();
+    if (!running && wasRunning) {
+      const elapsed =
+        (performance.now() - (wasScanning ? started : window.searchStartedAt || started)) / 1000;
+      timing.textContent =
+        (wasScanning ? L('loadElapsed') : L('searchElapsed')) + ' ' + elapsed.toFixed(2) + ' s';
+    }
+    wasRunning = !!running;
+    if (running) wasScanning = !!stats.scanning;
+    task.hidden = !running;
+    if (!running) return;
+    const total = stats.queryTotal || 0,
+      done = stats.queryProcessed || 0;
+    const progress = $('search-task-progress');
+    if (total > 0) {
+      const percent = Math.min(99, Math.floor((done / total) * 100));
+      progress.value = percent;
+      $('search-task-label').textContent =
+        (stats.scanning ? L('text0425') : L('text0426')) + percent + '%';
+    } else {
+      progress.removeAttribute('value');
+      $('search-task-label').textContent = stats.scanning ? L('text0427') : L('text0300');
+    }
+  };
+  $('search-task-cancel').onclick = () =>
+    action(async () => {
+      const canceledLoading = scanning;
+      if (canceledLoading) await api.stop();
+      const result = await api['cancel-query']();
+      ruleGeneration++;
+      querySubmitting = false;
+      queryPending = false;
+      revision = result.revision;
+      queryCompletedRevision = revision;
+      showQueryState(false);
+      task.hidden = true;
+      cancelResultAnimations();
+      views.hit.data = null;
+      views.hit.page = 1;
+      lastFetchKey = '';
+      renderView('hit', { rows: [], count: 0, pages: 1, page: 1, revision });
+      notice(canceledLoading ? L('loadingCanceled') : L('text0428'));
+    });
+})();

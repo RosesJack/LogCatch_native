@@ -1,0 +1,75 @@
+// 运行于本地只读资源。构建时在同一个闭包中附加原版的纯函数，宿主提供 boot。
+const L = key => boot.messages[key] ?? key;
+const themeWithColors = theme => {
+  const normalized = normalizeTheme(theme || {});
+  return { ...normalized, palette: palette(normalized) };
+};
+const api = { initialTheme: { ...boot, ...themeWithColors(boot.theme) } };
+const calls = new Map(), events = new Map(), session = crypto.randomUUID();
+let counter = 0;
+chrome.webview.addEventListener('message', ({ data }) => {
+  if (data.event) {
+    events.get(data.event)?.forEach(fn => fn(data.value));
+    return;
+  }
+  const promise = calls.get(data.id);
+  if (!promise) return;
+  calls.delete(data.id);
+  if (data.error) promise.reject(Error(data.error));
+  else promise.resolve(data.value);
+});
+function invoke(name, data = null) {
+  return new Promise((resolve, reject) => {
+    const id = session + '-' + ++counter;
+    calls.set(id, { resolve, reject });
+    try {
+      chrome.webview.postMessage({ id, name, data });
+    } catch (e) {
+      calls.delete(id);
+      reject(e);
+    }
+  });
+}
+for (const name of [
+  'feedback', 'processes', 'shortcuts', 'rule-state', 'search-history',
+  'project-window-state', 'project-open', 'cancel-query', 'project-caches',
+  'project-cache-clear', 'annotation-list', 'annotation-jump', 'annotations',
+  'find-page', 'find-global', 'find-cancel', 'capture-limits', 'preferences',
+  'update-cancel', 'update-info', 'update-check', 'update-download', 'update-release',
+  'update-run', 'favorites-share', 'clear-range', 'page-limits', 'export-all',
+  'discover-tools', 'locate', 'page-size', 'favorites', 'copy-text', 'tool-path',
+  'devices', 'start', 'stop', 'rules', 'page', 'stats', 'clear', 'export',
+  'fullscreen', 'open-files',
+]) api[name] = data => invoke(name, data);
+api.settings = async () => {
+  const value = await invoke('settings');
+  value.theme = themeWithColors(value.theme);
+  value.display = normalizeDisplay(value.display);
+  return value;
+};
+api['annotation-style'] = async data => {
+  if (data && !data.reset) data = { ...data, value: normalizeStyle(data.value) };
+  return invoke('annotation-style', data);
+};
+api.display = data => invoke('display', normalizeDisplay(data));
+api.theme = async data => {
+  const theme = themeWithColors(data);
+  await invoke('theme', normalizeTheme(data));
+  return theme;
+};
+api['theme-share'] = async data => {
+  const result = await invoke('theme-share', data);
+  return result && data.type === 'import' ? api.theme(result) : result;
+};
+api.uiReady = () => invoke('ui-ready');
+for (const [method, event] of Object.entries({
+  onQueryState: 'query-state', onExportProgress: 'export-progress',
+  onUpdateState: 'update-state', onUpdateReminder: 'update-reminder',
+  onAnnotationsChanged: 'annotations-changed', onExternalFiles: 'external-files-opened',
+  onChanged: 'changed', onFullscreen: 'fullscreen', onHits: 'hits', onProjectLoad: 'project-load',
+})) api[method] = fn => {
+  if (!events.has(event)) events.set(event, new Set());
+  events.get(event).add(fn);
+  return () => events.get(event).delete(fn);
+};
+window.logcatch = api;

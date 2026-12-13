@@ -1,0 +1,73 @@
+param([switch]$Tests, [switch]$Package, [switch]$Fast, [int]$Millions = 1)
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+New-Item -ItemType Directory -Force build,build\sdk,dist | Out-Null
+if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or !(Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $finder = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $vs = & $finder -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (!$vs) { throw 'Visual Studio 2022 Desktop development with C++ is required.' }
+    & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch amd64 -HostArch amd64
+}
+& .\scripts\regex.ps1
+$sha = 'EF128016DD1E51C59178C827ED5B8AA3322C57AFA8675D930F8109505542AD74'
+$zip = 'build\webview2.zip'
+if (!(Test-Path $zip) -or (Get-FileHash $zip).Hash -ne $sha) {
+    & curl.exe -fsSL --retry 3 https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg -o $zip
+    if ($LASTEXITCODE -or (Get-FileHash $zip).Hash -ne $sha) { throw 'WebView2 SDK download or SHA-256 check failed.' }
+}
+& tar.exe -xf $zip -C build\sdk build/native/include build/native/x64/WebView2LoaderStatic.lib
+if ($LASTEXITCODE) { throw 'WebView2 SDK extraction failed.' }
+
+function Write-Bundle($path, $parts, $sep) {
+    $text = ($parts | ForEach-Object { [IO.File]::ReadAllText((Resolve-Path -LiteralPath $_).Path) }) -join $sep
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot $path), $text, [Text.UTF8Encoding]::new($false))
+}
+$renderer = @(
+    'localization','motion','log-level','renderer','about','splitter','workspace','reading',
+    'annotation-route','annotation-layout','annotation-floats','annotation-sidebar','compact-layout',
+    'toolbar-enhancements','control-icons','refined-toolbar','cache-manager','toolbar-dock','search-task',
+    'extended-controls','process-search','responsive-toolbar','usage-tips','shortcuts','preferences','startup'
+)
+$bridge = @('palette','display','annotation-style','bridge')
+Write-Bundle 'build\bridge.js' ($bridge | ForEach-Object { "ui\$_.js" }) "`n;`n"
+Write-Bundle 'build\app.bundle.js' ($renderer | ForEach-Object { "ui\$_.js" }) "`n;`n"
+Write-Bundle 'build\licenses.txt' @('LICENSE','NOTICE','third_party\RE2-LICENSE.txt','third_party\WebView2-LICENSE.txt','third_party\nlohmann\LICENSE.MIT') "`n`n"
+& rc.exe /nologo /I. /fobuild\app.res src\resources.rc
+if ($LASTEXITCODE) { throw 'Resource compilation failed.' }
+
+$flags = @('/nologo','/c','/MP','/O2','/Ob3','/Gy','/Gw','/MT','/std:c++20','/EHsc','/utf-8','/DNOMINMAX','/DUNICODE','/D_UNICODE','/DNDEBUG','/Ithird_party','/Isrc','/Ibuild/re2','/Ibuild/sdk/build/native/include')
+$link = @('/NOLOGO','/OPT:REF','/OPT:ICF','/INCREMENTAL:NO')
+if (!$Fast) { $flags += '/GL'; $link += '/LTCG' }
+$mode = if ($Fast) { 'dev' } else { 'release' }
+$dir = "build\$mode"
+New-Item -ItemType Directory -Force $dir | Out-Null
+$src = Get-ChildItem src -File -Filter *.cpp
+$headers = (Get-ChildItem src -Filter *.h | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
+$rebuild = @($src | Where-Object {
+    $target = Get-Item -LiteralPath "$dir\$($_.BaseName).obj" -ErrorAction SilentlyContinue
+    !$target -or $target.LastWriteTimeUtc -lt $_.LastWriteTimeUtc -or $target.LastWriteTimeUtc -lt $headers -or $target.LastWriteTimeUtc -lt (Get-Item $PSCommandPath).LastWriteTimeUtc
+} | ForEach-Object { $_.FullName })
+if ($rebuild.Count) {
+    & cl.exe @flags "/Fo$dir\" @rebuild
+    if ($LASTEXITCODE) { throw 'C++ compilation failed.' }
+}
+$objects = $src | ForEach-Object { "$dir\$($_.BaseName).obj" }
+$libs = @('build\re2.lib','build\sdk\build\native\x64\WebView2LoaderStatic.lib','user32.lib','gdi32.lib','ole32.lib','oleaut32.lib','shell32.lib','shlwapi.lib','uuid.lib','bcrypt.lib','psapi.lib','dwmapi.lib','version.lib','advapi32.lib','winhttp.lib','runtimeobject.lib','userenv.lib')
+$exe = 'dist\LogCatchNative-1.18.11-win-x64.exe'
+& link.exe @link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA "/OUT:$exe" @objects build\app.res @libs
+if ($LASTEXITCODE) { throw 'Link failed.' }
+Get-Item $exe | Select-Object FullName,Length
+if ($Tests) {
+    foreach ($test in 'query','devices','updates','engine') {
+        & cl.exe @flags /UNDEBUG "/Fo$dir\$test-test.obj" "tests\$test.cpp"
+        if ($LASTEXITCODE) { throw "Cannot build test $test" }
+        $deps = @("$dir\$test-test.obj","$dir\$test.obj")
+        if ($test -eq 'engine') { $deps += "$dir\query.obj" }
+        & link.exe @link /SUBSYSTEM:CONSOLE "/OUT:$dir\$test-test.exe" @deps build\app.res @libs
+        if ($LASTEXITCODE) { throw "Cannot link test $test" }
+        if ($test -eq 'engine') { & "$dir\$test-test.exe" $Millions }
+        else { & "$dir\$test-test.exe" }
+        if ($LASTEXITCODE) { throw "Failed test $test" }
+    }
+}
+if ($Package) { & .\scripts\package.ps1 }
