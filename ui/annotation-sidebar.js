@@ -60,6 +60,7 @@
     await window.reloadAnnotations();
   }
   async function jump(key) {
+    // 加载标注和定位日志分多次异步完成。只允许最后一次点击改变滚动位置和进度提示。
     const token = ++jumpToken;
     pendingKey = key;
     navigationToken++;

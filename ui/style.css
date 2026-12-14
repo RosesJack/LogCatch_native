@@ -4159,24 +4159,24 @@ body input {
   text-rendering: optimizeLegibility;
 }
 body .search-capsule #search-history {
-  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
   flex: 0 0 26px;
   width: 26px;
   min-width: 26px;
   height: 26px;
   background: transparent !important;
   color: var(--ui-muted);
-  padding: 3px;
+  padding: 0;
   cursor: pointer;
 }
+/* 三角形只保留上边框，让它与漏斗一起参与弹性布局，垂直居中时不计入多余的透明底边。 */
 body #search-history::after {
   content: '';
-  position: absolute;
-  right: 0;
-  bottom: 2px;
-  border: 3px solid transparent;
-  border-top-color: currentColor;
-  transform: translateY(3px);
+  flex: none;
+  border-inline: 3px solid transparent;
+  border-top: 3px solid currentColor;
 }
 body #search-history:hover,
 body #search-history[aria-expanded='true'] {
@@ -4696,15 +4696,6 @@ body .panel-head .icon-check:has(input:focus-visible) {
   color: var(--ui-accent) !important;
   background: transparent !important;
 }
-body .panel-head label:has(input[id$='-follow']),
-body .panel-head label:has(input[id$='-follow']):hover {
-  font-size: 1rem !important;
-  color: var(--ui-ink) !important;
-  transform: none !important;
-  background: transparent !important;
-  outline: none !important;
-  box-shadow: none !important;
-}
 /* 技巧文字使用比界面字号大 3px 的尺寸，随用户字体设置同步缩放。 */
 body .log-body .empty small {
   font-size: calc(var(--ui-font-size, 13px) + 3px);
@@ -4995,10 +4986,18 @@ body
 /* 连续阅读与独立匹配开关 */
 body .top-controls .connection .icon-select.device-picker select,
 body #source {
-  min-width:0 !important; overflow:hidden !important; white-space:nowrap; text-overflow:ellipsis;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-body #source { max-width: 18ch; }
-body .top-controls .connection .icon-select.device-picker { overflow:hidden; min-width:0; }
+body #source {
+  max-width: 18ch;
+}
+body .top-controls .connection .icon-select.device-picker {
+  overflow: hidden;
+  min-width: 0;
+}
 body[data-theme] :is(.search-capsule, .page-find) .icon-check:has(input:checked) {
   color: var(--ui-accent) !important;
   font-weight: 700;
@@ -5007,53 +5006,157 @@ body[data-theme] :is(.search-capsule, .page-find) .icon-check:has(input:checked)
   stroke-width: 2.5;
 }
 body .chip .rule-join {
-  display:inline-flex; align-items:center; padding:0 3px; margin:0;
-  color:var(--ui-accent) !important; font:600 .85em/1.2 var(--ui-font);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 3px;
+  margin: 0;
+  color: var(--ui-accent) !important;
+  font: 600 0.85em/1.2 var(--ui-font);
 }
-body .chip .rule-option { cursor:default; }
-body #rule-context-menu, body .copy-menu { overflow:visible; }
-.submenu-group { position:relative; }
-.submenu-group > button::after { content:'›'; float:right; margin-inline:16px 5px; font-size:1.2em; line-height:1; }
-.submenu-group .submenu-popup { position:absolute; width:max-content; min-width:140px; }
+body .chip .rule-option {
+  cursor: default;
+}
+body #rule-context-menu,
+body .copy-menu {
+  overflow: visible;
+}
+.submenu-group {
+  position: relative;
+}
+.submenu-group > button::after {
+  content: '›';
+  float: right;
+  margin-inline: 16px 5px;
+  font-size: 1.2em;
+  line-height: 1;
+}
+.submenu-group .submenu-popup {
+  position: absolute;
+  width: max-content;
+  min-width: 140px;
+}
 body .submenu-popup button::before {
-  content:'✓'; display:inline-block; width:22px; text-align:center; color:transparent;
+  content: '✓';
+  display: inline-block;
+  width: 22px;
+  text-align: center;
+  color: transparent;
 }
-body .submenu-popup button[aria-checked=true]::before { color:var(--ui-accent); }
-body .chip .rule-text:not(.rule-editing) { max-width:28ch; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-body #rule-context-menu { min-width:180px; }
-body[data-theme] .panel-head :is(#all-find-next,#hit-find-next,#all-find-prev,#hit-find-prev) {
-  min-width:34px !important; width:34px !important; height:30px !important; font-size:19px !important;
+body .submenu-popup button[aria-checked='true']::before {
+  color: var(--ui-accent);
 }
-body .page-find button:is([id$="-next"],[id$="-prev"]) svg { width:21px; height:21px; }
-body .panel-head :is(.page-size-label,.page-jump,#all-page,#hit-page,#all-prev,#all-next,#hit-prev,#hit-next),
-#page-size-status { display:none !important; }
-body .log-body { overflow-anchor:none; position:relative; scroll-behavior:auto !important; }
-.scroll-space { display:block; flex:none; pointer-events:none; user-select:none; }
-body[data-filenames=hidden] .file-source { display:none !important; }
-body[data-filenames=full] .file-source { max-width:none !important; width:auto !important; white-space:nowrap; }
+body .chip .rule-text:not(.rule-editing) {
+  max-width: 28ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body #rule-context-menu {
+  min-width: 180px;
+}
+body[data-theme] .panel-head :is(#all-find-next, #hit-find-next, #all-find-prev, #hit-find-prev) {
+  min-width: 34px !important;
+  width: 34px !important;
+  height: 30px !important;
+  font-size: 19px !important;
+}
+body .page-find button:is([id$='-next'], [id$='-prev']) svg {
+  width: 21px;
+  height: 21px;
+}
+body
+  .panel-head
+  :is(
+    .page-size-label,
+    .page-jump,
+    #all-page,
+    #hit-page,
+    #all-prev,
+    #all-next,
+    #hit-prev,
+    #hit-next
+  ),
+#page-size-status {
+  display: none !important;
+}
+/* renderView 自行按可见行恢复滚动位置。关闭浏览器的自动锚定，防止它再补偿一次。 */
+body .log-body {
+  overflow-anchor: none;
+  position: relative;
+  scroll-behavior: auto !important;
+}
+.scroll-space {
+  display: block;
+  flex: none;
+  pointer-events: none;
+  user-select: none;
+}
+body[data-filenames='hidden'] .file-source {
+  display: none !important;
+}
+body[data-filenames='full'] .file-source {
+  max-width: none !important;
+  width: auto !important;
+  white-space: nowrap;
+}
 
 body[data-theme] .page-find .icon-check {
-  background:transparent !important; border:0 !important; outline:0 !important; box-shadow:none !important;
+  background: transparent !important;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
 }
-body .icon-check:has(:is(#sensitive,[id$="-find-case"])) { margin-left:6px; }
-body .icon-check:has(:is(#sensitive,[id$="-find-case"]))::before {
-  content:''; position:absolute; left:-4px; height:55%; width:1px;
-  background:color-mix(in srgb,var(--ui-muted) 34%,transparent); pointer-events:none;
+body .icon-check:has(:is(#sensitive, [id$='-find-case'])) {
+  margin-left: 6px;
+}
+body .icon-check:has(:is(#sensitive, [id$='-find-case']))::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  height: 55%;
+  width: 1px;
+  background: color-mix(in srgb, var(--ui-muted) 34%, transparent);
+  pointer-events: none;
 }
 body[data-theme] .panel .panel-head,
 body[data-theme] .panel .panel-head > div,
 body[data-theme] .panel .panel-head .header-pagination {
-  align-items:center; padding-block:0 !important;
+  align-items: center;
+  padding-block: 0 !important;
 }
-body[data-theme] .panel .panel-head { min-height:38px; }
-body[data-theme] .panel-head :is(.header-pagination button,.note-sidebar-switch,label:has([id$="-follow"])):not([hidden]) {
-  display:inline-flex; align-items:center; justify-content:center; align-self:center;
-  margin-block:0 !important; padding-block:0 !important; height:30px !important; line-height:1;
+body[data-theme] .panel .panel-head {
+  min-height: 38px;
 }
-body[data-theme] .panel-head label:has([id$="-follow"]) {
-  font-size:1.08rem !important; gap:6px; cursor:pointer; white-space:nowrap;
+body[data-theme]
+  .panel-head
+  :is(.header-pagination button, .note-sidebar-switch, label:has([id$='-follow'])):not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  margin-block: 0 !important;
+  padding-block: 0 !important;
+  height: 30px !important;
+  line-height: 1;
 }
-body[data-theme] .panel-head input[id$="-follow"] {
-  width:16px; height:16px; margin:0; cursor:pointer; accent-color:var(--ui-accent);
+/* 跟随最新在悬停和聚焦时也保持同一字号，避免挤动右侧工具栏。 */
+body[data-theme] .panel-head label:has([id$='-follow']) {
+  font-size: 1.08rem !important;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--ui-ink) !important;
+  background: transparent !important;
 }
-body .panel-head .header-pagination button > svg { flex:none; width:17px; height:17px; }
+body[data-theme] .panel-head input[id$='-follow'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--ui-accent);
+}
+body .panel-head .header-pagination button > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}

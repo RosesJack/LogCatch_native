@@ -1,4 +1,4 @@
-// 日志阅读扩展：行标注编辑及相邻页面的有界连续滚动缓存。
+// 日志阅读扩展：行标注编辑及基于有限行切片的连续滚动。
 (() => {
   const directory = document.createElement('button');
   directory.id = 'open-directory';
@@ -125,31 +125,45 @@
 (() => {
   const en = document.documentElement.lang === 'en';
   const frames = {};
-  window.trackLog = name => {
+  // 每个面板每帧最多测量一次。选择文本或定位期间保留当前 DOM，防止丢失选区和定位目标。
+  window.trackLog = (name) => {
     if (frames[name]) return;
     frames[name] = requestAnimationFrame(() => {
       frames[name] = 0;
-      const body = $(name+'-body'), view = views[name], data = view.data;
-      if (view.fetching || !data?.rows.length || !body.clientHeight || selectionHeld() || locationToReveal) return;
-      const first = body.querySelector('.log-row'), last = body.lastElementChild?.previousElementSibling;
+      const body = $(name + '-body'),
+        view = views[name],
+        data = view.data;
+      if (
+        view.fetching ||
+        !data?.rows.length ||
+        !body.clientHeight ||
+        selectionHeld() ||
+        locationToReveal
+      )
+        return;
+      const first = body.querySelector('.log-row'),
+        last = body.lastElementChild?.previousElementSibling;
       if (!first || !last) return;
-      const top = body.scrollTop, bottom = top + body.clientHeight;
-      const from = first.offsetTop, end = last.offsetTop + last.offsetHeight;
-      const follow = $(name+'-follow');
-      if (follow.checked && body.scrollHeight-bottom <= 3) return;
+      const top = body.scrollTop,
+        bottom = top + body.clientHeight;
+      const from = first.offsetTop,
+        end = last.offsetTop + last.offsetHeight;
+      const follow = $(name + '-follow');
+      if (follow.checked && body.scrollHeight - bottom <= 3) return;
       if (follow.checked) {
         follow.checked = false;
         view.page = data.page;
       }
       if (window.localFindHold?.(name) && (top < from || bottom > end)) window.releaseLocalFind?.();
-      const edge = Math.min(40,data.size/4)*logRowHeight();
+      // 靠近切片边缘时提前加载相邻行。长距离拖动越过占位区域时，用压缩比例把像素距离换算成行数。
+      const edge = Math.min(40, data.size / 4) * logRowHeight();
       let rank;
       if (data.start && top < from + edge) {
-        rank = top < from ? data.start - Math.ceil((from-top)/data.scale) : data.start;
-      } else if (data.start+data.rows.length<data.count && bottom > end-edge) {
-        rank = data.start+data.rows.length+Math.max(0,Math.floor((bottom-end)/data.scale));
+        rank = top < from ? data.start - Math.ceil((from - top) / data.scale) : data.start;
+      } else if (data.start + data.rows.length < data.count && bottom > end - edge) {
+        rank = data.start + data.rows.length + Math.max(0, Math.floor((bottom - end) / data.scale));
       } else return;
-      const target = Math.max(1,Math.min(data.pages,Math.floor(rank/data.size)+1));
+      const target = Math.max(1, Math.min(data.pages, Math.floor(rank / data.size) + 1));
       if (view.page === target) return;
       if (view.fetching) return;
       const previous = view.page;
@@ -157,51 +171,67 @@
       view.fetching = true;
       ++sizeGeneration;
       const seek = top >= end || bottom <= from;
-      const ratio = top / Math.max(1,body.scrollHeight-body.clientHeight);
-      // During a long drag, keep the old rows in the viewport until the new slice arrives.
+      const ratio = top / Math.max(1, body.scrollHeight - body.clientHeight);
+      // 拖动到远处时只重新分配上下占位高度，保持滚动范围不变，新数据到达前仍显示旧行。
       if (seek) {
-        const pad = body.firstElementChild, tail = body.lastElementChild;
+        const pad = body.firstElementChild,
+          tail = body.lastElementChild;
         const total = pad.offsetHeight + tail.offsetHeight;
-        const start = Math.min(top,total);
-        pad.style.height = start+'px';
-        tail.style.height = (total-start)+'px';
+        const start = Math.min(top, total);
+        pad.style.height = start + 'px';
+        tail.style.height = total - start + 'px';
       }
-      api.page({page:target,filtered:name==='hit',limit:paused ? data.count : undefined}).then(next=>{
-        if (view.page!==target || revision!==next.revision || selectionHeld()) { if(view.page===target) view.page=previous; return; }
-        if (seek) {
-          const position = Math.max(0,Math.min(next.rows.length-1,Math.floor(rank)-next.start));
-          next.seek = {position,ratio};
-        }
-        renderView(name,next,true);
-        window.refreshFindDecorations?.();
-      }).catch(e=>{view.page=previous; notice(e.message);}).finally(()=>{
-        view.fetching=false;
-        window.trackLog(name);
-      });
+      api
+        .page({ page: target, filtered: name === 'hit', limit: paused ? data.count : undefined })
+        .then((next) => {
+          if (view.page !== target || revision !== next.revision || selectionHeld()) {
+            if (view.page === target) view.page = previous;
+            return;
+          }
+          if (seek) {
+            const position = Math.max(
+              0,
+              Math.min(next.rows.length - 1, Math.floor(rank) - next.start),
+            );
+            next.seek = { position, ratio };
+          }
+          renderView(name, next, true);
+          window.refreshFindDecorations?.();
+        })
+        .catch((e) => {
+          view.page = previous;
+          notice(e.message);
+        })
+        .finally(() => {
+          view.fetching = false;
+          window.trackLog(name);
+        });
     });
   };
-  for (const name of ['all','hit']) {
-    const body = $(name+'-body');
-    body.addEventListener('scroll',()=>window.trackLog(name),{passive:true});
-    new ResizeObserver(()=>window.trackLog(name)).observe(body);
-    $(name+'-last').title = en ? 'Follow latest' : '跟随最新';
-    $(name+'-export').textContent = en ? 'Export visible rows' : '导出可见行';
-    $(name+'-export-all').textContent = en ? 'Export all rows' : '导出全部日志';
-    $(name+'-copy').title = en ? 'Copy visible rows' : '复制可见行';
+  for (const name of ['all', 'hit']) {
+    const body = $(name + '-body');
+    body.addEventListener('scroll', () => window.trackLog(name), { passive: true });
+    new ResizeObserver(() => window.trackLog(name)).observe(body);
+    $(name + '-last').title = en ? 'Follow latest' : '跟随最新';
+    $(name + '-export').textContent = en ? 'Export visible rows' : '导出可见行';
+    $(name + '-export-all').textContent = en ? 'Export all rows' : '导出全部日志';
+    $(name + '-copy').title = en ? 'Copy visible rows' : '复制可见行';
   }
   document.body.dataset.filenames = localStorage.getItem('file-label-mode') || 'short';
-  window.appendFilenameMenu = menu => {
+  window.appendFilenameMenu = (menu) => {
     const popup = addSubmenu(menu, en ? 'File name' : '文件名');
-    const labels = en ? ['Short names','Full names','Hide names'] : ['简短文件名','完整文件名','隐藏文件名'];
-    ['short','full','hidden'].forEach((value,i)=>{
+    const labels = en
+      ? ['Short names', 'Full names', 'Hide names']
+      : ['简短文件名', '完整文件名', '隐藏文件名'];
+    ['short', 'full', 'hidden'].forEach((value, i) => {
       const item = document.createElement('button');
       item.textContent = labels[i];
       item.dataset.mode = value;
-      item.setAttribute('role','menuitemradio');
-      item.setAttribute('aria-checked',String(document.body.dataset.filenames === value));
+      item.setAttribute('role', 'menuitemradio');
+      item.setAttribute('aria-checked', String(document.body.dataset.filenames === value));
       item.onclick = () => {
         document.body.dataset.filenames = value;
-        localStorage.setItem('file-label-mode',value);
+        localStorage.setItem('file-label-mode', value);
         closeCopyMenu();
       };
       popup.append(item);

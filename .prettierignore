@@ -1,0 +1,5 @@
+# 只格式化自行维护的代码，避免改动外部依赖和构建产物。
+third_party/
+build/
+dist/
+beta/

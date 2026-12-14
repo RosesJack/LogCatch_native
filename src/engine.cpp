@@ -1,3 +1,4 @@
+// 日志存储和检索。文件模式索引原文件的字节位置，实时模式将记录追加到项目的 logs.bin。
 #include "engine.h"
 #include "query.h"
 #include <windows.h>
@@ -30,20 +31,24 @@ constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
 [[noreturn]] void fail(const string& s) {
     throw runtime_error(s);
 }
+
 [[noreturn]] void io(const Path& path) {
     auto e = GetLastError();
     auto name = path.u8string();
     fail("I/O (" + to_string(e) + ") " + string((char*)name.data(), name.size()));
 }
+
 Path pathOf(const string& u) {
     return Path(u8string_view((const char8_t*)u.data(), u.size()));
 }
+
 bool sameFile(const Path& a, const Path& b) {
     error_code ec;
     if (fs::equivalent(a, b, ec))
         return true;
     return !_wcsicmp(fs::absolute(a).lexically_normal().c_str(), fs::absolute(b).lexically_normal().c_str());
 }
+
 u64 number(const Json& j, const char* key, u64 def = 0) {
     auto it = j.find(key);
     if (it == j.end())
@@ -59,6 +64,7 @@ u64 number(const Json& j, const char* key, u64 def = 0) {
     }
     return def;
 }
+
 u64 pageSize(const Json& j) {
     auto n = number(j, "size");
     return n >= 50 && n <= 20000 ? n : 200;
@@ -68,25 +74,31 @@ struct File {
     HANDLE h = INVALID_HANDLE_VALUE;
     Path path;
     File() = default;
+
     explicit File(const Path& p, DWORD access = GENERIC_READ, DWORD disposition = OPEN_EXISTING) : path(p) {
         h = CreateFileW(p.c_str(), access, sharing, nullptr, disposition, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE)
             io(p);
     }
+
     File(const File&) = delete;
     File& operator=(const File&) = delete;
+
     ~File() { close(); }
+
     void close() {
         if (h != INVALID_HANDLE_VALUE)
             CloseHandle(h);
         h = INVALID_HANDLE_VALUE;
     }
+
     void seek(u64 pos) {
         LARGE_INTEGER li{};
         li.QuadPart = pos;
         if (!SetFilePointerEx(h, li, nullptr, FILE_BEGIN))
             io(path);
     }
+
     void read(u64 pos, void* out, u32 len) const {
         if (!len)
             return;
@@ -99,37 +111,45 @@ struct File {
         if (n != len)
             fail("text0126");
     }
+
     void write(const void* p, u32 len) {
         DWORD n;
         if (len && (!WriteFile(h, p, len, &n, nullptr) || n != len))
             io(path);
     }
+
     u64 size() const {
         LARGE_INTEGER n;
         if (!GetFileSizeEx(h, &n))
             io(path);
         return n.QuadPart;
     }
+
     void commit(Path target) {
         close();
         if (!MoveFileExW(path.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING))
             io(target);
     }
 };
+
 template <class T> T unpack(const char* p) {
     T out;
     memcpy(&out, p, sizeof(out));
     return out;
 }
+
 string hashOf(string_view s) {
     struct Provider {
         BCRYPT_ALG_HANDLE h{};
+
         Provider() {
             if (BCryptOpenAlgorithmProvider(&h, BCRYPT_SHA256_ALGORITHM, nullptr, 0))
                 fail("SHA256");
         }
+
         ~Provider() { BCryptCloseAlgorithmProvider(h, 0); }
     };
+
     static Provider lib;
     unsigned char hash[32];
     if (BCryptHash(lib.h, nullptr, 0, (PUCHAR)s.data(), (ULONG)s.size(), hash, 32))
@@ -142,6 +162,7 @@ string hashOf(string_view s) {
     }
     return result;
 }
+
 // 生成与原项目 JSON.stringify([file, offset 或 id, text]) 一致的稳定摘要。
 string rowKey(const Json& row) {
     auto file = row.value("file", string{});
@@ -171,6 +192,7 @@ string_view displayLine(string_view s, bool en, string& scratch) {
     scratch += en ? " …[line truncated]" : " …[单行已截断]";
     return scratch;
 }
+
 string cleanUTF8(string_view s) {
     if (s.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0))
         return string(s);
@@ -180,6 +202,7 @@ string cleanUTF8(string_view s) {
     WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), out.data(), (int)out.size(), nullptr, nullptr);
     return out;
 }
+
 u64 ticks(FILETIME t) {
     return (u64(t.dwHighDateTime) << 32) | t.dwLowDateTime;
 }
@@ -271,13 +294,16 @@ u64 timestamp(string_view s, FILETIME mtime) {
         return unknown;
     return ticks(time) - int64_t(adjust) * 600000000;
 }
+
 struct Source {
     string name;
     Path path;
     u64 bytes = 0, stamp = 0;
     Json identity;
+
     bool live() const { return name.empty(); }
 };
+
 string signature(const File& f, u64 n) {
     char buf[8192];
     const auto k = (u32)min<u64>(n, 4096);
@@ -285,6 +311,7 @@ string signature(const File& f, u64 n) {
     f.read(n - k, buf + k, k);
     return hashOf({buf, k * 2});
 }
+
 Source inspect(const string& name) {
     Source s{name, pathOf(name)};
     File f(s.path);
@@ -311,11 +338,14 @@ Source inspect(const string& name) {
 struct Mapping {
     const char* bytes{};
     u64 length{};
+
     explicit Mapping(const Path& p) {
         File f(p);
         map(f, 0, f.size());
     }
+
     Mapping(const File& f, u64 offset, u64 size) { map(f, offset, size); }
+
     void map(const File& f, u64 offset, u64 size) {
         length = size;
         if (!length)
@@ -328,36 +358,52 @@ struct Mapping {
         if (!bytes)
             io(f.path);
     }
+
     ~Mapping() {
         if (bytes)
             UnmapViewOfFile(bytes);
     }
 };
+
 struct Index {
     shared_ptr<Mapping> backing;
     span<const u32> view;
     vector<u32> data;
     vector<u64> ids; // 仅在删除导致块内行号不连续时存储，常规 ID 由首行号加序号求得。
+
     span<const u32> values() const { return backing ? view : span<const u32>(data); }
 };
+
 using Rows = shared_ptr<Index>;
 const Rows emptyIndex = make_shared<Index>();
+
+// lines 保存相对块起点的字节偏移，hits 保存命中行在 lines 中的下标。
+// prior 与 matchedPrior 分别记录块前的总行数和命中数，用于从滚动位置反查块。
 struct Block {
     shared_ptr<const Source> source;
     u64 base{}, end{}; // 每行归属于其第一个字节所在的块
     u64 first{}, prior{}, matchedPrior{};
     Rows lines, hits = emptyIndex;
+
     u64 count(bool filtered = false) const { return (filtered ? hits : lines)->values().size(); }
+
     u64 before(bool filtered) const { return filtered ? matchedPrior : prior; }
+
     u32 ordinal(u64 i, bool filtered) const { return filtered ? hits->values()[i] : (u32)i; }
+
     u64 id(u32 i) const { return lines->ids.empty() ? first + i : lines->ids[i]; }
+
     u64 pos(u32 i) const { return base + lines->values()[i]; }
+
     u64 nextPos(u32 i) const { return i + 1 < count() ? pos(i + 1) : end; }
 };
+
 using Blocks = vector<Block>;
+
 struct Cache {
     Json header;
     vector<Rows> arrays;
+
     explicit Cache(const Path& path) {
         if (!fs::exists(path))
             return;
@@ -401,16 +447,20 @@ struct Cache {
     }
 };
 struct State;
+
 struct Writer {
     Path target;
     File f;
+
     struct Slice {
         size_t i;
         u64 offset;
         u32 size;
     };
+
     vector<Slice> pending;
     u64 cursor;
+
     Writer(Path p, const Json& hdr)
         : target(p), f(p.wstring() + L".part", GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS) {
         auto h = hdr.dump();
@@ -421,6 +471,7 @@ struct Writer {
         f.write(h.data(), (u32)h.size());
         cursor = 8 + h.size();
     }
+
     void put(const Rows& r, size_t i) {
         auto v = r->values();
         u32 n = (u32)v.size();
@@ -430,16 +481,20 @@ struct Writer {
             pending.push_back({i, cursor + 4, n});
         cursor += 4 + n * 4;
     }
+
     // 持续释放已经写盘的堆数组。只替换索引引用；并发读者仍拥有原快照。
     void trim(State& state, mutex& guard, bool lines, bool final);
+
     void commit() { f.commit(target); }
 };
+
 struct Reader {
     const Block* active = nullptr;
     unique_ptr<File> file;
     vector<char> buffer;
     u64 base = 0, limit = 0;
     string scratch;
+
     const File& open(const Path& p) {
         if (!file || file->path != p) {
             file = make_unique<File>(p);
@@ -447,6 +502,7 @@ struct Reader {
         }
         return *file;
     }
+
     void window(const Block& b, u32 i) {
         const bool live = b.source->live();
         auto pos = b.pos(i), end = live ? b.end : b.source->bytes;
@@ -456,6 +512,7 @@ struct Reader {
             return;
         load(b.source->path, pos, min(end, max(pos + 128 * 1024, need)));
     }
+
     // 显式偏移读取。每个工作线程独占一个缓冲和文件句柄。
     const char* load(const Path& path, u64 pos, u64 end) {
         auto& f = open(path);
@@ -469,14 +526,18 @@ struct Reader {
         }
         return buffer.data() + (pos - base);
     }
+
     const char* block(const Block& b) {
         if (active == &b)
             return buffer.data() + (b.base - base);
         active = &b;
+        // 文件按字节切块，边界可能落在行中。向前读一个字节供 build 判断首字节是否是行首，
+        // 向后多读 lookahead 字节供最后一行匹配。实时记录自带长度，不需要跨块找换行符。
         u64 off = b.base && !b.source->live() ? 1 : 0;
         auto end = b.source->live() ? b.end : min(b.source->bytes, b.end + lookahead);
         return load(b.source->path, b.base - off, end) + off;
     }
+
     string_view text(const Block& b, u32 i, bool en) {
         auto off = b.pos(i);
         if (b.source->live()) {
@@ -494,11 +555,13 @@ struct Reader {
         return displayLine({p, (size_t)len}, en, scratch);
     }
 };
+
 struct State {
     Blocks blocks;
     u64 total = 0, matched = 0, bytes = 0, latest = 0, rev = 0;
     bool fileMode = false, en = false;
     shared_ptr<const Query> query;
+
     void append(Block b) {
         b.prior = total;
         b.matchedPrior = matched;
@@ -510,7 +573,9 @@ struct State {
             latest = b.id((u32)b.count() - 1);
         blocks.push_back(move(b));
     }
+
     u64 count(bool filtered) const { return filtered ? matched : total; }
+
     size_t rankBlock(u64 r, bool filtered) const {
         return lower_bound(blocks.begin(), blocks.end(), r,
                            [&](const Block& b, u64 x) {
@@ -519,6 +584,7 @@ struct State {
                            }) -
                blocks.begin();
     }
+
     // 求指定行号之前的行数，处理空块、删除造成的行号间断以及过滤命中。
     u64 rank(u64 id, bool filtered) const {
         auto it =
@@ -537,12 +603,14 @@ struct State {
         auto v = b.hits->values();
         return b.matchedPrior + (lower_bound(v.begin(), v.end(), index) - v.begin());
     }
+
     u64 at(u64 rank, bool filtered) const {
         if (rank >= count(filtered))
             return 0;
         auto& b = blocks[rankBlock(rank, filtered)];
         return b.id(b.ordinal(rank - b.before(filtered), filtered));
     }
+
     template <class Fn> bool visit(u64 begin, u64 stop, bool filtered, bool forward, Fn fn) const {
         if (begin >= stop)
             return false;
@@ -565,6 +633,7 @@ struct State {
         }
         return false;
     }
+
     Json row(Reader& r, const Block& b, u32 k, int highlights = -1) const {
         r.window(b, k);
         auto s = r.text(b, k, en);
@@ -581,6 +650,7 @@ struct State {
         }
         return item;
     }
+
     Json lookup(Reader& r, const Json& ctx) const {
         if (!fileMode) {
             auto id = number(ctx, "id"), index = rank(id, false);
@@ -601,9 +671,11 @@ struct State {
         return nullptr;
     }
 };
+
 void Writer::trim(State& state, mutex& guard, bool lines, bool final) {
     if (pending.empty() || cursor - pending.front().offset < (final ? 2u : 32u) * 1024 * 1024)
         return;
+    // Windows 文件映射起点按 64 KiB 对齐。下方用 pos - start 还原每段索引在映射中的位置。
     const auto start = pending.front().offset & ~u64(65535);
     shared_ptr<Mapping> map;
     try {
@@ -629,6 +701,7 @@ void Writer::trim(State& state, mutex& guard, bool lines, bool final) {
     }
     pending.clear();
 }
+
 void build(Block& b, Reader& r, const Query& q, bool en, const atomic<bool>& stop) {
     if (b.lines && (b.hits != emptyIndex || !q.active()))
         return;
@@ -691,6 +764,7 @@ void parallel(Blocks& jobs, const Query& q, bool en, atomic<bool>& stop, Publish
                 size_t i;
                 {
                     unique_lock lk(gate);
+                    // 未提交的块不能超过队列容量，否则较快的线程会覆盖尚未消费的 ready 槽位。
                     cv.wait(lk, [&] { return stop || next >= n || next < committed + queue; });
                     if (stop || next >= n)
                         return;
@@ -773,6 +847,9 @@ void pushLive(State& state, const shared_ptr<Source>& src, u64 pos, u64 id, stri
     state.total++;
     state.latest = id;
 }
+
+// 每条记录依次存储 8 字节行号、4 字节长度及 UTF-8 正文。
+// 异常退出可能留下不完整的尾记录，恢复时只截去未写完的尾部，非法长度或倒序行号则报错。
 void restoreLive(State& state, const shared_ptr<Source>& src, File& file) {
     const u64 n = file.size();
     vector<char> data(chunk + lookahead * 2);
@@ -800,6 +877,7 @@ void restoreLive(State& state, const shared_ptr<Source>& src, File& file) {
     if (at < n && !SetEndOfFile(file.h))
         io(file.path);
 }
+
 string compressSpaces(string_view s) {
     string out;
     out.reserve(s.size());
@@ -812,9 +890,11 @@ string compressSpaces(string_view s) {
     }
     return out;
 }
+
 bool hexString(const string& s, size_t n) {
     return s.size() == n && s.find_first_not_of("0123456789abcdefABCDEF") == string::npos;
 }
+
 Json style(Json v) {
     if (!v.is_object() || (v["line"] != "straight" && v["line"] != "elbow"))
         fail("text0058");
@@ -834,10 +914,12 @@ Json style(Json v) {
         }
         r[key] = v[key];
     }
+
     struct Option {
         const char* key;
         double lo, hi, value;
     };
+
     for (auto [key, lo, hi, def] :
          {Option{"bubbleWidth", 1, 8, 1}, Option{"lineWidth", 1, 8, 1.5}, Option{"dotSize", 6, 24, 10},
           Option{"dotWidth", 0, 6, 2}, Option{"pointDx", -100000, 100000, 0}}) {
@@ -854,6 +936,7 @@ Json style(Json v) {
     }
     return r;
 }
+
 Json queryFields(const Json& data) {
     Json fields = Json::object();
     for (auto key : {"rules", "mode", "sensitive", "regex", "wholeWord", "level", "pid"})
@@ -863,6 +946,7 @@ Json queryFields(const Json& data) {
         fields["rules"] = Json::array();
     return fields;
 }
+
 // 外观变化不改变命中集合，切换颜色无需再次读取原始文件。
 Json matchKey(Json fields) {
     Json active = Json::array();
@@ -926,17 +1010,21 @@ struct Engine::Impl {
             liveSize = log->size();
         }
     }
+
     ~Impl() { join(); }
+
     void ensureLive() {
         if (!log)
             log = make_unique<File>(live->path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS);
     }
+
     void join() {
         stop = true;
         if (worker.joinable())
             worker.join();
         stop = false;
     }
+
     void cancel(const string& name) {
         if (name == "all")
             closing = true;
@@ -949,11 +1037,14 @@ struct Engine::Impl {
         if (name == "all" || name == "export-all")
             ++cancelExport;
     }
+
     State snapshot() {
         Lock lock(guard);
         return state;
     }
+
     void event(u64 rev) { send("query-state", {{"revision", rev}, {"indexing", false}}); }
+
     void ingest(const vector<string>& lines, Json* hits = nullptr) {
         if (lines.empty())
             return;
@@ -976,6 +1067,7 @@ struct Engine::Impl {
                 bytes += s;
             }
             try {
+                // 整批写入成功后才更新内存索引。写入失败就退回上一个完整批次的末尾。
                 log->write(bytes.data(), (u32)bytes.size());
             } catch (...) {
                 log->seek(liveSize);
@@ -1001,6 +1093,7 @@ struct Engine::Impl {
                     hits->push_back({{"id", state.latest}, {"text", s.substr(0, n)}});
                 }
                 if (indexing) {
+                    // 后台还在统计旧行，新增块的命中排名尚未确定。先隐藏这段尾部，等前面的排名确定再合并。
                     state.blocks.back().matchedPrior = UINT64_MAX;
                     state.matched = available;
                 }
@@ -1054,7 +1147,8 @@ struct Engine::Impl {
         if (!old.is_array() || old.size() != src.size())
             return;
         bool sameQuery = hits.header.is_object() && hits.header.value("query", Json()) == qkey &&
-                         hits.header.value("files", Json()) == old && hits.arrays.size() == index.arrays.size();
+                         hits.header.value("files", Json()) == old &&
+                         hits.arrays.size() == index.arrays.size();
         bool append = false;
         size_t a = 0, b = 0;
         vector<pair<size_t, size_t>> keep;
@@ -1154,6 +1248,7 @@ struct Engine::Impl {
                     publish(i, jobs[i]);
             if (stop)
                 return;
+            // 扫描期间外部程序也能改写原文件。发布缓存前再次比对标识，避免索引指向另一版数据。
             if (fileMode && (idx || hits)) {
                 for (const auto& m : meta) {
                     if (stop)
@@ -1256,9 +1351,10 @@ struct Engine::Impl {
                 state.bytes = state.total = state.latest = progress = 0;
                 reuse = 0;
             }
+            // 查询被取消时可能只发布了部分命中。即使条件相同，也不能把这个前缀当成完整结果。
             const bool resultsReady = !state.fileMode || !q->active() || processed == state.total;
-            const bool unchanged = name == "rules" && complete && !indexing && resultsReady && error.empty() &&
-                                   matchKey(query) == matchKey(next);
+            const bool unchanged = name == "rules" && complete && !indexing && resultsReady &&
+                                   error.empty() && matchKey(query) == matchKey(next);
             state.query = q;
             query = move(next);
             if (!unchanged)
@@ -1266,6 +1362,7 @@ struct Engine::Impl {
             error.clear();
             scanning = fresh;
             indexing = background = fresh || (!unchanged && state.total && q->active());
+            // 后台线程只处理此刻已有的块。实时采集从新块开始追加，避免修改扫描中的索引。
             sealed = state.blocks.size();
             if (background) {
                 auto fingerprint = matchKey(query);
@@ -1278,6 +1375,7 @@ struct Engine::Impl {
             event(rev);
         return {{"revision", rev}};
     }
+
     void scannedReset() {
         processed = state.matched = 0;
         for (auto& b : state.blocks) {
@@ -1285,6 +1383,7 @@ struct Engine::Impl {
             b.matchedPrior = state.query->active() ? UINT64_MAX : 0;
         }
     }
+
     Json stats() {
         Lock lk(guard);
         auto& s = state;
@@ -1309,6 +1408,7 @@ struct Engine::Impl {
         }
         return out;
     }
+
     Json page(const Json& j) {
         bool filtered = j.value("filtered", false);
         u64 size = pageSize(j);
@@ -1320,15 +1420,17 @@ struct Engine::Impl {
             building = scanning;
             s = state;
         }
-        u64 count = min(s.count(filtered), number(j,"limit",UINT64_MAX));
+        u64 count = min(s.count(filtered), number(j, "limit", UINT64_MAX));
         u64 pages = max<u64>(1, (count + size - 1) / size);
         u64 p =
             j.contains("page") && j.at("page") == "last" ? pages : clamp<u64>(number(j, "page", 1), 1, pages);
         u64 first = (p - 1) * size, last = min(count, first + size);
-        if (j.value("continuous",false)) {
-            if (j.contains("page") && j.at("page") == "last") first = count > size ? count-size : 0;
-            first -= min<u64>(first,96);
-            last += min<u64>(count-last,96);
+        // 连续滚动时前后各预取最多 96 行。跟随末尾时从总行数向前取满一屏，避免刚跨块只剩几行。
+        if (j.value("continuous", false)) {
+            if (j.contains("page") && j.at("page") == "last")
+                first = count > size ? count - size : 0;
+            first -= min<u64>(first, 96);
+            last += min<u64>(count - last, 96);
         }
         Json rows = Json::array();
         rows.get_ref<Json::array_t&>().reserve(last - first);
@@ -1345,6 +1447,7 @@ struct Engine::Impl {
         result["rows"] = move(rows);
         return result;
     }
+
     Json locate(const Json& data) {
         Lock lk(guard);
         bool filtered = data.value("filtered", false);
@@ -1367,8 +1470,10 @@ struct Engine::Impl {
             fail("text0245");
         return {{"id", id}, {"page", r / pageSize(data) + 1}, {"revision", state.rev}};
     }
+
     Json find(const Json& j) {
         auto channel = j.value("channel", string{});
+        // 全局令牌用于切换数据源时取消全部查找，通道序号只淘汰同一窗口此前的查找。
         u64 token = cancelFind.load(), ticket;
         {
             Lock lk(guard);
@@ -1463,6 +1568,8 @@ struct Engine::Impl {
                     {"whitespaceMismatch", whitespace}};
         return {{"match", found}, {"revision", s.rev}};
     }
+
+    // 先在锁内取得快照，再在锁外写文件。导出期间新采集的行不属于本次导出。
     Json exportAll(const Json& j) {
         auto destination = pathOf(j.at("destination").get<string>());
         auto token = cancelExport.load();
@@ -1576,7 +1683,7 @@ struct Engine::Impl {
                 u64 x = number(j, "from"), y = number(j, "to");
                 if (!x || x > y || y > 9007199254740991ULL)
                     fail("text0090");
-                const auto unit = j.value("continuous",false) ? 1 : pageSize(j);
+                const auto unit = j.value("continuous", false) ? 1 : pageSize(j);
                 lo = min<u64>(x - 1, hi) * unit;
                 hi = min<u64>(y, hi) * unit;
             } else if (scope == "current") {
@@ -1644,12 +1751,14 @@ struct Engine::Impl {
         prune();
         return {{"removed", removed}, {"revision", rev}};
     }
+
     void saveNotes() {
         auto bytes = Json{{"notes", notes}, {"contexts", contexts}, {"styles", styles}}.dump();
         File tmp(dir / L"annotations.json.part", GENERIC_WRITE, CREATE_ALWAYS);
         tmp.write(bytes.data(), (u32)bytes.size());
         tmp.commit(dir / L"annotations.json");
     }
+
     void prune() {
         Lock lk(annotationMutex);
         if (notes.empty())
@@ -1687,6 +1796,7 @@ struct Engine::Impl {
             send("annotations-changed", nullptr);
         }
     }
+
     Json note(const string& name, const Json& j) {
         Lock lk(annotationMutex);
         if (name == "annotation-default") {
@@ -1793,6 +1903,7 @@ struct Engine::Impl {
         saveNotes();
         return {{"row", row}};
     }
+
     Json call(const string& name, const Json& data) {
         if (name == "stats")
             return stats();
@@ -1864,19 +1975,25 @@ struct Engine::Impl {
 };
 
 Engine::Engine(std::filesystem::path projectFolder, Send send)
-    : impl(std::make_unique<Impl>(std::move(projectFolder), std::move(send))) {}
+    : impl(std::make_unique<Impl>(std::move(projectFolder), std::move(send))) {
+}
+
 Engine::~Engine() = default;
+
 Json Engine::call(const std::string& name, const Json& data) {
     if (data.is_null())
         return impl->call(name, Json::object());
     return impl->call(name, data);
 }
+
 void Engine::cancel(const std::string& name) {
     impl->cancel(name);
 }
+
 void Engine::ingest(std::vector<std::string> lines) {
     impl->ingest(lines);
 }
+
 void Engine::erase(const std::filesystem::path& dir) {
     for (auto name : {L"logs.bin", L"lines.idx", L"hits.idx", L"annotations.json"}) {
         std::filesystem::remove(dir / name);

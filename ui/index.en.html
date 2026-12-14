@@ -22,7 +22,7 @@
         ><span class="badge">DESKTOP</span>
       </div>
       <div class="header-right">
-        <span class="dot"></span> Device and file log viewer <span class="version">v1.18.12</span>
+        <span class="dot"></span> Device and file log viewer <span class="version">v1.18.13</span>
       </div>
     </header>
     <aside>
@@ -34,7 +34,9 @@
       <div class="side-bottom">
         <div class="small-title">Storage policy</div>
         <p>Disk cache · Configurable capture limits</p>
-        <span>Default: 2 hours / 10 GiB per project<br />200 rows per page · Incremental reads</span>
+        <span
+          >Default: 2 hours / 10 GiB per project<br />200 rows per page · Incremental reads</span
+        >
         <div class="storage-track"><i id="storage-fill"></i></div>
         <small id="storage-text">0 MiB / 10 GiB</small>
       </div>
@@ -70,7 +72,6 @@
               id="apply"
               class="primary"
             >
-
               Search</button
             ><button id="add" title="Keep existing conditions and add a new one">＋ Add</button>
           </div>
@@ -161,9 +162,7 @@
           id="favorite-save"
           class="primary"
         >
-
           Save query
-
         </button>
       </div>
       <textarea
@@ -173,12 +172,17 @@
         placeholder="Description (optional): purpose, scenario, troubleshooting steps…"
         aria-label="Favorite description"
       ></textarea
-      ><small>Save the complete condition set and colors, including the keyword currently in the search field.</small
-      ><input id="favorite-search" placeholder="Search name, keyword or description…" aria-label="Search favorites" />
+      ><small
+        >Save the complete condition set and colors, including the keyword currently in the search
+        field.</small
+      ><input
+        id="favorite-search"
+        placeholder="Search name, keyword or description…"
+        aria-label="Search favorites"
+      />
       <div id="favorite-list"></div>
       <div id="favorite-status" role="status"></div>
     </section>
     <script src="app.bundle.js"></script>
   </body>
 </html>
-

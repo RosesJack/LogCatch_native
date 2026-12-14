@@ -1,0 +1,6 @@
+# 界面与 Node 测试共用一套排版规则。模板、正则和界面文本保持原始内容。
+singleQuote: true
+trailingComma: all
+printWidth: 100
+tabWidth: 2
+endOfLine: lf

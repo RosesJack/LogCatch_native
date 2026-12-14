@@ -1,3 +1,4 @@
+// 项目会话的生命周期。Launch 描述启动意图，Project 持有当前目录的使用权。
 #pragma once
 #include "common.h"
 
@@ -14,6 +15,7 @@ class Project {
     fs::path directory(const string& id) const;
     bool claim(const string& id);
     HWND visible(const string& id) const;
+
 public:
     fs::path root, dir;
     string id;

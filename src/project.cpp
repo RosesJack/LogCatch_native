@@ -1,3 +1,4 @@
+// 管理项目目录的独占访问、窗口恢复、跨进程打开请求和缓存清理。
 #include "project.h"
 #include "engine.h"
 #include <shellapi.h>
@@ -6,48 +7,67 @@ namespace {
 bool valid(const string& id) {
     return id.size() == 36 && id.find_first_not_of("0123456789ABCDEFabcdef-") == string::npos;
 }
+
+// 以零共享模式持有锁文件，进程退出后系统自动关闭句柄。不能仅靠文件是否存在判断占用。
 HANDLE acquire(const fs::path& dir) {
-    return CreateFileW((dir / L"session.lock").c_str(), GENERIC_WRITE | DELETE, 0, nullptr,
-                       OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    return CreateFileW((dir / L"session.lock").c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS,
+                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
 }
+
 bool active(const fs::path& dir) {
     auto file = dir / L"session.lock";
     HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) return GetLastError() != ERROR_FILE_NOT_FOUND;
+    if (handle == INVALID_HANDLE_VALUE)
+        return GetLastError() != ERROR_FILE_NOT_FOUND;
     CloseHandle(handle);
     return false;
 }
+
 uint64_t diskUsage(const fs::path& dir, Json* breakdown = nullptr) {
     uint64_t bytes = 0;
     WIN32_FIND_DATAW entry;
-    HANDLE search = FindFirstFileExW((dir / L"*").c_str(), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, 0);
-    if (search == INVALID_HANDLE_VALUE) return 0;
+    HANDLE search =
+        FindFirstFileExW((dir / L"*").c_str(), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, 0);
+    if (search == INVALID_HANDLE_VALUE)
+        return 0;
     do {
-        if (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
-        if (!wcscmp(entry.cFileName, L"session.lock")) continue;
+        if (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+            continue;
+        if (!wcscmp(entry.cFileName, L"session.lock"))
+            continue;
         uint64_t size = (uint64_t(entry.nFileSizeHigh) << 32) | entry.nFileSizeLow;
         bytes += size;
-        if (breakdown) breakdown->push_back({{"name", utf8(entry.cFileName)}, {"bytes", size}});
+        if (breakdown)
+            breakdown->push_back({{"name", utf8(entry.cFileName)}, {"bytes", size}});
     } while (FindNextFileW(search, &entry));
     FindClose(search);
     return bytes;
 }
-}
+} // namespace
 
 fs::path Project::directory(const string& key) const {
     require(valid(key), "text0255");
     fs::path p = root / "projects" / key;
     auto attrs = GetFileAttributesW(p.c_str());
     require(attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
-            !(attrs & FILE_ATTRIBUTE_REPARSE_POINT), "text0256");
+                !(attrs & FILE_ATTRIBUTE_REPARSE_POINT),
+            "text0256");
     return p;
 }
+
+// 恢复项目时先取得独占权，读取失败就释放锁，避免无效项目阻塞其他窗口。
 bool Project::claim(const string& key) {
-    if (!valid(key)) return false;
+    if (!valid(key))
+        return false;
     fs::path p;
-    try { p = directory(key); } catch (...) { return false; }
+    try {
+        p = directory(key);
+    } catch (...) {
+        return false;
+    }
     auto h = acquire(p);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
     auto info = readJson(p / "project.json");
     if (str(info, "id") != key || flag(info, "cleared") || !info["files"].is_array()) {
         CloseHandle(h);
@@ -59,14 +79,17 @@ bool Project::claim(const string& key) {
     meta = std::move(info);
     return true;
 }
+
 Project::Project(const Launch& args) : root(args.root) {
     fs::create_directories(root / "projects");
-    if (!args.reopen.empty()) require(claim(args.reopen), "text0232");
+    if (!args.reopen.empty())
+        require(claim(args.reopen), "text0232");
     else if (!args.fresh && args.paths.empty()) {
         auto previous = str(readJson(root / "last-project.json"), "id");
         if (!claim(previous) && previous.empty()) {
             for (const auto& row : list())
-                if (!flag(row, "active") && claim(str(row, "id"))) break;
+                if (!flag(row, "active") && claim(str(row, "id")))
+                    break;
         }
     }
     if (id.empty()) {
@@ -79,74 +102,98 @@ Project::Project(const Launch& args) : root(args.root) {
     }
     meta["pid"] = GetCurrentProcessId();
     meta["window"] = 0;
-    if (!args.paths.empty()) meta["files"] = args.paths;
+    if (!args.paths.empty())
+        meta["files"] = args.paths;
     save();
 }
+
+// 清空过的项目不再登记为上次项目，否则下次启动可能恢复到空目录。
 Project::~Project() {
     bool cleared = flag(meta, "cleared");
     try {
         meta["pid"] = nullptr;
         meta["window"] = 0;
         save();
-        if (!cleared) writeJson(root / "last-project.json", {{"id", id}, {"closedAt", isoTime()}});
-        else DeleteFileW((dir / "project.json").c_str());
-    } catch (...) {}
+        if (!cleared)
+            writeJson(root / "last-project.json", {{"id", id}, {"closedAt", isoTime()}});
+        else
+            DeleteFileW((dir / "project.json").c_str());
+    } catch (...) {
+    }
     CloseHandle(lock);
-    if (cleared) RemoveDirectoryW(dir.c_str());
+    if (cleared)
+        RemoveDirectoryW(dir.c_str());
 }
-void Project::save() { writeJson(dir / "project.json", meta); }
+
+void Project::save() {
+    writeJson(dir / "project.json", meta);
+}
+
 void Project::ready(HWND hwnd) {
     meta["window"] = reinterpret_cast<uintptr_t>(hwnd);
     meta["readyAt"] = isoTime();
     save();
 }
-uint64_t Project::bytes() const { return diskUsage(dir); }
+
+uint64_t Project::bytes() const {
+    return diskUsage(dir);
+}
+
 Json Project::list() const {
     auto names = readJson(root / "project-names.json");
     auto result = array;
     for (const auto& folder : fs::directory_iterator(root / "projects")) {
         auto key = pathText(folder.path().filename());
-        if (!valid(key)) continue;
+        if (!valid(key))
+            continue;
         try {
             auto p = directory(key);
             auto info = readJson(p / "project.json");
-            if (str(info, "id") != key || !info["files"].is_array() || flag(info,"cleared")) continue;
-            info["name"] = names.value(key,"");
+            if (str(info, "id") != key || !info["files"].is_array() || flag(info, "cleared"))
+                continue;
+            info["name"] = names.value(key, "");
             info["current"] = id == key;
             info["active"] = key == id || active(p);
             info["breakdown"] = array;
             info["bytes"] = diskUsage(p, &info["breakdown"]);
             info.erase("query");
             result.push_back(std::move(info));
-        } catch (...) {}
+        } catch (...) {
+        }
     }
-    std::sort(result.begin(), result.end(), [](const Json& a, const Json& b) {
-        return a.at("createdAt") > b.at("createdAt");
-    });
+    std::sort(result.begin(), result.end(),
+              [](const Json& a, const Json& b) { return a.at("createdAt") > b.at("createdAt"); });
     return result;
 }
+
 HWND Project::visible(const string& key) const {
     auto info = readJson(directory(key) / "project.json");
     HWND hwnd = reinterpret_cast<HWND>(info.value("window", uintptr_t{}));
     DWORD pid = 0;
     wchar_t cls[64] = {};
-    if (!hwnd || !IsWindowVisible(hwnd) || !GetWindowThreadProcessId(hwnd, &pid) ||
-        info["pid"] != pid || !GetClassNameW(hwnd, cls, 64) || wcscmp(cls, windowClass)) return nullptr;
+    if (!hwnd || !IsWindowVisible(hwnd) || !GetWindowThreadProcessId(hwnd, &pid) || info["pid"] != pid ||
+        !GetClassNameW(hwnd, cls, 64) || wcscmp(cls, windowClass))
+        return nullptr;
     return hwnd;
 }
+
 Json Project::open(const string& key) {
     auto path = directory(key);
     require(str(readJson(path / "project.json"), "id") == key, "text0232");
-    if (key == id) return {{"state","current"}};
+    if (key == id)
+        return {{"state", "current"}};
     if (!active(path)) {
         wstring args = L"--open-project=" + wide(key) + L" --user-data-dir=\"" + root.wstring() + L"\"";
-        require(INT_PTR(ShellExecuteW(nullptr, L"open", executable().c_str(), args.c_str(),
-                                      nullptr, SW_SHOWNORMAL)) > 32, "text0233");
+        require(INT_PTR(ShellExecuteW(nullptr, L"open", executable().c_str(), args.c_str(), nullptr,
+                                      SW_SHOWNORMAL)) > 32,
+                "text0233");
     }
     string token = uuid();
     requests[token] = {key, GetTickCount64()};
-    return {{"state","opening"},{"requestId",token}};
+    return {{"state", "opening"}, {"requestId", token}};
 }
+
+// 新窗口启动和界面就绪是两个阶段。调用方用令牌轮询，避免阻塞当前窗口。
 Json Project::poll(const string& token) {
     auto it = requests.find(token);
     require(it != requests.end(), "text0234");
@@ -157,13 +204,15 @@ Json Project::poll(const string& token) {
         DWORD_PTR success = 0;
         if (SendMessageTimeoutW(hwnd, activateMessage, 0, 0, SMTO_ABORTIFHUNG, 300, &success) && success) {
             requests.erase(it);
-            return {{"state","ready"}};
+            return {{"state", "ready"}};
         }
     }
-    if (GetTickCount64() - it->second.second <= 15000) return {{"state","opening"}};
+    if (GetTickCount64() - it->second.second <= 15000)
+        return {{"state", "opening"}};
     requests.erase(it);
     throw std::runtime_error("text0236");
 }
+
 void Project::erase(const string& key) {
     auto p = directory(key);
     if (key == id) {

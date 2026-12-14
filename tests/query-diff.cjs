@@ -124,9 +124,28 @@ const headers = [];
 seed = 133;
 const ws = () => pick([' ', ' ', ' ', '    ', '\t', '\u2004', '\uFEFF', '', '\v', '\t\t']);
 for (let i = 0; i < 30000; ++i) {
-  const date = pick(['12-04 ', '12-01T', '2026-05-04T', '2026-12-01 ', '01-31 ', '13-15 ', '12-13\t', '']);
+  const date = pick([
+    '12-04 ',
+    '12-01T',
+    '2026-05-04T',
+    '2026-12-01 ',
+    '01-31 ',
+    '13-15 ',
+    '12-13\t',
+    '',
+  ]);
   const time = pick(['12:08:01', '23:59:59', '23:59:59', '24:00:00', '02:06:01']);
-  const ms = pick(['.000', '.000', '.12000', '.0000000000', '.000000000', ',020', '.0', '.11111111', '']);
+  const ms = pick([
+    '.000',
+    '.000',
+    '.12000',
+    '.0000000000',
+    '.000000000',
+    ',020',
+    '.0',
+    '.11111111',
+    '',
+  ]);
   const tz = pick(['+00:00', 'Z', '', '', '', '', '-1200', '+08:0', '']);
   const ts = date + time + ms + tz;
   const lv = pick('VDIWEFAX');
@@ -211,8 +230,11 @@ for (let i = 0; i < tests.length; i++) {
     const hit = matches(s, rules, mode, sensitive, t);
     const highlights = regex || wholeWord ? ranges(s, rules, sensitive, 1000, t) : null;
     const first = active
-      ? (occurrences(s, active.text, { regex, sensitive, scope: wholeWord ? 'word' : 'contains' }).next()
-          .value ?? null)
+      ? (occurrences(s, active.text, {
+          regex,
+          sensitive,
+          scope: wholeWord ? 'word' : 'contains',
+        }).next().value ?? null)
       : null;
     assert.deepEqual(actual[i][j], [hit, highlights, first], JSON.stringify({ t, s }));
   }

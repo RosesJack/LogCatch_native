@@ -1,3 +1,4 @@
+// 在临时项目中验证索引复用、查询和实时采集，并记录大文件扫描与读取耗时。
 #include "engine.h"
 #include <windows.h>
 #include <atomic>
@@ -8,10 +9,10 @@
 
 using namespace std;
 namespace fs = std::filesystem;
-#define CHECK(expr)                                                                                            \
-    do {                                                                                                       \
-        if (!(expr))                                                                                           \
-            throw runtime_error("line " + to_string(__LINE__) + ": " #expr);                                   \
+#define CHECK(expr)                                                                                          \
+    do {                                                                                                     \
+        if (!(expr))                                                                                         \
+            throw runtime_error("line " + to_string(__LINE__) + ": " #expr);                                 \
     } while (false)
 
 namespace {
@@ -19,24 +20,30 @@ struct Fixture {
     fs::path dir = fs::temp_directory_path() / (L"LogCatch-native-test-" + to_wstring(GetCurrentProcessId()) +
                                                 L"-" + to_wstring(GetTickCount64()));
     fs::path project = dir / L"project";
+
     Fixture() { CHECK(fs::create_directory(dir)); }
+
     ~Fixture() {
         error_code ec;
         fs::remove_all(dir, ec);
     }
 };
+
 string utf8(const fs::path& p) {
     auto s = p.u8string();
     return string((const char*)s.data(), s.size());
 }
+
 string read(const fs::path& p) {
     ifstream f(p, ios::binary);
     return {istreambuf_iterator<char>(f), {}};
 }
+
 void write(const fs::path& p, string_view s, bool append = false) {
     ofstream f(p, ios::binary | (append ? ios::app : ios::trunc));
     CHECK(f.write(s.data(), s.size()));
 }
+
 Json wait(Engine& e) {
     for (int tries = 0; tries < 30000; ++tries) {
         auto s = e.call("stats");
@@ -49,9 +56,11 @@ Json wait(Engine& e) {
     }
     throw runtime_error("index timeout");
 }
+
 Json rule(const string& word) {
     return {{"rules", Json::array({Json{{"text", word}}})}, {"mode", "any"}};
 }
+
 const Json hit = {{"filtered", true}};
 
 void fileCases() {
@@ -134,6 +143,7 @@ void fileCases() {
         CHECK(read(a) == "replacement");
     }
 }
+
 void liveCases() {
     Fixture t;
     {
@@ -189,6 +199,7 @@ void liveCases() {
         CHECK(packet.at("hits")[2]["text"] == "error 4");
     }
 }
+
 void concurrentLive() {
     Fixture t;
     Engine e(t.project, {});
@@ -219,6 +230,7 @@ void concurrentLive() {
     CHECK(e.call("page", hit).at("count") == 1200 * 128);
     CHECK(e.call("find-global", {{"query", "处理完毕"}, {"filtered", true}}).at("match").at("id") == 2);
 }
+
 void boundaries() {
     Fixture t;
     auto file = t.dir / L"test.log";
@@ -256,6 +268,7 @@ void boundaries() {
     CHECK(wait(e)["total"] == 5);
     CHECK(e.call("page", hit)["count"] == 1);
 }
+
 void benchmark(int millions) {
     Fixture t;
     string first =
@@ -330,6 +343,7 @@ void benchmark(int millions) {
     CHECK(task.get());
 }
 } // namespace
+
 int main(int argc, char** argv) {
     try {
         fileCases();

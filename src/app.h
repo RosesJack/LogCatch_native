@@ -1,3 +1,4 @@
+// 每个窗口持有一个 Workbench。各后台队列共享它的资源，退出时必须先停止任务。
 #pragma once
 #include "project.h"
 #include "settings.h"
@@ -35,10 +36,13 @@ class Workbench {
     Json openFiles(const Json& paths);
     Json bootstrap(bool loading);
     void checkTarget(const fs::path& path);
+
 public:
     Workbench(HWND hwnd, const Launch& args, std::function<void(Json)> output);
     ~Workbench();
+
     const Json& initial() const { return boot; }
+
     void request(string id, string name, Json data);
     void timer();
 };

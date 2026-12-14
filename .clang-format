@@ -1,0 +1,17 @@
+# Windows 原生代码采用四空格缩进，保留平台头文件的载入顺序。
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++20
+IndentWidth: 4
+ContinuationIndentWidth: 4
+AccessModifierOffset: -4
+ColumnLimit: 110
+PointerAlignment: Left
+SortIncludes: Never
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+BreakBeforeBraces: Attach
+SeparateDefinitionBlocks: Always
+ReflowComments: false
+LineEnding: LF

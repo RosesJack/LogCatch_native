@@ -1,69 +1,98 @@
+// 校验搜索条件和采集限制，合并多窗口设置，并处理收藏与主题的导入导出。
 #include "settings.h"
 #include "query.h"
 #include <set>
 
 namespace {
 bool color(const string& s) {
-    return s.size() == 7 && s.front() == '#' && s.find_first_not_of("0123456789abcdefABCDEF", 1) == string::npos;
+    return s.size() == 7 && s.front() == '#' &&
+           s.find_first_not_of("0123456789abcdefABCDEF", 1) == string::npos;
 }
+
 string cut(const string& text, size_t max) {
     auto s = wide(text);
     constexpr wchar_t ws[] = L" \t\r\n\v\f\u00A0\u3000\uFEFF";
     auto begin = s.find_first_not_of(ws);
-    if (begin == wstring::npos) return {};
+    if (begin == wstring::npos)
+        return {};
     s = s.substr(begin, std::min(max, s.find_last_not_of(ws) - begin + 1));
-    if (!s.empty() && IS_HIGH_SURROGATE(s.back())) s.pop_back();
+    if (!s.empty() && IS_HIGH_SURROGATE(s.back()))
+        s.pop_back();
     return utf8(s);
 }
+
 Json limits(const Json& input) {
     auto number = [&](const char* key, double fallback, double max) {
-        if (!input.contains(key) || !input[key].is_number()) return fallback;
+        if (!input.contains(key) || !input[key].is_number())
+            return fallback;
         double n = input[key].get<double>();
         return n >= .01 && n <= max ? n : fallback;
     };
     return {{"hours", number("hours", 2, 168)}, {"gib", number("gib", 10, 1024)}};
 }
-}
+} // namespace
+
 Json pageLimits(const Json& stats) {
     MEMORYSTATUSEX memory = {sizeof(memory)};
     GlobalMemoryStatusEx(&memory);
     auto budget = std::min(256.0 * 1048576, memory.ullAvailPhys * .06);
     auto avg = stats.value("bytes", 0.) / std::max(1., stats.value("total", 0.));
     auto max = std::clamp(int(budget / (2 * std::max(4096., avg * 8))), 50, 20000);
-    return {{"min",50},{"max",max},{"freeMiB", memory.ullAvailPhys >> 20},{"budgetMiB",int(budget / 1048576)}};
+    return {{"min", 50},
+            {"max", max},
+            {"freeMiB", memory.ullAvailPhys >> 20},
+            {"budgetMiB", int(budget / 1048576)}};
 }
+
 Json normalizeQuery(const Json& input) {
     auto rows = input.value("rules", array);
     require(rows.is_array() && rows.size() <= 30, "text0123");
     auto rules = array;
     for (const auto& row : rows) {
-        require(wide(str(row,"text")).size() <= 65536, "text0152");
-        string text = cut(str(row, "text"), 65536), c = str(row,"color"), join = str(row,"join");
-        if (text.empty()) continue;
-        Json rule = {{"text", text}, {"color", color(c) ? c : "#ff0000"}, {"disabled",flag(row,"disabled")},
-                     {"negate",flag(row,"negate")}};
-        for (auto key : {"regex","wholeWord","sensitive"}) rule[key] = flag(row.contains(key) ? row : input,key);
-        if (join == "all" || join == "any") rule["join"] = join;
+        require(wide(str(row, "text")).size() <= 65536, "text0152");
+        string text = cut(str(row, "text"), 65536), c = str(row, "color"), join = str(row, "join");
+        if (text.empty())
+            continue;
+        Json rule = {{"text", text},
+                     {"color", color(c) ? c : "#ff0000"},
+                     {"disabled", flag(row, "disabled")},
+                     {"negate", flag(row, "negate")}};
+        // 旧项目只存全局选项。逐项检查字段是否存在，保留新规则显式设置的 false。
+        for (auto key : {"regex", "wholeWord", "sensitive"})
+            rule[key] = flag(row.contains(key) ? row : input, key);
+        if (join == "all" || join == "any")
+            rule["join"] = join;
         rules.push_back(std::move(rule));
     }
     auto pid = str(input, "pid"), level = str(input, "level");
-    if (pid.starts_with("0") || pid.size() > 10 || pid.find_first_not_of("0123456789") != string::npos) pid.clear();
-    if (level.size() != 1 || level.find_first_not_of("VDIWEF") != string::npos) level.clear();
-    return {{"rules",std::move(rules)}, {"mode",str(input,"mode") == "all" ? "all" : "any"},
-            {"level",level},{"pid",pid},{"regex",flag(input,"regex")},{"wholeWord",flag(input,"wholeWord")},
-            {"sensitive",flag(input,"sensitive")}};
+    if (pid.starts_with("0") || pid.size() > 10 || pid.find_first_not_of("0123456789") != string::npos)
+        pid.clear();
+    if (level.size() != 1 || level.find_first_not_of("VDIWEF") != string::npos)
+        level.clear();
+    return {{"rules", std::move(rules)},
+            {"mode", str(input, "mode") == "all" ? "all" : "any"},
+            {"level", level},
+            {"pid", pid},
+            {"regex", flag(input, "regex")},
+            {"wholeWord", flag(input, "wholeWord")},
+            {"sensitive", flag(input, "sensitive")}};
 }
 
 Settings::Settings(const fs::path& root) : root(root) {
-    data = {{"language","zh-CN"},{"adb","adb"},{"hdc","hdc"},{"theme",object},{"display",object},
-            {"shortcuts",object},{"manualSearch",false},{"queryColor","#ff0000"},{"searchHistory",array}};
+    data = {
+        {"language", "zh-CN"},   {"adb", "adb"},        {"hdc", "hdc"},          {"theme", object},
+        {"display", object},     {"shortcuts", object}, {"manualSearch", false}, {"queryColor", "#ff0000"},
+        {"searchHistory", array}};
     data.update(readJson(root / "settings.json"));
     data["captureLimits"] = limits(data["captureLimits"]);
-    for (auto key : {"all","hit"}) {
+    for (auto key : {"all", "hit"}) {
         auto& size = data["pageSizes"][key];
-        if (!size.is_number_integer() || size < 50 || size > 20000) size = 200;
+        if (!size.is_number_integer() || size < 50 || size > 20000)
+            size = 200;
     }
 }
+
+// 其他窗口可能刚写入设置。在跨进程锁内重新读取并只合并本次改动，避免覆盖无关字段。
 void Settings::save(const Json& changes) {
     SettingsLock lock;
     auto shared = readJson(root / "settings.json");
@@ -74,52 +103,59 @@ void Settings::save(const Json& changes) {
 
 Json Settings::favorites(const Json& input, const fs::path& file) {
     auto path = root / "favorites.json";
-    auto type = str(input,"type");
+    auto type = str(input, "type");
     SettingsLock lock;
     auto items = readJson(path, array);
-    if (type == "list") return items;
+    if (type == "list")
+        return items;
     if (type == "export") {
-        for (auto& x : items) x.erase("id");
-        writeJson(file, {{"format","LogCatchFavorites"},{"version",1},{"items",items}});
-        return {{"count",items.size()}};
+        for (auto& x : items)
+            x.erase("id");
+        writeJson(file, {{"format", "LogCatchFavorites"}, {"version", 1}, {"items", items}});
+        return {{"count", items.size()}};
     }
     auto exists = [&](const string& name, const string& ignore = "") {
         auto key = wide(name);
         for (auto& x : items) {
-            if (ignore != str(x,"id") &&
-                CompareStringOrdinal(key.c_str(), -1, wide(str(x,"name")).c_str(), -1, TRUE) == CSTR_EQUAL)
+            if (ignore != str(x, "id") &&
+                CompareStringOrdinal(key.c_str(), -1, wide(str(x, "name")).c_str(), -1, TRUE) == CSTR_EQUAL)
                 return true;
         }
         return false;
     };
     auto describe = [](const Json& x) {
-        require(!x.contains("description") || x["description"].is_null() || x["description"].is_string(), "text0132");
+        require(!x.contains("description") || x["description"].is_null() || x["description"].is_string(),
+                "text0132");
         return cut(str(x, "description"), 1000);
     };
     auto make = [&](const Json& row, const string& name) {
         require(row.contains("rules"), "text0123");
         auto entry = normalizeQuery(row);
         Query validation(entry);
-        require(!entry["rules"].empty() || !str(entry,"level").empty(), type == "import" ? "text0137" : "text0140");
-        entry.update(Json{{"name",name},{"description",describe(row)},{"id",uuid()}});
+        require(!entry["rules"].empty() || !str(entry, "level").empty(),
+                type == "import" ? "text0137" : "text0140");
+        entry.update(Json{{"name", name}, {"description", describe(row)}, {"id", uuid()}});
         return entry;
     };
     if (type == "import") {
         require(fs::file_size(file) <= 1048576, "text0196");
         auto share = readJson(file);
-        require(str(share,"format") == "LogCatchFavorites" && share["version"] == 1 && share["items"].is_array(), "text0197");
+        require(str(share, "format") == "LogCatchFavorites" && share["version"] == 1 &&
+                    share["items"].is_array(),
+                "text0197");
         require(share["items"].size() + items.size() <= 100, "text0135");
         for (auto& row : share["items"]) {
             string base = cut(str(row, "name"), 65), name = base;
             require(!name.empty(), "text0136");
             int index = 2;
-            while (exists(name)) name = base + localize(data["language"] == "en","text0138") + std::to_string(index++) + ")";
+            while (exists(name))
+                name = base + localize(data["language"] == "en", "text0138") + std::to_string(index++) + ")";
             items.push_back(make(row, name));
         }
         writeJson(path, items);
-        return {{"count",share["items"].size()},{"items",items}};
+        return {{"count", share["items"].size()}, {"items", items}};
     }
-    auto name = cut(str(input,"name"),80), id = str(input,"id");
+    auto name = cut(str(input, "name"), 80), id = str(input, "id");
     if (type == "save" || type == "rename") {
         require(!name.empty(), "text0133");
         require(!exists(name, type == "save" ? "" : id), "text0134");
@@ -128,23 +164,29 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
         require(items.size() < 100, "text0139");
         items.insert(items.begin(), make(input, name));
     } else {
-        auto it = std::find_if(items.begin(),items.end(),[&](const auto& x){return str(x,"id") == id;});
-        require(it != items.end(),"text0141");
-        if (type == "rename") (*it)["name"] = name;
-        else if (type == "describe") (*it)["description"] = describe(input);
-        else if (type == "delete") items.erase(it);
-        else throw std::runtime_error("text0142");
+        auto it = std::find_if(items.begin(), items.end(), [&](const auto& x) { return str(x, "id") == id; });
+        require(it != items.end(), "text0141");
+        if (type == "rename")
+            (*it)["name"] = name;
+        else if (type == "describe")
+            (*it)["description"] = describe(input);
+        else if (type == "delete")
+            items.erase(it);
+        else
+            throw std::runtime_error("text0142");
     }
     writeJson(path, items);
     return items;
 }
 
 Json Settings::handle(const string& name, const Json& input, const fs::path& file) {
-    if (name == "settings") return data;
-    if (name == "favorites" || name == "favorites-share") return favorites(input, file);
+    if (name == "settings")
+        return data;
+    if (name == "favorites" || name == "favorites-share")
+        return favorites(input, file);
     if (name == "theme-share") {
-        if (str(input,"type") == "export") {
-            writeJson(file, {{"format","LogCatchTheme"},{"version",1},{"theme",data["theme"]}});
+        if (str(input, "type") == "export") {
+            writeJson(file, {{"format", "LogCatchTheme"}, {"version", 1}, {"theme", data["theme"]}});
             return true;
         }
         require(fs::file_size(file) <= 1048576, "text0269");
@@ -153,12 +195,12 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
         return j["theme"];
     }
     if (name == "theme" || name == "display") {
-        save({{name,input}});
+        save({{name, input}});
         return input;
     }
     if (name == "tool-path") {
         require(input == "adb" || input == "hdc", "text0218");
-        save({{input.get<string>(),pathText(file)}});
+        save({{input.get<string>(), pathText(file)}});
         return data;
     }
     if (name == "shortcuts") {
@@ -166,37 +208,48 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
             auto keys = input.at("bindings");
             require(keys.is_object() && keys.size() <= 200, "text0229");
             std::set<string> distinct;
-            for (auto& [key,val] : keys.items()) {
-                require(!key.empty() && key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == string::npos
-                        && val.is_string() && wide(val.get<string>()).size() <= 80, "text0229");
+            for (auto& [key, val] : keys.items()) {
+                require(!key.empty() &&
+                            key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == string::npos &&
+                            val.is_string() && wide(val.get<string>()).size() <= 80,
+                        "text0229");
                 require(val == "" || distinct.insert(val.get<string>()).second, "text0230");
             }
-            save({{"shortcuts",keys}});
+            save({{"shortcuts", keys}});
         }
         return data["shortcuts"];
     }
     if (name == "preferences") {
         Json changes = object;
-        if (input.contains("language")) changes["language"] = input["language"] == "en" ? "en" : "zh-CN";
-        if (input.contains("manualSearch")) changes["manualSearch"] = flag(input,"manualSearch");
-        if (color(str(input,"queryColor"))) changes["queryColor"] = input["queryColor"];
-        if (!changes.empty()) save(changes);
-        return {{"language",data["language"]},{"manualSearch",data["manualSearch"]},{"queryColor",data["queryColor"]}};
+        if (input.contains("language"))
+            changes["language"] = input["language"] == "en" ? "en" : "zh-CN";
+        if (input.contains("manualSearch"))
+            changes["manualSearch"] = flag(input, "manualSearch");
+        if (color(str(input, "queryColor")))
+            changes["queryColor"] = input["queryColor"];
+        if (!changes.empty())
+            save(changes);
+        return {{"language", data["language"]},
+                {"manualSearch", data["manualSearch"]},
+                {"queryColor", data["queryColor"]}};
     }
     if (name == "capture-limits") {
-        if (input.is_object()) save({{"captureLimits",limits(input)}});
+        if (input.is_object())
+            save({{"captureLimits", limits(input)}});
         return data["captureLimits"];
     }
     if (name == "search-history") {
         SettingsLock lock;
         auto shared = readJson(root / "settings.json");
         auto history = shared.value("searchHistory", array);
-        auto text = cut(str(input,"text"),65536);
-        if (flag(input,"clear")) history = array;
+        auto text = cut(str(input, "text"), 65536);
+        if (flag(input, "clear"))
+            history = array;
         else if (!text.empty()) {
             history.erase(std::remove(history.begin(), history.end(), text), history.end());
             history.insert(history.begin(), Json(text));
-            while (history.size() > 50) history.erase(history.end()-1);
+            while (history.size() > 50)
+                history.erase(history.end() - 1);
         }
         if (input.is_object()) {
             shared["searchHistory"] = data["searchHistory"] = history;

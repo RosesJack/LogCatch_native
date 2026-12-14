@@ -1,4 +1,11 @@
-param([switch]$Tests, [switch]$Package, [switch]$Fast, [int]$Millions = 1, [string]$OutputDirectory = 'dist')
+# 构建 Windows x64 应用，可选运行原生回归测试及生成安装包。Millions 指定性能测试的百万行数。
+param(
+    [switch]$Tests,
+    [switch]$Package,
+    [switch]$Fast,
+    [int]$Millions = 1,
+    [string]$OutputDirectory = 'dist'
+)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force build,build\sdk,dist | Out-Null
@@ -18,48 +25,67 @@ if (!(Test-Path $zip) -or (Get-FileHash $zip).Hash -ne $sha) {
 & tar.exe -xf $zip -C build\sdk build/native/include build/native/x64/WebView2LoaderStatic.lib
 if ($LASTEXITCODE) { throw 'WebView2 SDK extraction failed.' }
 
+# 脚本按依赖顺序拼接。分号隔开相邻模块，避免下一段立即执行函数被当作前一表达式的调用。
 function Write-Bundle($path, $parts, $sep) {
     $text = ($parts | ForEach-Object { [IO.File]::ReadAllText((Resolve-Path -LiteralPath $_).Path) }) -join $sep
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot $path), $text, [Text.UTF8Encoding]::new($false))
 }
+
 $renderer = @(
-    'localization','motion','log-level','renderer','about','splitter','workspace','reading',
-    'annotation-route','annotation-layout','annotation-floats','annotation-sidebar','compact-layout',
-    'toolbar-enhancements','control-icons','refined-toolbar','cache-manager','toolbar-dock','search-task',
-    'extended-controls','process-search','responsive-toolbar','usage-tips','shortcuts','preferences','startup'
+    'localization', 'motion', 'log-level', 'renderer', 'about', 'splitter', 'workspace', 'reading',
+    'annotation-route', 'annotation-layout', 'annotation-floats', 'annotation-sidebar', 'compact-layout',
+    'toolbar-enhancements', 'control-icons', 'refined-toolbar', 'cache-manager', 'toolbar-dock', 'search-task',
+    'extended-controls', 'process-search', 'responsive-toolbar', 'usage-tips', 'shortcuts', 'preferences', 'startup'
 )
-$bridge = @('palette','display','annotation-style','bridge')
+$bridge = @('palette', 'display', 'annotation-style', 'bridge')
 Write-Bundle 'build\bridge.js' ($bridge | ForEach-Object { "ui\$_.js" }) "`n;`n"
 Write-Bundle 'build\app.bundle.js' ($renderer | ForEach-Object { "ui\$_.js" }) "`n;`n"
-Write-Bundle 'build\licenses.txt' @('LICENSE','NOTICE','third_party\RE2-LICENSE.txt','third_party\WebView2-LICENSE.txt','third_party\nlohmann\LICENSE.MIT') "`n`n"
+Write-Bundle 'build\licenses.txt' @(
+    'LICENSE', 'NOTICE', 'third_party\RE2-LICENSE.txt', 'third_party\WebView2-LICENSE.txt',
+    'third_party\nlohmann\LICENSE.MIT'
+) "`n`n"
 & rc.exe /nologo /I. /fobuild\app.res src\resources.rc
 if ($LASTEXITCODE) { throw 'Resource compilation failed.' }
 
-$flags = @('/nologo','/c','/MP','/O2','/Ob3','/Gy','/Gw','/MT','/std:c++20','/EHsc','/utf-8','/DNOMINMAX','/DUNICODE','/D_UNICODE','/DNDEBUG','/Ithird_party','/Isrc','/Ibuild/re2','/Ibuild/sdk/build/native/include')
-$link = @('/NOLOGO','/OPT:REF','/OPT:ICF','/INCREMENTAL:NO')
+$flags = @(
+    '/nologo', '/c', '/MP', '/O2', '/Ob3', '/Gy', '/Gw', '/MT', '/std:c++20', '/EHsc', '/utf-8',
+    '/DNOMINMAX', '/DUNICODE', '/D_UNICODE', '/DNDEBUG', '/Ithird_party', '/Isrc', '/Ibuild/re2',
+    '/Ibuild/sdk/build/native/include'
+)
+$link = @('/NOLOGO', '/OPT:REF', '/OPT:ICF', '/INCREMENTAL:NO')
 if (!$Fast) { $flags += '/GL'; $link += '/LTCG' }
 $mode = if ($Fast) { 'dev' } else { 'release' }
 $dir = "build\$mode"
 New-Item -ItemType Directory -Force $dir | Out-Null
 $src = Get-ChildItem src -File -Filter *.cpp
+# 不维护单独的头文件依赖图。任一公共头文件或编译参数改变，都重新编译所有受影响的对象。
 $headers = (Get-ChildItem src -Filter *.h | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
 $rebuild = @($src | Where-Object {
     $target = Get-Item -LiteralPath "$dir\$($_.BaseName).obj" -ErrorAction SilentlyContinue
-    !$target -or $target.LastWriteTimeUtc -lt $_.LastWriteTimeUtc -or $target.LastWriteTimeUtc -lt $headers -or $target.LastWriteTimeUtc -lt (Get-Item $PSCommandPath).LastWriteTimeUtc
+    !$target -or
+        $target.LastWriteTimeUtc -lt $_.LastWriteTimeUtc -or
+        $target.LastWriteTimeUtc -lt $headers -or
+        $target.LastWriteTimeUtc -lt (Get-Item $PSCommandPath).LastWriteTimeUtc
 } | ForEach-Object { $_.FullName })
 if ($rebuild.Count) {
     & cl.exe @flags "/Fo$dir\" @rebuild
     if ($LASTEXITCODE) { throw 'C++ compilation failed.' }
 }
 $objects = $src | ForEach-Object { "$dir\$($_.BaseName).obj" }
-$libs = @('build\re2.lib','build\sdk\build\native\x64\WebView2LoaderStatic.lib','user32.lib','gdi32.lib','ole32.lib','oleaut32.lib','shell32.lib','shlwapi.lib','uuid.lib','bcrypt.lib','psapi.lib','dwmapi.lib','version.lib','advapi32.lib','winhttp.lib','runtimeobject.lib','userenv.lib')
+$libs = @(
+    'build\re2.lib', 'build\sdk\build\native\x64\WebView2LoaderStatic.lib', 'user32.lib', 'gdi32.lib',
+    'ole32.lib', 'oleaut32.lib', 'shell32.lib', 'shlwapi.lib', 'uuid.lib', 'bcrypt.lib', 'psapi.lib',
+    'dwmapi.lib', 'version.lib', 'advapi32.lib', 'winhttp.lib', 'runtimeobject.lib', 'userenv.lib'
+)
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
-$exe = Join-Path $OutputDirectory 'LogCatchNative-1.18.12-win-x64.exe'
+$exe = Join-Path $OutputDirectory 'LogCatchNative-1.18.13-win-x64.exe'
 & link.exe @link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA "/OUT:$exe" @objects build\app.res @libs
 if ($LASTEXITCODE) { throw 'Link failed.' }
 Get-Item $exe | Select-Object FullName,Length
+
+# 测试程序链接刚刚构建的生产对象，仅测试入口启用断言。
 if ($Tests) {
-    foreach ($test in 'query','devices','updates','engine') {
+    foreach ($test in 'query', 'devices', 'updates', 'engine') {
         & cl.exe @flags /UNDEBUG "/Fo$dir\$test-test.obj" "tests\$test.cpp"
         if ($LASTEXITCODE) { throw "Cannot build test $test" }
         $deps = @("$dir\$test-test.obj","$dir\$test.obj")

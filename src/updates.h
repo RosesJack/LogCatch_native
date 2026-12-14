@@ -1,3 +1,4 @@
+// 更新服务接口。生产环境使用 WinHTTP，测试可传入模拟传输和指定的安装类型。
 #pragma once
 #include "common.h"
 

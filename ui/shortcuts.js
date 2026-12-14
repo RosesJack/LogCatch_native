@@ -216,6 +216,7 @@
       if (command) {
         e.preventDefault();
         e.stopImmediatePropagation();
+        // 只有切换窗口需要响应长按产生的每次按键，避免其他命令被重复执行。
         if (!e.repeat || command.id === 'switch-log-view') command.run();
       }
     },

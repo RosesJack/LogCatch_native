@@ -22,6 +22,7 @@
     return spans;
   }
   function layout(items, width, height) {
+    // 先放置用户手动移动的气泡，再给其余标注寻找空位，避免刷新时覆盖手动布局。
     const placed = [];
     for (const item of [...items].sort((a, b) => Number(!!b.manual) - Number(!!a.manual))) {
       if (item.manual) {

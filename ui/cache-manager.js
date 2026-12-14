@@ -14,7 +14,10 @@
   const create = document.createElement('button');
   create.id = 'project-new';
   create.textContent = en ? 'New project' : '新建项目';
-  create.onclick = () => { $('toolbar-more').click(); action(() => api['project-new']()); };
+  create.onclick = () => {
+    $('toolbar-more').click();
+    action(() => api['project-new']());
+  };
   moreMenu.querySelector('[data-target="theme-toggle"]').after(create, button);
   moreMenu.append(aboutItem);
   const overlay = document.createElement('div');
@@ -65,13 +68,21 @@
         field.value = row.name || '';
         field.placeholder = en ? 'Project name' : '项目名称';
         title.replaceWith(field);
-        field.focus(); field.select();
+        field.focus();
+        field.select();
         rename.textContent = en ? 'Save' : '保存';
-        field.onkeydown = e => {if (e.key==='Enter') rename.click(); if(e.key==='Escape') load()};
+        field.onkeydown = (e) => {
+          if (e.key === 'Enter') rename.click();
+          if (e.key === 'Escape') load();
+        };
         rename.onclick = async () => {
           if (!field.value.trim()) return field.focus();
-          try { await api['project-rename']({id:row.id,name:field.value.trim()}); await load(); }
-          catch(e) { $('project-cache-state').textContent=e.message; }
+          try {
+            await api['project-rename']({ id: row.id, name: field.value.trim() });
+            await load();
+          } catch (e) {
+            $('project-cache-state').textContent = e.message;
+          }
         };
       };
       const info = document.createElement('div');
@@ -95,6 +106,7 @@
         open.textContent = L('text0075');
         try {
           let result = await api['project-open']({ id: row.id });
+          // 原生端创建窗口后还要载入项目。用本次打开请求的令牌等待就绪，避免把启动误判为完成。
           const requestId = result.requestId;
           $('project-cache-state').textContent =
             result.state === 'current' ? L('text0076') : L('text0077');

@@ -76,6 +76,7 @@
       timer = null,
       frame = null,
       dragging = false;
+    // 拖动时保留正在捕获指针的节点。滚动时暂时隐藏气泡，等日志位置稳定后再计算连线。
     function draw() {
       frame = null;
       if (dragging) return;
@@ -99,6 +100,7 @@
           r = row.getBoundingClientRect();
         let y = r.top - rect.top + Math.min(logRowHeight(), r.height) / 2,
           preferredX = body.clientWidth - 12;
+        // 高亮会把正文拆成多个文本节点。用最后一个字符的实际位置定位自动换行后的行尾。
         const text = row.querySelector('.log-text'),
           walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
         let last = null,

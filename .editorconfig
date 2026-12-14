@@ -1,0 +1,12 @@
+# 本仓库以 UTF-8 存储中英文源码。统一换行符可避免整文件差异。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 2
+
+[*.{cpp,h,rc,ps1,nsi}]
+indent_size = 4

@@ -1,3 +1,4 @@
+# 从版本头文件推导产物名称，用 NSIS 打包与当前 EXE 同版本的安装程序。
 param(
     [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist'),
     [string]$MakeNSIS
@@ -56,6 +57,9 @@ try {
     $writer.Dispose()
 }
 
-& $MakeNSIS /V2 /WX /INPUTCHARSET UTF8 "/DROOT=$root" "/DWORK=$work" "/DVERSION=$version" "/DSETUP=$setup" "/DAPP=$app" (Join-Path $PSScriptRoot 'installer.nsi')
+$defines = @(
+    "/DROOT=$root", "/DWORK=$work", "/DVERSION=$version", "/DSETUP=$setup", "/DAPP=$app"
+)
+& $MakeNSIS /V2 /WX /INPUTCHARSET UTF8 @defines (Join-Path $PSScriptRoot 'installer.nsi')
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw "NSIS packaging failed ($LASTEXITCODE)." }
 Get-Item -LiteralPath $setup | Select-Object FullName, Length

@@ -1,3 +1,4 @@
+// 日志引擎对外接口，隐藏文件映射、索引构建和实时写入的内部状态。
 #pragma once
 #include <filesystem>
 #include <functional>

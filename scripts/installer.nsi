@@ -55,6 +55,7 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  ; 与更新器使用同一注册表项。升级时沿用用户上次选择的安装路径。
   ReadRegStr $0 HKCU "${UNINSTALL}" "InstallLocation"
   ${If} $0 != ""
     StrCpy $INSTDIR "$0"

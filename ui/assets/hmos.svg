@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- 设备列表中的 HarmonyOS 标识，保留原图的坐标系及渐变定义。 -->
 <svg xmlns:osb="http://www.openswatchbook.org/uri/2009/osb" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:svg="http://www.w3.org/2000/svg" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="129.17021mm" height="129.38348mm" viewBox="0 0 129.17021 129.38348" version="1.1" id="svg8">
   <defs id="defs2"><linearGradient id="linearGradient4293">
   <stop style="stop-color:#025984;stop-opacity:1" offset="0" id="stop4295"/>

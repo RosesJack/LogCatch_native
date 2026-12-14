@@ -12,6 +12,31 @@ Windows x64 原生版，对应 [LogCatch](https://github.com/RosesJack/LogCatch)
 - 免安装版下载 `LogCatchNative-版本号-win-x64.exe`，自行选择保存位置，保留旧程序。安装版根据当前用户的安装记录和程序路径识别，下载 `LogCatchNative-Setup-版本号.exe`，确认后运行安装向导。
 - 发布时使用 `v主版本.次版本.修订号` 标签，在同一条正式 Release 上传两个文件，文件名中的版本号不带 v。更新器只接受对应类型的文件，核对长度和 GitHub 提供的 SHA-256，不会跨类型升级。
 
+## 源码阅读指南
+
+| 想了解的功能 | 从哪里开始 | 关键约定 |
+| --- | --- | --- |
+| 启动与消息传递 | `src/window.cpp`、`ui/bridge.js`、`src/dispatch.cpp` | 页面按请求 ID 接收异步结果。原生端按任务类型分队列处理。 |
+| 采集与恢复 | `src/devices.cpp`、`src/engine.cpp` 的 `ingest` 和 `restoreLive` | 管道以字节到达，解码成行后批量写入。重启时只能恢复完整记录。 |
+| 搜索与高亮 | `src/settings.cpp`、`src/query.cpp`、`ui/renderer.js` | 每条规则独立保存选项。引擎按 UTF-8 字节匹配，页面用 UTF-16 偏移高亮。 |
+| 连续滚动 | `src/engine.cpp` 的 `page`、`ui/reading.js`、`ui/renderer.js` 的 `renderView` | 页面只渲染视口附近的行。切片外用占位高度表示，切换切片时保留可见行的位置。 |
+| 项目管理 | `src/project.cpp`、`ui/cache-manager.js` | 每个窗口独占一个项目目录。打开历史项目时要等新窗口报告就绪。 |
+| 升级与安装 | `src/updates.cpp`、`scripts/installer.nsi` | 注册表中的安装目录、安装后的文件名和更新器的识别条件需保持一致。 |
+
+## 代码格式与注释
+
+源码使用 UTF-8 和 LF。C++ 使用仓库的 `.clang-format`，界面和 Node.js 测试使用 `.prettierrc.yaml`。新增源文件时，在文件开头说明职责。在跨线程读写、索引换算、异步取消和异常恢复等位置写清原因和约束，修改逻辑时同步更新注释。
+
+`ui/locales/zh-CN.json` 和 `ui/locales/en.json` 是严格 JSON，分别存放简体中文和英文文案。两份文件使用相同的消息键，不要添加注释字段。新增文案时同步维护两份语言包。第三方代码、生成文件和二进制资源不参与源码格式化。
+
+在仓库根目录使用 clang-format 19 和 Prettier 3 检查格式。
+
+~~~powershell
+$nativeFiles = Get-ChildItem src, tests -Recurse -File -Include *.cpp, *.h
+clang-format --dry-run --Werror $nativeFiles.FullName
+prettier --check 'ui/*.js' 'ui/*.css' 'ui/*.html' 'tests/*.cjs'
+~~~
+
 ## 架构与构建
 
 Win32 和 C++20 管理窗口、设备、扫描、项目及更新。ui 包含原版渲染模块与 WebView2 消息桥。页面资源编译进 EXE，从本地内存提供。WebView2 使用系统运行时，快速重启时可能使用备用配置目录。RE2 静态链接，Unicode 处理使用系统 ICU。文件按块并行处理，按原顺序发布结果。行偏移和命中索引映射到磁盘，实时数据写入项目的 logs.bin。

@@ -8,7 +8,29 @@
   document.querySelector('.compact-menu [data-target="about-toggle"]').before(button);
   const panel = document.createElement('dialog');
   panel.id = 'preferences-dialog';
-  panel.innerHTML = `<form method="dialog"><strong>${L('preferences2')}</strong><label>${L('preferences3')}<select id="preferences-language"><option value="zh-CN">${L('languageSimplified')}</option><option value="en">English</option></select></label><label>${L('preferences4')}<input id="capture-hours" type="number" min="0.01" max="168" step="0.01" required></label><label>${L('preferences5')}<input id="capture-gib" type="number" min="0.01" max="1024" step="0.01" required></label><small>${L('preferences6')}</small><div><button value="cancel">${L('preferences7')}</button><button type="button" id="preferences-save">${L('preferences8')}</button></div><p id="preferences-status" role="status"></p></form>`;
+  panel.innerHTML = `
+    <form method="dialog">
+      <strong>${L('preferences2')}</strong>
+      <label>${L('preferences3')}
+        <select id="preferences-language">
+          <option value="zh-CN">${L('languageSimplified')}</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <label>${L('preferences4')}
+        <input id="capture-hours" type="number" min="0.01" max="168" step="0.01" required>
+      </label>
+      <label>${L('preferences5')}
+        <input id="capture-gib" type="number" min="0.01" max="1024" step="0.01" required>
+      </label>
+      <small>${L('preferences6')}</small>
+      <div>
+        <button value="cancel">${L('preferences7')}</button>
+        <button type="button" id="preferences-save">${L('preferences8')}</button>
+      </div>
+      <p id="preferences-status" role="status"></p>
+    </form>
+  `;
   const manual = document.createElement('label');
   manual.innerHTML =
     '<span>' +

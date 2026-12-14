@@ -28,14 +28,19 @@ if ($LASTEXITCODE) { throw 'RE2 archive extraction failed.' }
 Push-Location $source
 try {
     $sources = @(
-        're2/bitstate.cc','re2/compile.cc','re2/dfa.cc','re2/filtered_re2.cc',
-        're2/mimics_pcre.cc','re2/nfa.cc','re2/onepass.cc','re2/parse.cc',
-        're2/perl_groups.cc','re2/prefilter.cc','re2/prefilter_tree.cc','re2/prog.cc',
-        're2/re2.cc','re2/regexp.cc','re2/set.cc','re2/simplify.cc','re2/stringpiece.cc',
-        're2/tostring.cc','re2/unicode_casefold.cc','re2/unicode_groups.cc',
-        'util/rune.cc','util/strutil.cc'
+        're2/bitstate.cc', 're2/compile.cc', 're2/dfa.cc', 're2/filtered_re2.cc',
+        're2/mimics_pcre.cc', 're2/nfa.cc', 're2/onepass.cc', 're2/parse.cc',
+        're2/perl_groups.cc', 're2/prefilter.cc', 're2/prefilter_tree.cc', 're2/prog.cc',
+        're2/re2.cc', 're2/regexp.cc', 're2/set.cc', 're2/simplify.cc', 're2/stringpiece.cc',
+        're2/tostring.cc', 're2/unicode_casefold.cc', 're2/unicode_groups.cc',
+        'util/rune.cc', 'util/strutil.cc'
     )
-    & cl.exe /nologo /c /MP /O2 /Gy /Gw /MT /std:c++20 /EHsc /utf-8 /DNDEBUG /DNOMINMAX /DUNICODE /D_UNICODE /DSTRICT /D_CRT_SECURE_NO_WARNINGS /D_SCL_SECURE_NO_WARNINGS /I. @sources
+    $flags = @(
+        '/nologo', '/c', '/MP', '/O2', '/Gy', '/Gw', '/MT', '/std:c++20', '/EHsc', '/utf-8', '/DNDEBUG',
+        '/DNOMINMAX', '/DUNICODE', '/D_UNICODE', '/DSTRICT', '/D_CRT_SECURE_NO_WARNINGS',
+        '/D_SCL_SECURE_NO_WARNINGS', '/I.'
+    )
+    & cl.exe @flags @sources
     if ($LASTEXITCODE) { throw 'RE2 compile failed.' }
     $objects = $sources | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) + '.obj' }
     & lib.exe /nologo "/OUT:$lib" @objects

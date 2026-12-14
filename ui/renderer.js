@@ -1,5 +1,5 @@
-// 日志界面状态和事件：条件搜索、分页渲染、选择复制、上下文菜单及面板切换动画。
-// UI state: ruleGeneration rejects stale search responses; sizeGeneration rejects stale pages.
+// 日志界面状态和事件：条件搜索、连续滚动渲染、选择复制、上下文菜单及面板切换动画。
+// ruleGeneration 标记查询条件版本，sizeGeneration 标记取数范围的版本。异步返回时两者都须匹配。
 let projectLoading = !!window.logcatch.initialTheme.loadingFiles;
 const $ = (id) => document.getElementById(id),
   api = window.logcatch;
@@ -128,14 +128,18 @@ async function action(fn) {
     }
   }
 }
-const matchFlags = () => ({ sensitive: $('sensitive').checked, regex: $('query-regex').checked, wholeWord: $('query-word').checked });
+const matchFlags = () => ({
+  sensitive: $('sensitive').checked,
+  regex: $('query-regex').checked,
+  wholeWord: $('query-word').checked,
+});
 const ruleOptions = [
   ['sensitive', 'text0109', 'Aa'],
   ['regex', 'text0110', '.*'],
   ['wholeWord', 'text0112', 'W'],
 ];
 function syncRuleOptions(chip, rule) {
-  chip.querySelectorAll('.rule-option').forEach(node => node.remove());
+  chip.querySelectorAll('.rule-option').forEach((node) => node.remove());
   const color = chip.querySelector('input[type=color]');
   for (const [key, label, symbol] of ruleOptions) {
     if (!rule[key]) continue;
@@ -360,8 +364,9 @@ function logRowHeight() {
 }
 function renderView(name, data, force = false) {
   if (!force && window.localFindHold?.(name)) return;
-  const scale = Math.min(logRowHeight(), 12000000 / Math.max(1,data.count));
-  data = {...data, scale, start:data.start||0};
+  // 浏览器可滚动的像素高度有限。长日志只压缩未渲染区域的占位高度，可见行保持实际字体和行高。
+  const scale = Math.min(logRowHeight(), 12000000 / Math.max(1, data.count));
+  data = { ...data, scale, start: data.start || 0 };
   data = { ...data, loadingFiles: name === 'all' && projectLoading };
   const view = views[name],
     previous = view.data;
@@ -379,7 +384,9 @@ function renderView(name, data, force = false) {
     previous.loadingFiles === data.loadingFiles &&
     previous.rows[0]?.id === data.rows[0]?.id &&
     previous.rows.at(-1)?.id === data.rows.at(-1)?.id &&
-    previous.rows.length === data.rows.length && previous.count === data.count && previous.scale === scale
+    previous.rows.length === data.rows.length &&
+    previous.count === data.count &&
+    previous.scale === scale
   )
     return;
   const body = $(name + '-body'),
@@ -388,8 +395,15 @@ function renderView(name, data, force = false) {
     fragment = document.createDocumentFragment();
   // 空态提示属于界面内容，不提供编辑器光标；有日志时保留跨行移动与选择。
   body.contentEditable = data.rows.length ? 'true' : 'false';
-  const anchor = !data.seek && !$(name+'-follow').checked && previous?.revision===data.revision ? [...body.querySelectorAll('.log-row')].find(n=>n.offsetTop+n.offsetHeight>top && n.offsetTop<top+body.clientHeight) : null;
-  const offset = anchor ? anchor.offsetTop-top : 0;
+  // 记录视口内首行及其相对位置。替换相邻切片后按行 ID 恢复偏移，避免换行造成滚动跳动。
+  const anchor =
+    !data.seek && !$(name + '-follow').checked && previous?.revision === data.revision
+      ? [...body.querySelectorAll('.log-row')].find(
+          (n) => n.offsetTop + n.offsetHeight > top && n.offsetTop < top + body.clientHeight,
+        )
+      : null;
+  const offset = anchor ? anchor.offsetTop - top : 0;
+  // 相同行号在新数据源或不同排序下可能指向不同内容，只有两个版本均未变化时才复用 DOM 节点。
   const reusable = new Map(
     previous?.revision === data.revision && previous.orderVersion === data.orderVersion
       ? [...body.querySelectorAll('.log-row')].map((node) => [Number(node.dataset.id), node])
@@ -429,7 +443,7 @@ function renderView(name, data, force = false) {
     const spacer = document.createElement('div');
     spacer.className = 'scroll-space';
     spacer.contentEditable = 'false';
-    spacer.style.height = Math.max(0,n*scale)+'px';
+    spacer.style.height = Math.max(0, n * scale) + 'px';
     fragment.append(spacer);
   };
   if (data.count) space(data.start);
@@ -469,17 +483,20 @@ function renderView(name, data, force = false) {
     window.decorateAnnotation?.(row, line);
     fragment.append(line);
   }
-  if (data.count) space(data.count-data.start-data.rows.length);
+  if (data.count) space(data.count - data.start - data.rows.length);
+  // 批量提交新节点和上下占位元素，避免先清空面板再等待下一次绘制。
   body.replaceChildren(fragment);
   body.scrollLeft = left;
   body.scrollTop =
     !force && $(name + '-follow').checked
       ? body.scrollHeight
-      : anchor && body.contains(anchor) ? anchor.offsetTop-offset : Math.min(top, Math.max(0, body.scrollHeight - body.clientHeight));
+      : anchor && body.contains(anchor)
+        ? anchor.offsetTop - offset
+        : Math.min(top, Math.max(0, body.scrollHeight - body.clientHeight));
   if (data.seek) {
-    const {position,ratio} = data.seek;
-    const row = body.children[position+1];
-    body.scrollTop = ratio >= .999999 ? body.scrollHeight : ratio === 0 ? 0 : row?.offsetTop || 0;
+    const { position, ratio } = data.seek;
+    const row = body.children[position + 1];
+    body.scrollTop = ratio >= 0.999999 ? body.scrollHeight : ratio === 0 ? 0 : row?.offsetTop || 0;
     delete data.seek;
   }
   window.trackLog?.(name);
@@ -523,7 +540,7 @@ function presentResults(hit) {
     return;
   const body = $('hit-body'),
     bounds = body.getBoundingClientRect();
-  // A page rollover or a large batch stays visually stable; only the tiny activity light pulses.
+  // 切片切换或大批量刷新时只让活动指示灯闪动，保持日志正文稳定。
   const dense = incoming > 24 || fresh.length > 12;
   if (dense) {
     const now = performance.now();
@@ -643,6 +660,7 @@ async function tick() {
         views.hit.page,
       ]);
       if (!stats.indexing && fetchKey === lastFetchKey && views.all.data && views.hit.data) return;
+      // 两个面板并行取数。等待期间用户可能换了条件或跳到了另一行，旧结果不能重置新的视口。
       const renderGeneration = ruleGeneration,
         layoutGeneration = sizeGeneration;
       const [all, hit] = await Promise.all([
@@ -708,8 +726,7 @@ for (const name of ['all', 'hit']) {
   };
   $(name + '-export').onclick = () =>
     action(async () => {
-      if (await api.export(visibleLogs(name)))
-        notice(L('text0327'));
+      if (await api.export(visibleLogs(name))) notice(L('text0327'));
     });
 }
 let deviceRefresh = null;
@@ -801,7 +818,13 @@ window.initialLayoutReady = (async () => {
   const settings = await api.settings();
   applyDisplay({ ...{ wrap: true }, ...settings.display, layout: 'all' });
 
-  rules = settings.rules.map((r) => ({ sensitive: !!settings.sensitive, regex: !!settings.regex, wholeWord: !!settings.wholeWord, ...r, join: r.join || settings.mode }));
+  rules = settings.rules.map((r) => ({
+    sensitive: !!settings.sensitive,
+    regex: !!settings.regex,
+    wholeWord: !!settings.wholeWord,
+    ...r,
+    join: r.join || settings.mode,
+  }));
   appliedRules = rules.filter((r) => !r.disabled && !r.negate).map((r) => ({ ...r }));
   appliedSensitive = settings.sensitive;
   $('mode').value = settings.mode;
@@ -934,38 +957,42 @@ async function copyText(text) {
   notice(L('text0344'));
 }
 function visibleLogs(name) {
-  const body = $(name + '-body'), rect = body.getBoundingClientRect();
+  const body = $(name + '-body'),
+    rect = body.getBoundingClientRect();
   const rows = views[name].data?.rows || [];
-  return [...body.querySelectorAll('.log-row')].flatMap((node,i) => {
+  return [...body.querySelectorAll('.log-row')].flatMap((node, i) => {
     const r = node.getBoundingClientRect();
     return rows[i] && r.bottom > rect.top && r.top < rect.bottom ? [rows[i]] : [];
   });
 }
 function pageText(name) {
-  return visibleLogs(name).map((row) => row.text).join('\r\n');
+  return visibleLogs(name)
+    .map((row) => row.text)
+    .join('\r\n');
 }
 function addSubmenu(menu, title) {
   const group = document.createElement('div');
   group.className = 'submenu-group';
   const trigger = document.createElement('button');
   trigger.textContent = title;
-  trigger.setAttribute('role','menuitem');
-  trigger.setAttribute('aria-haspopup','menu');
+  trigger.setAttribute('role', 'menuitem');
+  trigger.setAttribute('aria-haspopup', 'menu');
   const popup = document.createElement('div');
   popup.className = 'submenu-popup search-history-menu';
-  popup.setAttribute('role','menu');
-  popup.setAttribute('aria-label',title);
-  group.append(trigger,popup);
+  popup.setAttribute('role', 'menu');
+  popup.setAttribute('aria-label', title);
+  group.append(trigger, popup);
   menu.append(group);
   function hide() {
     popup.hidden = true;
-    trigger.setAttribute('aria-expanded','false');
+    trigger.setAttribute('aria-expanded', 'false');
   }
   function show() {
     popup.hidden = false;
-    trigger.setAttribute('aria-expanded','true');
+    trigger.setAttribute('aria-expanded', 'true');
     const r = group.getBoundingClientRect();
-    popup.style.left = (r.right + popup.offsetWidth < innerWidth - 4 ? r.width - 1 : 1 - popup.offsetWidth) + 'px';
+    popup.style.left =
+      (r.right + popup.offsetWidth < innerWidth - 4 ? r.width - 1 : 1 - popup.offsetWidth) + 'px';
     popup.style.top = Math.min(0, innerHeight - r.top - popup.offsetHeight - 6) + 'px';
   }
   hide();
@@ -973,11 +1000,20 @@ function addSubmenu(menu, title) {
   group.onmouseenter = () => clearTimeout(leaveTimer);
   trigger.onmouseenter = show;
   trigger.onclick = show;
-  group.onmouseleave = () => { leaveTimer = setTimeout(hide, 180); };
-  group.onfocusout = e => { if (!group.contains(e.relatedTarget)) hide(); };
-  group.onkeydown = e => {
-    if (e.key === 'ArrowRight') { show(); popup.querySelector('button').focus(); }
-    else if (e.key === 'ArrowLeft') { hide(); trigger.focus(); }
+  group.onmouseleave = () => {
+    leaveTimer = setTimeout(hide, 180);
+  };
+  group.onfocusout = (e) => {
+    if (!group.contains(e.relatedTarget)) hide();
+  };
+  group.onkeydown = (e) => {
+    if (e.key === 'ArrowRight') {
+      show();
+      popup.querySelector('button').focus();
+    } else if (e.key === 'ArrowLeft') {
+      hide();
+      trigger.focus();
+    }
   };
   return popup;
 }
@@ -1176,7 +1212,10 @@ function renderFavorites() {
       tag.textContent =
         (index ? ((rule.join || item.mode) === 'all' ? 'AND ' : 'OR ') : '') +
         (rule.negate ? '! ' : '') +
-        rule.text + [rule.sensitive && ' Aa',rule.regex && ' .*',rule.wholeWord && ' W'].filter(Boolean).join('');
+        rule.text +
+        [rule.sensitive && ' Aa', rule.regex && ' .*', rule.wholeWord && ' W']
+          .filter(Boolean)
+          .join('');
       tag.classList.toggle('rule-disabled', !!rule.disabled);
       tag.style.color = rule.color;
       tags.append(tag);
@@ -1192,11 +1231,11 @@ function renderFavorites() {
     description.setAttribute('aria-label', L('text0357'));
     const meta = document.createElement('small');
     meta.textContent =
-      (new Set(item.rules.slice(1).map((r) => r.join || item.mode)).size > 1
+      new Set(item.rules.slice(1).map((r) => r.join || item.mode)).size > 1
         ? L('mixedLogic')
         : (item.rules[1]?.join || item.mode) === 'all'
           ? L('text0358')
-          : L('text0359'));
+          : L('text0359');
     const actions = document.createElement('div');
     actions.className = 'favorite-actions';
     const use = document.createElement('button');
@@ -1205,7 +1244,13 @@ function renderFavorites() {
       action(async () => {
         getSelection().removeAllRanges();
         selecting = false;
-        rules = item.rules.map((r) => ({ sensitive: !!item.sensitive, regex: !!item.regex, wholeWord: !!item.wholeWord, ...r, join: r.join || item.mode }));
+        rules = item.rules.map((r) => ({
+          sensitive: !!item.sensitive,
+          regex: !!item.regex,
+          wholeWord: !!item.wholeWord,
+          ...r,
+          join: r.join || item.mode,
+        }));
         $('keyword').value = '';
         $('mode').value = item.mode;
         $('query-word').checked = !!item.wholeWord;
@@ -1478,8 +1523,6 @@ $('reading-layout').onchange = () =>
 $('reading-wrap').onchange = () =>
   action(() => changeDisplay({ ...displayOptions, wrap: $('reading-wrap').checked }));
 
-
-
 $('query-level').onchange = () => action(apply);
 
 for (const name of ['all', 'hit']) {
@@ -1569,11 +1612,11 @@ $('clean-run').onclick = () =>
     const name = $('clean-panel').value;
     const result = await api['clear-range']({
       filtered: name === 'hit',
-      continuous:true,
+      continuous: true,
       scope: $('clean-scope').value,
       from: Number($('clean-from').value),
       to: Number($('clean-to').value),
-      ids: (visibleLogs(name)).map((row) => row.id),
+      ids: visibleLogs(name).map((row) => row.id),
       revision,
     });
     if (!result) return;
@@ -1789,6 +1832,7 @@ ruleMenu.className = 'search-history-menu';
 ruleMenu.setAttribute('role', 'menu');
 ruleMenu.hidden = true;
 document.body.append(ruleMenu);
+// 右键多选期间只修改草稿，关闭时一次性提交，避免每勾选一项都触发全量重查。
 let finishOptions;
 function closeRuleMenu(commit = true) {
   ruleMenu.hidden = true;
@@ -1801,7 +1845,10 @@ function showRuleMenu(event, rule) {
   ruleMenu.replaceChildren();
   const chip = event.currentTarget;
   const rect = chip.getBoundingClientRect();
-  const options = addSubmenu(ruleMenu, document.documentElement.lang === 'en' ? 'Apply match options' : '应用匹配选项');
+  const options = addSubmenu(
+    ruleMenu,
+    document.documentElement.lang === 'en' ? 'Apply match options' : '应用匹配选项',
+  );
   const draft = {};
   for (const [key, label] of ruleOptions) {
     draft[key] = !!rule[key];
@@ -1815,8 +1862,9 @@ function showRuleMenu(event, rule) {
     };
     options.append(option);
   }
-  finishOptions = commit => {
-    if (!commit || !rules.includes(rule) || !Object.keys(draft).some(k => draft[k] !== !!rule[k])) return;
+  finishOptions = (commit) => {
+    if (!commit || !rules.includes(rule) || !Object.keys(draft).some((k) => draft[k] !== !!rule[k]))
+      return;
     Object.assign(rule, draft);
     syncRuleOptions(chip, rule);
     if (rule.disabled) action(() => api['rule-state']({ rules }));
@@ -1914,7 +1962,11 @@ document.addEventListener('pointerdown', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closeRuleMenu(false);
-  if (event.key === 'Enter' && !ruleMenu.hidden && event.target.matches('[role=menuitemcheckbox]')) {
+  if (
+    event.key === 'Enter' &&
+    !ruleMenu.hidden &&
+    event.target.matches('[role=menuitemcheckbox]')
+  ) {
     event.preventDefault();
     closeRuleMenu();
   }
@@ -1924,6 +1976,7 @@ window.addEventListener('resize', () => closeRuleMenu());
 (() => {
   const panels = document.querySelector('.panels');
   let saveTimer;
+  // 每次快捷键立即切换布局，只有写入偏好设置需要合并。不能等待上次动画或保存请求完成。
   function animateSwap() {
     queryAutoSwitch = false;
     const layout = displayOptions.layout;
@@ -1934,9 +1987,9 @@ window.addEventListener('resize', () => closeRuleMenu());
       ++displayGeneration;
       applyDisplay({ ...displayOptions, layout: layout === 'all' ? 'hit' : 'all' });
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => api.display(displayOptions).catch(e => notice(e.message)), 80);
+      saveTimer = setTimeout(() => api.display(displayOptions).catch((e) => notice(e.message)), 80);
     }
-    panels.getAnimations().forEach(a => a.cancel());
+    panels.getAnimations().forEach((a) => a.cancel());
     window.dispatchEvent(new Event('resize'));
   }
   for (const name of ['all', 'hit']) {

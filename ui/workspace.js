@@ -1,4 +1,4 @@
-// 主题配置、选中文字追加条件及独立页内查找；页内查找从可见位置附近开始。
+// 主题配置、选中文字追加条件及分面板查找。定位结果可以跨越当前渲染的切片。
 (() => {
   // 二级菜单独立挂载到 body，避免一级菜单的滚动、边框和动画造成裁剪。
   const colorMenu = document.createElement('div');
@@ -381,6 +381,7 @@
     const visible = [...body.querySelectorAll('.log-row')].find(
       (row) => row.getBoundingClientRect().bottom >= bounds.top,
     );
+    // 连续查找从上次命中的边界继续。用户手动移动光标后，改从新光标或首个可见行开始。
     const anchor =
       advance && state.current && state.caretVersion === carets[name]?.version
         ? { id: state.current.id, offset: direction > 0 ? state.current.end : state.current.start }

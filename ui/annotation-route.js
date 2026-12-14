@@ -96,6 +96,8 @@
         push(id, cost);
       }
     }
+    // 把气泡边缘的入口作为终点，按累计代价从小到大扩展网格节点。
+    // 最后一段仍可能穿过其他气泡，接受终点前要单独检查。
     const goals = new Map(ports.map((p) => [ys.indexOf(p[1]) * nx + xs.indexOf(p[0]), p]));
     let end = -1;
     while (heap.length) {

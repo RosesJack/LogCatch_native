@@ -1,3 +1,4 @@
+// 查询接口。传入 UTF-8 日志，返回可供 WebView2 文本节点直接使用的位置。
 #pragma once
 
 #include <memory>
