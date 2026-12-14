@@ -32,7 +32,7 @@ function invoke(name, data = null) {
 }
 for (const name of [
   'feedback', 'processes', 'shortcuts', 'rule-state', 'search-history',
-  'project-window-state', 'project-open', 'cancel-query', 'project-caches',
+  'project-new', 'project-rename', 'project-window-state', 'project-open', 'cancel-query', 'project-caches',
   'project-cache-clear', 'annotation-list', 'annotation-jump', 'annotations',
   'find-page', 'find-global', 'find-cancel', 'capture-limits', 'preferences',
   'update-cancel', 'update-info', 'update-check', 'update-download', 'update-release',
@@ -41,6 +41,7 @@ for (const name of [
   'devices', 'start', 'stop', 'rules', 'page', 'stats', 'clear', 'export',
   'fullscreen', 'open-files',
 ]) api[name] = data => invoke(name, data);
+api.page = data => invoke('page', { ...data, continuous:true });
 api.settings = async () => {
   const value = await invoke('settings');
   value.theme = themeWithColors(value.theme);

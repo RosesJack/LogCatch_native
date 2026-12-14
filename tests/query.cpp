@@ -36,10 +36,16 @@ void combinations() {
     CHECK(Query(single("é")).matches("É"));
     CHECK(!Query(single("s")).matches("ſ"));
     CHECK(Query(single("ος")).matches("ΟΣ"));
-    CHECK(Query(single(string(210, 'x'))).matches(string(200, 'x')));
+    CHECK(!Query(single(string(210, 'x'))).matches(string(200, 'x')));
     CHECK(!Query(single(string(210, 'x'))).matches(string(199, 'x')));
     CHECK(Query(single("a.b", {{"wholeWord", true}})).matches("a.b:retry"));
     CHECK(!Query(single("a.b", {{"wholeWord", true}})).matches("axb:retry"));
+    Query mixedFlags(Json::parse(R"({"rules":[{"text":"Case","sensitive":true},{"text":"xx|tt|fsd|fsdfs|fsdjhjj|osj|jiosjdf|154651|654561|sfsdfds","regex":true,"join":"all"},{"text":"log","wholeWord":true,"join":"all"}]})"));
+    CHECK(mixedFlags.matches("Case TT log"));
+    CHECK(!mixedFlags.matches("case TT log"));
+    CHECK(!mixedFlags.matches("Case TT logging"));
+    CHECK(mixedFlags.ranges("Case TT log").size()==3);
+    CHECK(Query(single(string(400,'x')+"|END",{{"regex",true}})).matches("END"));
     const auto regex = Query(single(R"(err\d+)", {{"regex", true}, {"wholeWord", true}}));
     for (auto s : {"err1", " err01 ", "ERROR, ERR3!"}) CHECK(regex.matches(s));
     for (auto s : {"失败err3", "err3四", "err3_abc", "1err3", "err3Ⅸ"}) CHECK(!regex.matches(s));
@@ -132,7 +138,7 @@ void positions() {
     data["rows"][0]["text"] = string(10001,'a');
     auto cap = Query::findPage(data);
     CHECK(cap["matches"].size()==10000 && cap["truncated"]==true);
-    fails("text0152", [] { Query q({{"query",string(201,'a')}}); });
+    fails("text0152", [] { Query q({{"query",string(65537,'a')}}); });
     fails("text0151", [&] {
         data["rows"][0]["text"] = string(17001,'a');
         Query::findPage(data);

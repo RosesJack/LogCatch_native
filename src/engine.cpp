@@ -1320,11 +1320,16 @@ struct Engine::Impl {
             building = scanning;
             s = state;
         }
-        u64 count = s.count(filtered);
+        u64 count = min(s.count(filtered), number(j,"limit",UINT64_MAX));
         u64 pages = max<u64>(1, (count + size - 1) / size);
         u64 p =
             j.contains("page") && j.at("page") == "last" ? pages : clamp<u64>(number(j, "page", 1), 1, pages);
         u64 first = (p - 1) * size, last = min(count, first + size);
+        if (j.value("continuous",false)) {
+            if (j.contains("page") && j.at("page") == "last") first = count > size ? count-size : 0;
+            first -= min<u64>(first,96);
+            last += min<u64>(count-last,96);
+        }
         Json rows = Json::array();
         rows.get_ref<Json::array_t&>().reserve(last - first);
         Reader reader;
@@ -1336,6 +1341,7 @@ struct Engine::Impl {
                        {"size", size},   {"revision", s.rev}, {"indexing", busy}};
         if (s.fileMode)
             result["orderVersion"] = building ? 0 : 1;
+        result["start"] = first;
         result["rows"] = move(rows);
         return result;
     }
@@ -1375,7 +1381,7 @@ struct Engine::Impl {
         };
         auto needle = j.value("query", string{});
         if (needle.empty() ||
-            MultiByteToWideChar(CP_UTF8, 0, needle.data(), (int)needle.size(), nullptr, 0) > 200)
+            MultiByteToWideChar(CP_UTF8, 0, needle.data(), (int)needle.size(), nullptr, 0) > 65536)
             fail("text0152");
         bool filtered = j.value("filtered", false), forward = j.value("direction", 1) >= 0;
         Query match(j);
@@ -1570,8 +1576,9 @@ struct Engine::Impl {
                 u64 x = number(j, "from"), y = number(j, "to");
                 if (!x || x > y || y > 9007199254740991ULL)
                     fail("text0090");
-                lo = min<u64>(x - 1, hi) * pageSize(j);
-                hi = min<u64>(y, hi) * pageSize(j);
+                const auto unit = j.value("continuous",false) ? 1 : pageSize(j);
+                lo = min<u64>(x - 1, hi) * unit;
+                hi = min<u64>(y, hi) * unit;
             } else if (scope == "current") {
                 if (!j.contains("ids") || !j.at("ids").is_array() || j.at("ids").size() > 20000)
                     fail("text0092");

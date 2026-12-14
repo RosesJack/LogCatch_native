@@ -38,7 +38,7 @@
       button.setAttribute('aria-expanded', 'false');
       button.disabled =
         !text ||
-        text.length > 200 ||
+        text.length > 65536 ||
         text.includes(String.fromCharCode(10)) ||
         text.includes(String.fromCharCode(13));
       const execute = (selectedColor) => {
@@ -57,9 +57,10 @@
                   : char,
               )
               .join('');
-          if (value.length > 200 || rules.length >= 30) throw Error(L('text0498'));
+          if (value.length > 65536 || rules.length >= 30) throw Error(L('text0498'));
           rules = rules.map((r) => ({ ...r, join: r.join || $('mode').value }));
           rules.push({
+            ...matchFlags(),
             text: value,
             color: selectedColor,
             join: mode === 'replace' ? $('mode').value : mode,
@@ -441,14 +442,6 @@
       window.resetContinuousPages?.();
       renderView(name, page, true);
       const targetBody = $(name + '-body');
-      if (targetBody.classList.contains('virtual-page')) {
-        targetBody.scrollTop = Math.max(
-          0,
-          page.rows.findIndex((row) => row.id === match.id) * logRowHeight() -
-            targetBody.clientHeight / 2,
-        );
-        renderView(name, page, true);
-      }
       refreshFindDecorations();
       targetBody
         .querySelector('[data-find-index="0"]')
@@ -592,7 +585,7 @@
   for (const name of ['all', 'hit']) {
     for (const suffix of ['prev', 'next', 'last'])
       $(name + '-' + suffix).addEventListener('click', () => release(name), true);
-    for (const suffix of ['size', 'follow'])
+    for (const suffix of ['follow'])
       $(name + '-' + suffix).addEventListener('change', () => release(name), true);
   }
   document.addEventListener(

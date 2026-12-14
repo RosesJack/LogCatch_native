@@ -3,3 +3,4 @@ Copyright 2026 LogCatch contributors
 
 Licensed under the Apache License, Version 2.0.
 Third-party components retain their respective licenses and notices.
+LogCatch Native adapts LogCatch 1.18.11 user interface and Explorer integration. Native host, storage, search, device and update services are implemented in C++.

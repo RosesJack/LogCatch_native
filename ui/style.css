@@ -4992,3 +4992,68 @@ body
     color: var(--ui-accent);
   }
 }
+/* 连续阅读与独立匹配开关 */
+body .top-controls .connection .icon-select.device-picker select,
+body #source {
+  min-width:0 !important; overflow:hidden !important; white-space:nowrap; text-overflow:ellipsis;
+}
+body #source { max-width: 18ch; }
+body .top-controls .connection .icon-select.device-picker { overflow:hidden; min-width:0; }
+body[data-theme] :is(.search-capsule, .page-find) .icon-check:has(input:checked) {
+  color: var(--ui-accent) !important;
+  font-weight: 700;
+}
+body[data-theme] :is(.search-capsule, .page-find) .icon-check:has(input:checked) svg {
+  stroke-width: 2.5;
+}
+body .chip .rule-join {
+  display:inline-flex; align-items:center; padding:0 3px; margin:0;
+  color:var(--ui-accent) !important; font:600 .85em/1.2 var(--ui-font);
+}
+body .chip .rule-option { cursor:default; }
+body #rule-context-menu, body .copy-menu { overflow:visible; }
+.submenu-group { position:relative; }
+.submenu-group > button::after { content:'›'; float:right; margin-inline:16px 5px; font-size:1.2em; line-height:1; }
+.submenu-group .submenu-popup { position:absolute; width:max-content; min-width:140px; }
+body .submenu-popup button::before {
+  content:'✓'; display:inline-block; width:22px; text-align:center; color:transparent;
+}
+body .submenu-popup button[aria-checked=true]::before { color:var(--ui-accent); }
+body .chip .rule-text:not(.rule-editing) { max-width:28ch; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+body #rule-context-menu { min-width:180px; }
+body[data-theme] .panel-head :is(#all-find-next,#hit-find-next,#all-find-prev,#hit-find-prev) {
+  min-width:34px !important; width:34px !important; height:30px !important; font-size:19px !important;
+}
+body .page-find button:is([id$="-next"],[id$="-prev"]) svg { width:21px; height:21px; }
+body .panel-head :is(.page-size-label,.page-jump,#all-page,#hit-page,#all-prev,#all-next,#hit-prev,#hit-next),
+#page-size-status { display:none !important; }
+body .log-body { overflow-anchor:none; position:relative; scroll-behavior:auto !important; }
+.scroll-space { display:block; flex:none; pointer-events:none; user-select:none; }
+body[data-filenames=hidden] .file-source { display:none !important; }
+body[data-filenames=full] .file-source { max-width:none !important; width:auto !important; white-space:nowrap; }
+
+body[data-theme] .page-find .icon-check {
+  background:transparent !important; border:0 !important; outline:0 !important; box-shadow:none !important;
+}
+body .icon-check:has(:is(#sensitive,[id$="-find-case"])) { margin-left:6px; }
+body .icon-check:has(:is(#sensitive,[id$="-find-case"]))::before {
+  content:''; position:absolute; left:-4px; height:55%; width:1px;
+  background:color-mix(in srgb,var(--ui-muted) 34%,transparent); pointer-events:none;
+}
+body[data-theme] .panel .panel-head,
+body[data-theme] .panel .panel-head > div,
+body[data-theme] .panel .panel-head .header-pagination {
+  align-items:center; padding-block:0 !important;
+}
+body[data-theme] .panel .panel-head { min-height:38px; }
+body[data-theme] .panel-head :is(.header-pagination button,.note-sidebar-switch,label:has([id$="-follow"])):not([hidden]) {
+  display:inline-flex; align-items:center; justify-content:center; align-self:center;
+  margin-block:0 !important; padding-block:0 !important; height:30px !important; line-height:1;
+}
+body[data-theme] .panel-head label:has([id$="-follow"]) {
+  font-size:1.08rem !important; gap:6px; cursor:pointer; white-space:nowrap;
+}
+body[data-theme] .panel-head input[id$="-follow"] {
+  width:16px; height:16px; margin:0; cursor:pointer; accent-color:var(--ui-accent);
+}
+body .panel-head .header-pagination button > svg { flex:none; width:17px; height:17px; }

@@ -312,7 +312,10 @@ bool validColor(View s) {
     return s.size() == 7 && s[0] == '#' && s.find_first_not_of("0123456789ABCDEFabcdef", 1) == View::npos;
 }
 
+enum class Scope { Contains, Word, Line };
 struct Rule {
+    Scope scope = Scope::Contains;
+    bool raw = false;
     string text;
     string color;
     std::unique_ptr<RE2> re;
@@ -323,7 +326,7 @@ struct Rule {
     }
 };
 
-enum class Scope { Contains, Word, Line };
+
 
 struct Subject {
     View value;
@@ -338,6 +341,7 @@ struct Query::Impl {
     int level = -1;
     Scope scope = Scope::Contains;
     bool regex = false, sensitive = false;
+    bool customRanges = false, needsFold = false;
     bool unicodeFold = false, mayContainI = false, mayContainK = false;
 
     explicit Impl(const Json& data) {
@@ -345,7 +349,7 @@ struct Query::Impl {
         if (data.contains("query") && !data.contains("rules")) {
             if (!data["query"].is_string()) throw std::runtime_error("text0152");
             auto& query = data["query"].get_ref<const string&>();
-            if (utf16(query) > 200) throw std::runtime_error("text0152");
+            if (utf16(query) > 65536) throw std::runtime_error("text0152");
             auto options = data.value("options", Json::object());
             sensitive = options.value("sensitive", false);
             regex = options.value("regex", false);
@@ -382,23 +386,30 @@ struct Query::Impl {
             if (term.empty()) continue;
             auto color = item.value("color", "");
             auto join = item.value("join", "");
-            add(prefix(term, 200), validColor(color) ? color : "#ff0000", item.value("negate", false),
-                join == "all" || (join != "any" && mode));
+            if (utf16(term) > 65536) throw std::runtime_error("text0152");
+            add(term, validColor(color) ? color : "#ff0000", item.value("negate", false),
+                join == "all" || (join != "any" && mode), &item);
         }
     }
 
-    void add(View term, const string& color, bool negate, bool andJoin) {
+    void add(View term, const string& color, bool negate, bool andJoin, const Json* item = nullptr) {
+        const bool useRegex = item ? item->value("regex", regex) : regex;
+        const bool exact = item ? item->value("sensitive", sensitive) : sensitive;
         auto& r = rules.emplace_back();
+        r.scope = item && item->contains("wholeWord") ? (item->value("wholeWord",false) ? Scope::Word : Scope::Contains) : scope;
+        r.raw = useRegex || exact;
+        needsFold |= !r.raw;
+        customRanges |= useRegex || exact != sensitive || r.scope != Scope::Contains;
         r.negate = negate;
         r.andJoin = andJoin;
         r.color = color;
-        if (regex) {
+        if (useRegex) {
             RE2::Options options;
-            options.set_case_sensitive(sensitive);
+            options.set_case_sensitive(exact);
             options.set_log_errors(false);
             r.re = std::make_unique<RE2>(term, options);
             if (!r.re->ok()) throw std::runtime_error("text0261" + r.re->error());
-        } else if (sensitive) {
+        } else if (exact) {
             r.text = term;
         } else {
             r.text = lower(term);
@@ -417,8 +428,8 @@ struct Query::Impl {
     }
 
     Subject source(View text, string& scratch, bool positions = false) const {
-        if (sensitive || regex) return {text, {}};
-        bool expanded = (mayContainI || positions || scope != Scope::Contains) && text.find("İ") != View::npos;
+        if (!needsFold) return {text, {}};
+        bool expanded = (mayContainI || positions || customRanges) && text.find("İ") != View::npos;
         if (unicodeFold || expanded || (mayContainK && text.find("K") != View::npos)) {
             scratch = lower(text);
             return {scratch, expanded ? text : View{}};
@@ -430,6 +441,7 @@ struct Query::Impl {
     // 而非截断字符串，确保 ^ 和 \b 不会在扫描中反复匹配伪造的行首。
     template<class Callback>
     void each(Subject input, const Rule& r, Callback emit) const {
+        const auto scope = r.scope;
         View text = input.value;
         size_t from = 0;
         size_t cursor = 0;
@@ -491,7 +503,7 @@ struct Query::Impl {
     }
 
     bool test(Subject input, const Rule& r) const {
-        if (scope == Scope::Contains) {
+        if (r.scope == Scope::Contains) {
             View text = input.value;
             if (r.re) return r.re->Match(text, 0, text.size(), RE2::UNANCHORED, nullptr, 0);
             return r.pos(text, 0) != View::npos;
@@ -522,14 +534,14 @@ bool Query::matches(View text) const {
     bool result = false;
     for (const auto& rule : q.rules) {
         if (&rule != &q.rules.front() && result != rule.andJoin) continue;
-        result = q.test(input, rule) != rule.negate;
+        result = q.test(rule.raw ? Subject{text,{}} : input, rule) != rule.negate;
     }
     return result;
 }
 
 Json Query::ranges(View text, int limit) const {
     const auto& q = *impl_;
-    if (!q.regex && q.scope == Scope::Contains) return nullptr;
+    if (!q.customRanges && !q.regex && q.scope == Scope::Contains) return nullptr;
     struct Range { int start, end; const string* color; };
     std::vector<Range> hits;
     string scratch;
@@ -537,7 +549,7 @@ Json Query::ranges(View text, int limit) const {
     for (const auto& r : q.rules) {
         if (int(hits.size()) >= limit) break;
         if (r.negate) continue;
-        q.eachUtf16(input, r, [&](int start, int end) {
+        q.eachUtf16(r.raw ? Subject{text,{}} : input, r, [&](int start, int end) {
             hits.push_back({start, end, &r.color});
             return int(hits.size()) < limit;
         });
@@ -574,7 +586,7 @@ Json Query::find(View text, int offset, bool forward) const {
 
 Json Query::findPage(const Json& data) {
     if (!data.contains("query") || !data["query"].is_string() ||
-        utf16(data["query"].get_ref<const string&>()) > 200 ||
+        utf16(data["query"].get_ref<const string&>()) > 65536 ||
         !data.contains("rows") || !data["rows"].is_array() || data["rows"].size() > 20000)
         throw std::runtime_error("text0150");
     const Query query(data);

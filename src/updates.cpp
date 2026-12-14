@@ -13,7 +13,7 @@ extern fs::path pickSave(HWND hwnd, const wstring& filename);
 
 namespace {
 constexpr uint64_t maxPackage = 2ull << 30;
-constexpr auto releases = "https://github.com/RosesJack/LogCatch/releases";
+constexpr auto releases = "https://github.com/RosesJack/LogCatch_native/releases";
 using Version = std::array<uint64_t, 3>;
 
 Version parse(std::string_view value) {
@@ -226,10 +226,25 @@ fs::path cacheDir(const fs::path& root) {
 }
 } // namespace
 
-Updates::Updates(fs::path folder, HWND owner, Send callback, Fetch transport)
+static bool installedCopy() {
+    const auto exe = executable();
+    if (_wcsicmp(exe.filename().c_str(), L"LogCatchNative.exe")) return false;
+    wstring location(32768, L'\0');
+    DWORD bytes = DWORD(location.size() * sizeof(wchar_t));
+    if (RegGetValueW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LogCatchNative",
+            L"InstallLocation", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            nullptr, location.data(), &bytes) != ERROR_SUCCESS || !location[0]) return false;
+    std::error_code ec;
+    return fs::equivalent(exe.parent_path(), fs::path(location.c_str()), ec);
+}
+
+Updates::Updates(fs::path folder, HWND owner, Send callback)
+    : Updates(std::move(folder), owner, std::move(callback), httpGet, installedCopy()) {}
+
+Updates::Updates(fs::path folder, HWND owner, Send callback, Fetch transport, bool installed)
     : root(std::move(folder)), window(owner), send(std::move(callback)),
-      fetch(transport ? std::move(transport) : Fetch(httpGet)),
-      installer(fs::is_regular_file(executable().parent_path() / L"Uninstall.exe")),
+      fetch(std::move(transport)), installer(installed),
       state{{"channel", installer ? "installer" : "portable"}, {"currentVersion", version},
             {"status", "idle"}, {"available", false}},
       interrupted(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
@@ -252,7 +267,7 @@ Json Updates::check(bool automatic, bool en) {
     emit(object);
     try {
         string bytes;
-        fetch(L"api.github.com", L"/repos/RosesJack/LogCatch/releases/latest", interrupted,
+        fetch(L"api.github.com", L"/repos/RosesJack/LogCatch_native/releases/latest", interrupted,
               [&](std::string_view data) {
                   require(bytes.size() + data.size() <= 4194304, "text0466");
                   bytes.append(data);
@@ -260,11 +275,14 @@ Json Updates::check(bool automatic, bool en) {
         emit(describe(Json::parse(bytes), installer, en));
     } catch (const std::exception& e) {
         auto error = localize(en, "text0466");
-        if (std::string_view(e.what()).starts_with("HTTP ")) error += " (" + string(e.what()) + ")";
+        if (std::string_view(e.what()) == "HTTP 404")
+            error = en ? "No public stable release is available yet." : "暂未找到公开的正式版本。";
+        else if (std::string_view(e.what()).starts_with("HTTP ")) error += " (" + string(e.what()) + ")";
         emit({{"status", "error"}, {"error", error}});
     }
     auto result = state;
-    bool notify = automatic && flag(state, "available") && claimReminder(root, str(state, "latestVersion"));
+    bool notify = automatic && flag(state, "available") &&
+        claimReminder(root / L"update-channels" / (installer ? L"installer" : L"portable"), str(state, "latestVersion"));
     result["notify"] = notify;
     if (notify) send("update-reminder", result);
     return result;

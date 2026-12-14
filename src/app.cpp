@@ -144,7 +144,7 @@ void Workbench::checkTarget(const fs::path& path) {
     };
     auto& root = project.root;
     require(!same(executable()) && !same(root / "settings.json") && !same(root / "favorites.json")
-            && !same(root / "last-project.json") && !under(root / "projects") && !under(root / "updates"), "text0267");
+            && !same(root / "project-names.json") && !same(root / "last-project.json") && !under(root / "projects") && !under(root / "updates"), "text0267");
     for (auto& file : project.meta["files"])
         require(!same(wide(file.get<string>())), "text0125");
 }
@@ -167,6 +167,25 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         }
         return true;
     }
+    if (name == "project-new") {
+        project.save();
+        auto args = L"--new-project --user-data-dir=\"" + project.root.wstring() + L"\"";
+        require(INT_PTR(ShellExecuteW(hwnd,L"open",executable().c_str(),args.c_str(),nullptr,SW_SHOWNORMAL)) > 32,"text0233");
+        return true;
+    }
+    if (name == "project-rename") {
+        const auto key=str(input,"id"), title=str(input,"name");
+        require(!title.empty() && wide(title).size()<=100,"text0198");
+        for (auto& row : project.list()) if (row["id"] == key) {
+            SettingsLock lock;
+            auto file = project.root / "project-names.json";
+            auto names = readJson(file);
+            names[key]=title;
+            writeJson(file,names);
+            return true;
+        }
+        throw std::runtime_error("text0232");
+    }
     if (name == "project-caches") return project.list();
     if (name == "project-open") return project.open(str(input,"id"));
     if (name == "project-window-state") return project.poll(str(input,"requestId"));
@@ -183,7 +202,7 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     if (name == "settings") return s;
     require(engine != nullptr,lastError);
     if (name == "feedback") {
-        require(INT_PTR(ShellExecuteW(nullptr,L"open",L"https://github.com/RosesJack/LogCatch/issues/new",
+        require(INT_PTR(ShellExecuteW(nullptr,L"open",L"https://github.com/RosesJack/LogCatch_native/issues/new",
                                       nullptr,nullptr,SW_SHOWNORMAL)) > 32, "text0130");
         return true;
     }
@@ -288,7 +307,7 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         return response;
     }
     if (name == "page" || name == "locate" || name == "clear-range") {
-        input["size"] = s["pageSizes"][flag(input,"filtered") ? "hit" : "all"];
+        input["size"] = 200;
         return engine->call(name,input);
     }
     if (name == "annotations" || name == "annotation-style" || name == "annotation-list" ||

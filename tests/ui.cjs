@@ -6,7 +6,7 @@ const os = require('node:os');
 const { spawn, spawnSync } = require('node:child_process');
 const { chromium } = require(require.resolve('playwright', { paths: [__dirname, path.resolve(__dirname, '../../logcatch')] }));
 const { setTimeout: sleep } = require('node:timers/promises');
-const exe = path.resolve(__dirname, '../dist/LogCatchNative-1.18.11-win-x64.exe');
+const exe = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve(__dirname, '../dist/LogCatchNative-1.18.12-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({length:350}, (_,i) => {
@@ -64,7 +64,36 @@ async function run() {
   await open(files);
   await p.waitForFunction(()=>views.all.data?.count===700);
   assert.equal((await p.evaluate(()=>api.stats())).files.length,350);
+  await p.evaluate(() => { $('all-body').scrollTop = $('all-body').scrollHeight; });
+  await p.waitForFunction(()=>visibleLogs('all').at(-1)?.id===700);
+  await p.evaluate(() => { $('all-body').scrollTop=0; });
+  await p.waitForFunction(()=>visibleLogs('all')[0]?.id===1);
+  assert.ok(await p.locator('#all-body .log-row').count() <= 392);
+  await p.locator('#all-body .log-row').first().click({button:'right'});
+  await p.hover('.copy-menu .submenu-group [aria-haspopup=menu]');
+  await p.click('.copy-menu [data-mode=hidden]');
+  assert.equal(await p.locator('.file-source').first().isVisible(),false);
+  await p.locator('#all-body .log-row').first().click({button:'right'});
+  await p.hover('.copy-menu .submenu-group [aria-haspopup=menu]');
+  await p.click('.copy-menu [data-mode=full]');
+  assert.equal(await p.locator('.file-source').first().isVisible(),true);
+  await p.evaluate(()=>{
+    for(let i=0;i<20;i++){
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:'q',altKey:true,bubbles:true,repeat:i>0}));
+      if(displayOptions.layout !== (i%2?'all':'hit')) throw Error('Dropped switch '+i);
+    }
+  });
   await p.click('#all-find-toggle');
+  await p.evaluate(()=>{
+    const theme=document.querySelector('[data-target="theme-toggle"]');
+    if(theme.nextElementSibling.id!=='project-new'||$('project-new').nextElementSibling.id!=='project-cache-manager') throw Error('Project menu order');
+    const label=$('all-find-case').closest('label');
+    const old=getComputedStyle(label).color;
+    $('all-find-case').click();
+    const s=getComputedStyle(label);
+    if(s.color===old||s.boxShadow!=='none'||s.outlineWidth!=='0px') throw Error('Find toggle '+s.cssText+' '+old+' '+s.color);
+    $('all-find-case').click();
+  });
   await p.fill('#all-find-query','needle349');
   await p.press('#all-find-query','Enter');
   await p.waitForFunction(()=>$('all-find-count').textContent.includes('已定位') && views.all.data.rows.some(r=>r.text.endsWith('needle349')));
@@ -76,6 +105,15 @@ async function run() {
   await p.evaluate(()=>changeDisplay({...displayOptions,layout:'split'}));
   await p.waitForTimeout(400);
   await p.screenshot({path:'build/native.png'});
+  await p.evaluate(()=>{
+    const size=id=>$(id).querySelector('svg').getBoundingClientRect().width;
+    if (!size('hit-last') || size('hit-last') !== size('hit-copy')) throw Error('Icon widths '+size('hit-last')+' / '+size('hit-copy'));
+  });
+  await p.evaluate(()=>document.querySelectorAll('.panel-head').forEach(head=>{
+    const center=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2};
+    for(const el of head.querySelectorAll('[id$="-last"],[id$="-copy"],[id$="-export-menu"],[id$="-follow"],.note-sidebar-switch'))
+      if(el.offsetWidth && Math.abs(center(el)-center(head))>1) throw Error('Toolbar alignment '+el.id);
+  }));
   const project = await p.evaluate(async()=>{
     const row = views.hit.data.rows[0];
     await api.annotations({key:row.noteKey,text:'追踪连接错误',row});
@@ -87,14 +125,60 @@ async function run() {
     return (await api['project-caches']()).find(r=>r.current);
   });
   console.log('350-file load, cross-page find, query, split layout, annotations and favorites passed');
+  await p.evaluate(async id=>{
+    await api['project-rename']({id,name:'回归测试'});
+    $('query-regex').click();
+    if (rules[0].regex) throw Error('modified previous condition');
+    $('keyword').value='x'.repeat(400)+'|needle349';
+    $('apply').click();
+  },project.id);
+  await p.waitForFunction(()=>views.hit.data?.count===118);
+  await p.locator('.chip').first().click({button:'right'});
+  await p.hover('#rule-context-menu [aria-haspopup=menu]');
+  await p.locator('#rule-context-menu [role=menuitemcheckbox]').first().click();
+  await p.locator('#rule-context-menu [role=menuitemcheckbox]').nth(2).click();
+  assert.equal(await p.locator('#rule-context-menu [aria-checked=true]').count(),2);
+  await p.keyboard.press('Enter');
+  await p.waitForFunction(()=>rules[0].wholeWord);
+  await p.waitForFunction(()=>rules[0].sensitive && rules[1].regex && !rules[1].sensitive);
+  await p.locator('.chip').first().click({button:'right'});
+  await p.hover('#rule-context-menu [aria-haspopup=menu]');
+  await p.locator('#rule-context-menu [role=menuitemcheckbox]').first().click();
+  await p.keyboard.press('Escape');
+  assert.equal(await p.evaluate(()=>rules[0].sensitive),true);
+  await p.evaluate(async()=>{
+    rules=rules.slice(0,1);
+    $('query-regex').checked=false;
+    renderRules();
+    await apply(true);
+  });
   await close();
   await open([]);
   await p.waitForFunction(()=>views.all.data?.count===700 && views.hit.data?.count===117);
   assert.equal((await p.evaluate(()=>api['project-caches']())).find(x=>x.current).id,project.id);
+  assert.equal((await p.evaluate(()=>api['project-caches']())).find(x=>x.current).name,'回归测试');
   assert.deepEqual(await p.evaluate(async()=>Object.values(await api.annotations())),['追踪连接错误']);
   assert.equal((await p.evaluate(()=>api.favorites({type:'list'})))[0].name,'组合');
+  await p.evaluate(()=>api['project-new']());
+  let other;
+  for(let i=0; i<100 && !other; i++) {
+    await sleep(100);
+    other = (await p.evaluate(()=>api['project-caches']())).find(x=>!x.current && x.active && x.window);
+  }
+  assert.ok(other);
+  assert.equal(other.files.length,0);
+  assert.equal(await p.evaluate(async()=>(await api.stats()).total),700);
+  const closed = spawnSync('powershell.exe',['-NoProfile','-Command',
+    '(Get-Process -Id '+Number(other.pid)+').CloseMainWindow()'],{windowsHide:true});
+  assert.match(closed.stdout.toString(), /True/i);
+  for(let i=0; i<100; i++) {
+    if ((await p.evaluate(()=>api['project-caches']())).some(x=>!x.current && !x.active)) break;
+    await sleep(80);
+    assert.ok(i<99);
+  }
+  console.log('New project, independent window, saved name and existing cache passed');
   await p.evaluate(async()=>{
-    await api['page-size']({panel:'all',size:150});
+
     await api['search-history']({text:'中文'});
     await api.shortcuts({bindings:{'demo':'Ctrl+Shift+Q'}});
     await api.preferences({manualSearch:true});
@@ -104,16 +188,23 @@ async function run() {
   await p.waitForFunction(()=>document.documentElement.lang==='en' && typeof views!=='undefined' && views.all.data?.count===700);
   assert.equal(await p.locator('#keyword').getAttribute('placeholder'),'Keyword, Enter to search');
   assert.equal(await p.locator('#all-body').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(255, 255, 255)');
-  assert.equal(await p.evaluate(()=>views.all.data.size),150);
-  assert.equal(await p.evaluate(()=>views.all.data.pages),5);
+  assert.equal(await p.locator("#all-page").isVisible(),false);
+  assert.equal(await p.evaluate(()=>views.all.data.count),700);
   assert.equal(await p.evaluate(()=>window.manualSearch),true);
   await p.screenshot({path:'build/native-en.png'});
   await p.evaluate(()=>api.preferences({manualSearch:false}));
   for (let i=0;i<3;i++) {
     await p.evaluate(()=>api.clear({confirmed:true}));
     await p.waitForFunction(()=>views.all.data?.count===0);
-    await p.evaluate(()=>api.start({kind:'demo'}));
+    await p.evaluate(()=>$('demo').click());
     await p.waitForFunction(()=>views.all.data?.count>=300);
+    if(i===0){
+      await p.waitForFunction(()=>views.all.data?.count>=1300);
+      assert.equal(await p.evaluate(()=>visibleLogs('all').at(-1)?.id===views.all.data.count),true);
+      await p.evaluate(()=>{ $('pause').click(); $('all-body').scrollTop=0; });
+      await p.waitForFunction(()=>visibleLogs('all')[0]?.id===1);
+      await p.evaluate(()=>$('pause').click());
+    }
     await p.evaluate(()=>api.stop());
     assert.equal(await p.evaluate(async()=>(await api.stats()).running),false);
   }
@@ -136,7 +227,12 @@ async function run() {
     process.exitCode = 1;
   } finally {
     await close();
-    if(!process.exitCode) fs.rmSync(root,{recursive:true,force:true,maxRetries:15,retryDelay:150});
+    if(!process.exitCode) {
+      for (let i=0; i<80; i++) {
+        try { fs.rmSync(root,{recursive:true,force:true}); break; }
+        catch (e) { if(i===79) throw e; await sleep(200); }
+      }
+    }
     else console.error(root);
   }
 })().catch(e=>{console.error(e);process.exitCode=1;});

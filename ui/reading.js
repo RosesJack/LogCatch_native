@@ -120,100 +120,91 @@
     });
   $('annotation-save').onclick = () => save($('annotation-text').value);
   $('annotation-remove').onclick = () => save('');
-  const buffers = {},
-    loading = {};
-  window.resetContinuousPages = () => {
-    for (const name of ['all', 'hit']) {
-      delete buffers[name];
-      delete loading[name];
-    }
-  };
-  window.continuousPage = (name, data) => {
-    const buffer = buffers[name];
-    if (!buffer) return data;
-    if (
-      buffer.page !== data.page ||
-      buffer.revision !== data.revision ||
-      buffer.orderVersion !== data.orderVersion
-    ) {
-      delete buffers[name];
-      return data;
-    }
-    const rows = data.pageRows || data.rows;
-    return { ...data, pageRows: rows, rows: [...buffer.prefix, ...rows, ...buffer.suffix] };
-  };
-  async function advance(name, event) {
-    if (!event.deltaY || loading[name] || paused || selectionHeld() || window.localFindHold?.(name))
-      return;
-    const body = $(name + '-body'),
-      old = views[name].data,
-      down = event.deltaY > 0;
-    if (
-      !old ||
-      (down ? old.page >= old.pages : old.page <= 1) ||
-      (down ? body.scrollHeight - body.scrollTop - body.clientHeight : body.scrollTop) > 160
-    )
-      return;
-    loading[name] = true;
-    try {
-      const generation = ruleGeneration,
-        size = pageSizes[name];
-      const next = await api.page({ page: old.page + (down ? 1 : -1), filtered: name === 'hit' });
-      if (
-        views[name].page !== old.page ||
-        views[name].data?.revision !== old.revision ||
-        generation !== ruleGeneration ||
-        size !== pageSizes[name] ||
-        next.revision !== old.revision ||
-        selectionHeld()
-      )
-        return;
-      const current = old.pageRows || old.rows,
-        prefix = down ? current.slice(-100) : [],
-        suffix = down ? [] : current.slice(0, 100);
-      const rect = body.getBoundingClientRect();
-      const anchor = [...body.querySelectorAll('.log-row')].find(
-        (n) => n.getBoundingClientRect().bottom > rect.top,
-      );
-      const id = anchor?.dataset.id,
-        offset = anchor ? anchor.getBoundingClientRect().top - rect.top : 0;
-      const combined = [...prefix, ...next.rows, ...suffix];
-      const index = combined.findIndex((row) => String(row.id) === id);
-      buffers[name] = {
-        page: next.page,
-        revision: next.revision,
-        orderVersion: next.orderVersion,
-        prefix,
-        suffix,
-      };
-      views[name].page = next.page;
-      $(name + '-follow').checked = false;
-      body.scrollTop =
-        index >= 0 ? Math.max(0, index * logRowHeight() - offset) : down ? 0 : body.scrollHeight;
-      delete body.dataset.virtualWindow;
-      renderView(name, next, true);
-      const retained = id && body.querySelector('[data-id="' + id + '"]');
-      if (retained)
-        body.scrollTop +=
-          retained.getBoundingClientRect().top - body.getBoundingClientRect().top - offset;
-      window.refreshFindDecorations?.();
-    } catch (error) {
-      notice(error.message);
-    } finally {
-      loading[name] = false;
-    }
-  }
-  for (const name of ['all', 'hit']) {
-    const body = $(name + '-body');
-    body.addEventListener('wheel', (event) => advance(name, event), { passive: true });
-    body.addEventListener('keydown', (event) => {
-      if (['PageDown', 'ArrowDown', 'PageUp', 'ArrowUp', ' '].includes(event.key))
-        advance(name, {
-          deltaY:
-            ['PageUp', 'ArrowUp'].includes(event.key) || (event.key === ' ' && event.shiftKey)
-              ? -1
-              : 1,
-        });
+})();
+// 滚动条覆盖整个日志。只在接近预读区边缘时请求下一个原生行窗口。
+(() => {
+  const en = document.documentElement.lang === 'en';
+  const frames = {};
+  window.trackLog = name => {
+    if (frames[name]) return;
+    frames[name] = requestAnimationFrame(() => {
+      frames[name] = 0;
+      const body = $(name+'-body'), view = views[name], data = view.data;
+      if (view.fetching || !data?.rows.length || !body.clientHeight || selectionHeld() || locationToReveal) return;
+      const first = body.querySelector('.log-row'), last = body.lastElementChild?.previousElementSibling;
+      if (!first || !last) return;
+      const top = body.scrollTop, bottom = top + body.clientHeight;
+      const from = first.offsetTop, end = last.offsetTop + last.offsetHeight;
+      const follow = $(name+'-follow');
+      if (follow.checked && body.scrollHeight-bottom <= 3) return;
+      if (follow.checked) {
+        follow.checked = false;
+        view.page = data.page;
+      }
+      if (window.localFindHold?.(name) && (top < from || bottom > end)) window.releaseLocalFind?.();
+      const edge = Math.min(40,data.size/4)*logRowHeight();
+      let rank;
+      if (data.start && top < from + edge) {
+        rank = top < from ? data.start - Math.ceil((from-top)/data.scale) : data.start;
+      } else if (data.start+data.rows.length<data.count && bottom > end-edge) {
+        rank = data.start+data.rows.length+Math.max(0,Math.floor((bottom-end)/data.scale));
+      } else return;
+      const target = Math.max(1,Math.min(data.pages,Math.floor(rank/data.size)+1));
+      if (view.page === target) return;
+      if (view.fetching) return;
+      const previous = view.page;
+      view.page = target;
+      view.fetching = true;
+      ++sizeGeneration;
+      const seek = top >= end || bottom <= from;
+      const ratio = top / Math.max(1,body.scrollHeight-body.clientHeight);
+      // During a long drag, keep the old rows in the viewport until the new slice arrives.
+      if (seek) {
+        const pad = body.firstElementChild, tail = body.lastElementChild;
+        const total = pad.offsetHeight + tail.offsetHeight;
+        const start = Math.min(top,total);
+        pad.style.height = start+'px';
+        tail.style.height = (total-start)+'px';
+      }
+      api.page({page:target,filtered:name==='hit',limit:paused ? data.count : undefined}).then(next=>{
+        if (view.page!==target || revision!==next.revision || selectionHeld()) { if(view.page===target) view.page=previous; return; }
+        if (seek) {
+          const position = Math.max(0,Math.min(next.rows.length-1,Math.floor(rank)-next.start));
+          next.seek = {position,ratio};
+        }
+        renderView(name,next,true);
+        window.refreshFindDecorations?.();
+      }).catch(e=>{view.page=previous; notice(e.message);}).finally(()=>{
+        view.fetching=false;
+        window.trackLog(name);
+      });
     });
+  };
+  for (const name of ['all','hit']) {
+    const body = $(name+'-body');
+    body.addEventListener('scroll',()=>window.trackLog(name),{passive:true});
+    new ResizeObserver(()=>window.trackLog(name)).observe(body);
+    $(name+'-last').title = en ? 'Follow latest' : '跟随最新';
+    $(name+'-export').textContent = en ? 'Export visible rows' : '导出可见行';
+    $(name+'-export-all').textContent = en ? 'Export all rows' : '导出全部日志';
+    $(name+'-copy').title = en ? 'Copy visible rows' : '复制可见行';
   }
+  document.body.dataset.filenames = localStorage.getItem('file-label-mode') || 'short';
+  window.appendFilenameMenu = menu => {
+    const popup = addSubmenu(menu, en ? 'File name' : '文件名');
+    const labels = en ? ['Short names','Full names','Hide names'] : ['简短文件名','完整文件名','隐藏文件名'];
+    ['short','full','hidden'].forEach((value,i)=>{
+      const item = document.createElement('button');
+      item.textContent = labels[i];
+      item.dataset.mode = value;
+      item.setAttribute('role','menuitemradio');
+      item.setAttribute('aria-checked',String(document.body.dataset.filenames === value));
+      item.onclick = () => {
+        document.body.dataset.filenames = value;
+        localStorage.setItem('file-label-mode',value);
+        closeCopyMenu();
+      };
+      popup.append(item);
+    });
+  };
 })();

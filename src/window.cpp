@@ -9,8 +9,8 @@ int shellMain();
 
 namespace {
 constexpr UINT delivery = WM_APP + 1;
-constexpr wchar_t pageUrl[] = L"https://logcatch.local/index.html";
-constexpr wchar_t origin[] = L"https://logcatch.local/";
+constexpr wchar_t pageUrl[] = L"https://logcatch.invalid/index.html";
+constexpr wchar_t origin[] = L"https://logcatch.invalid/";
 struct Message {
     wstring text;
     Json chrome;
@@ -229,7 +229,16 @@ struct Window {
         SetWindowTextW(hwnd,wide(localize(en,"text0172")).c_str());
         color();
         SetTimer(hwnd,4,15000,nullptr);
-        auto hr = CreateCoreWebView2EnvironmentWithOptions(nullptr,(args.root / L"WebView2").c_str(),nullptr,
+        // Edge may hold its profile lock for seconds after the last window exits.
+        // Reuse a second bounded profile on quick restart. No app state lives in either.
+        auto profile = args.root / L"WebView2";
+        if (GetFileAttributesW((profile / L"EBWebView" / L"lockfile").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            bool running = false;
+            for (HWND other = nullptr; (other = FindWindowExW(nullptr,other,windowClass,nullptr)); )
+                if (other != hwnd && IsWindowVisible(other)) { running = true; break; }
+            if (!running) profile = args.root / L"WebView2-restart";
+        }
+        auto hr = CreateCoreWebView2EnvironmentWithOptions(nullptr,profile.c_str(),nullptr,
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(this,&Window::environment).Get());
         if (FAILED(hr)) fail(hr);
     }

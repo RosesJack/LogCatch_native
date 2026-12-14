@@ -1,4 +1,4 @@
-param([switch]$Tests, [switch]$Package, [switch]$Fast, [int]$Millions = 1)
+param([switch]$Tests, [switch]$Package, [switch]$Fast, [int]$Millions = 1, [string]$OutputDirectory = 'dist')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force build,build\sdk,dist | Out-Null
@@ -53,7 +53,8 @@ if ($rebuild.Count) {
 }
 $objects = $src | ForEach-Object { "$dir\$($_.BaseName).obj" }
 $libs = @('build\re2.lib','build\sdk\build\native\x64\WebView2LoaderStatic.lib','user32.lib','gdi32.lib','ole32.lib','oleaut32.lib','shell32.lib','shlwapi.lib','uuid.lib','bcrypt.lib','psapi.lib','dwmapi.lib','version.lib','advapi32.lib','winhttp.lib','runtimeobject.lib','userenv.lib')
-$exe = 'dist\LogCatchNative-1.18.11-win-x64.exe'
+New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
+$exe = Join-Path $OutputDirectory 'LogCatchNative-1.18.12-win-x64.exe'
 & link.exe @link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA "/OUT:$exe" @objects build\app.res @libs
 if ($LASTEXITCODE) { throw 'Link failed.' }
 Get-Item $exe | Select-Object FullName,Length
@@ -70,4 +71,4 @@ if ($Tests) {
         if ($LASTEXITCODE) { throw "Failed test $test" }
     }
 }
-if ($Package) { & .\scripts\package.ps1 }
+if ($Package) { & .\scripts\package.ps1 -OutputDirectory $OutputDirectory }

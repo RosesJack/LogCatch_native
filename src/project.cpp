@@ -102,6 +102,7 @@ void Project::ready(HWND hwnd) {
 }
 uint64_t Project::bytes() const { return diskUsage(dir); }
 Json Project::list() const {
+    auto names = readJson(root / "project-names.json");
     auto result = array;
     for (const auto& folder : fs::directory_iterator(root / "projects")) {
         auto key = pathText(folder.path().filename());
@@ -110,6 +111,7 @@ Json Project::list() const {
             auto p = directory(key);
             auto info = readJson(p / "project.json");
             if (str(info, "id") != key || !info["files"].is_array() || flag(info,"cleared")) continue;
+            info["name"] = names.value(key,"");
             info["current"] = id == key;
             info["active"] = key == id || active(p);
             info["breakdown"] = array;

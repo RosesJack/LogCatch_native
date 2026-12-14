@@ -71,9 +71,7 @@ deviceToggle.onclick = () => {
 };
 headerActions.prepend(deviceToggle);
 document.querySelector('header').append(headerActions);
-let pageSizes = { all: 200, hit: 200 },
-  sizeGeneration = 0,
-  currentPageLimits = { min: 50, max: 20000 };
+let sizeGeneration = 0;
 const views = { all: { page: 'last', data: null }, hit: { page: 'last', data: null } };
 api.onProjectLoad((state) => {
   projectLoading = !!state.loading;
@@ -130,6 +128,24 @@ async function action(fn) {
     }
   }
 }
+const matchFlags = () => ({ sensitive: $('sensitive').checked, regex: $('query-regex').checked, wholeWord: $('query-word').checked });
+const ruleOptions = [
+  ['sensitive', 'text0109', 'Aa'],
+  ['regex', 'text0110', '.*'],
+  ['wholeWord', 'text0112', 'W'],
+];
+function syncRuleOptions(chip, rule) {
+  chip.querySelectorAll('.rule-option').forEach(node => node.remove());
+  const color = chip.querySelector('input[type=color]');
+  for (const [key, label, symbol] of ruleOptions) {
+    if (!rule[key]) continue;
+    const tag = document.createElement('span');
+    tag.className = 'rule-join rule-option';
+    tag.textContent = symbol;
+    tag.title = L(label);
+    color.before(tag);
+  }
+}
 function renderRules() {
   window.fitQuerySelects?.();
   const root = $('rules');
@@ -150,6 +166,7 @@ function renderRules() {
     const text = document.createElement('span');
     text.textContent = (r.negate ? '! ' : '') + r.text;
     text.className = 'rule-text';
+    text.title = r.text;
     chip.classList.toggle('rule-disabled', !!r.disabled);
     const remove = document.createElement('button');
     remove.textContent = '×';
@@ -176,6 +193,7 @@ function renderRules() {
       chip.append(join);
     }
     chip.append(color, text, remove);
+    syncRuleOptions(chip, r);
     root.append(chip);
   });
   ux.play(
@@ -267,7 +285,7 @@ function addKeyword(replace, submit = true) {
       notice(L('text0123'));
       return;
     }
-    const rule = { text, color: $('color').value, join: $('mode').value };
+    const rule = { ...matchFlags(), text, color: $('color').value, join: $('mode').value };
     rules = replace ? [rule] : [...rules, rule];
     $('keyword').value = '';
     renderRules();
@@ -283,7 +301,7 @@ $('apply').onclick = () => addKeyword(false);
 $('mode').onchange = () => {
   renderRules();
 };
-$('sensitive').onchange = () => action(apply);
+
 $('reset-rules').onclick = () => {
   rules = [];
   $('keyword').value = '';
@@ -342,7 +360,8 @@ function logRowHeight() {
 }
 function renderView(name, data, force = false) {
   if (!force && window.localFindHold?.(name)) return;
-  data = window.continuousPage?.(name, data) || data;
+  const scale = Math.min(logRowHeight(), 12000000 / Math.max(1,data.count));
+  data = {...data, scale, start:data.start||0};
   data = { ...data, loadingFiles: name === 'all' && projectLoading };
   const view = views[name],
     previous = view.data;
@@ -360,7 +379,7 @@ function renderView(name, data, force = false) {
     previous.loadingFiles === data.loadingFiles &&
     previous.rows[0]?.id === data.rows[0]?.id &&
     previous.rows.at(-1)?.id === data.rows.at(-1)?.id &&
-    previous.rows.length === data.rows.length
+    previous.rows.length === data.rows.length && previous.count === data.count && previous.scale === scale
   )
     return;
   const body = $(name + '-body'),
@@ -369,6 +388,8 @@ function renderView(name, data, force = false) {
     fragment = document.createDocumentFragment();
   // 空态提示属于界面内容，不提供编辑器光标；有日志时保留跨行移动与选择。
   body.contentEditable = data.rows.length ? 'true' : 'false';
+  const anchor = !data.seek && !$(name+'-follow').checked && previous?.revision===data.revision ? [...body.querySelectorAll('.log-row')].find(n=>n.offsetTop+n.offsetHeight>top && n.offsetTop<top+body.clientHeight) : null;
+  const offset = anchor ? anchor.offsetTop-top : 0;
   const reusable = new Map(
     previous?.revision === data.revision && previous.orderVersion === data.orderVersion
       ? [...body.querySelectorAll('.log-row')].map((node) => [Number(node.dataset.id), node])
@@ -403,41 +424,15 @@ function renderView(name, data, force = false) {
     empty.append(icon, text, small);
     fragment.append(empty);
   }
-  const virtual = data.rows.length > 1000;
-  body.classList.toggle('virtual-page', virtual);
-  let visibleRows = data.rows,
-    windowStart = 0,
-    windowEnd = data.rows.length;
-  if (virtual) {
-    const scroll = Math.max(
-      0,
-      Math.min(
-        Math.max(0, data.rows.length * logRowHeight() - body.clientHeight),
-        !force && $(name + '-follow').checked ? data.rows.length * logRowHeight() : top,
-      ),
-    );
-    windowStart = Math.max(0, Math.floor(scroll / logRowHeight()) - 40);
-    windowEnd = Math.min(
-      data.rows.length,
-      windowStart + Math.max(160, Math.ceil(body.clientHeight / logRowHeight()) + 80),
-    );
-    const key = [
-      data.revision,
-      data.orderVersion,
-      data.rows.length,
-      data.rows[0]?.id,
-      data.rows.at(-1)?.id,
-      windowStart,
-      windowEnd,
-    ].join(':');
-    if (force && body.dataset.virtualWindow === key) return;
-    body.dataset.virtualWindow = key;
-    visibleRows = data.rows.slice(windowStart, windowEnd);
+  const visibleRows = data.rows;
+  const space = (n) => {
     const spacer = document.createElement('div');
-    spacer.className = 'virtual-spacer';
-    spacer.style.height = windowStart * logRowHeight() + 'px';
+    spacer.className = 'scroll-space';
+    spacer.contentEditable = 'false';
+    spacer.style.height = Math.max(0,n*scale)+'px';
     fragment.append(spacer);
-  }
+  };
+  if (data.count) space(data.start);
   for (const row of visibleRows) {
     const existing = reusable.get(row.id);
     if (existing) {
@@ -474,18 +469,20 @@ function renderView(name, data, force = false) {
     window.decorateAnnotation?.(row, line);
     fragment.append(line);
   }
-  if (virtual) {
-    const spacer = document.createElement('div');
-    spacer.className = 'virtual-spacer';
-    spacer.style.height = (data.rows.length - windowEnd) * logRowHeight() + 'px';
-    fragment.append(spacer);
-  }
+  if (data.count) space(data.count-data.start-data.rows.length);
   body.replaceChildren(fragment);
   body.scrollLeft = left;
   body.scrollTop =
     !force && $(name + '-follow').checked
       ? body.scrollHeight
-      : Math.min(top, Math.max(0, body.scrollHeight - body.clientHeight));
+      : anchor && body.contains(anchor) ? anchor.offsetTop-offset : Math.min(top, Math.max(0, body.scrollHeight - body.clientHeight));
+  if (data.seek) {
+    const {position,ratio} = data.seek;
+    const row = body.children[position+1];
+    body.scrollTop = ratio >= .999999 ? body.scrollHeight : ratio === 0 ? 0 : row?.offsetTop || 0;
+    delete data.seek;
+  }
+  window.trackLog?.(name);
 }
 const resultAnimations = new Set();
 let lastResultPulse = -Infinity;
@@ -585,7 +582,7 @@ async function tick() {
     if (stats.fileMode && !wasFileMode) document.body.classList.remove('show-device');
     window.updateDeviceIcons?.(stats);
     $('all-count').textContent = stats.total.toLocaleString();
-    $('source').textContent = stats.source;
+    $('source').textContent = $('source').title = stats.source;
     $('status').textContent = paused
       ? L('text0307')
       : selectionHeld()
@@ -644,8 +641,6 @@ async function tick() {
         stats.indexing,
         views.all.page,
         views.hit.page,
-        pageSizes.all,
-        pageSizes.hit,
       ]);
       if (!stats.indexing && fetchKey === lastFetchKey && views.all.data && views.hit.data) return;
       const renderGeneration = ruleGeneration,
@@ -667,8 +662,8 @@ async function tick() {
       }
       if (all.revision === revision && hit.revision === revision) {
         showQueryState(hit.indexing && !!(rules.length || $('query-level').value));
-        renderView('all', all);
-        if (!querySubmitting) presentResults(hit);
+        if (!views.all.fetching) renderView('all', all);
+        if (!views.hit.fetching && !querySubmitting) presentResults(hit);
         revealLocatedLine();
         window.refreshFindDecorations?.();
         if (queryPending && !hit.indexing) {
@@ -713,7 +708,7 @@ for (const name of ['all', 'hit']) {
   };
   $(name + '-export').onclick = () =>
     action(async () => {
-      if (await api.export(views[name].data?.pageRows || views[name].data?.rows || []))
+      if (await api.export(visibleLogs(name)))
         notice(L('text0327'));
     });
 }
@@ -761,6 +756,8 @@ $('start').onclick = () =>
     const device = devices[$('devices').value];
     if (!device) throw Error(L('text0333'));
     await api.start(device);
+    views.all.page = views.hit.page = 'last';
+    $('all-follow').checked = $('hit-follow').checked = true;
     notice(L('text0334'));
     tick();
   });
@@ -803,10 +800,8 @@ for (const kind of ['adb', 'hdc'])
 window.initialLayoutReady = (async () => {
   const settings = await api.settings();
   applyDisplay({ ...{ wrap: true }, ...settings.display, layout: 'all' });
-  pageSizes = settings.pageSizes || { all: 200, hit: 200 };
-  for (const name of ['all', 'hit']) $(name + '-size').value = pageSizes[name];
-  updatePageSizeStatus();
-  rules = settings.rules.map((r) => ({ ...r, join: r.join || settings.mode }));
+
+  rules = settings.rules.map((r) => ({ sensitive: !!settings.sensitive, regex: !!settings.regex, wholeWord: !!settings.wholeWord, ...r, join: r.join || settings.mode }));
   appliedRules = rules.filter((r) => !r.disabled && !r.negate).map((r) => ({ ...r }));
   appliedSensitive = settings.sensitive;
   $('mode').value = settings.mode;
@@ -938,8 +933,53 @@ async function copyText(text) {
   await api['copy-text'](text);
   notice(L('text0344'));
 }
+function visibleLogs(name) {
+  const body = $(name + '-body'), rect = body.getBoundingClientRect();
+  const rows = views[name].data?.rows || [];
+  return [...body.querySelectorAll('.log-row')].flatMap((node,i) => {
+    const r = node.getBoundingClientRect();
+    return rows[i] && r.bottom > rect.top && r.top < rect.bottom ? [rows[i]] : [];
+  });
+}
 function pageText(name) {
-  return (views[name].data?.rows || []).map((row) => row.text).join('\r\n');
+  return visibleLogs(name).map((row) => row.text).join('\r\n');
+}
+function addSubmenu(menu, title) {
+  const group = document.createElement('div');
+  group.className = 'submenu-group';
+  const trigger = document.createElement('button');
+  trigger.textContent = title;
+  trigger.setAttribute('role','menuitem');
+  trigger.setAttribute('aria-haspopup','menu');
+  const popup = document.createElement('div');
+  popup.className = 'submenu-popup search-history-menu';
+  popup.setAttribute('role','menu');
+  popup.setAttribute('aria-label',title);
+  group.append(trigger,popup);
+  menu.append(group);
+  function hide() {
+    popup.hidden = true;
+    trigger.setAttribute('aria-expanded','false');
+  }
+  function show() {
+    popup.hidden = false;
+    trigger.setAttribute('aria-expanded','true');
+    const r = group.getBoundingClientRect();
+    popup.style.left = (r.right + popup.offsetWidth < innerWidth - 4 ? r.width - 1 : 1 - popup.offsetWidth) + 'px';
+    popup.style.top = Math.min(0, innerHeight - r.top - popup.offsetHeight - 6) + 'px';
+  }
+  hide();
+  let leaveTimer;
+  group.onmouseenter = () => clearTimeout(leaveTimer);
+  trigger.onmouseenter = show;
+  trigger.onclick = show;
+  group.onmouseleave = () => { leaveTimer = setTimeout(hide, 180); };
+  group.onfocusout = e => { if (!group.contains(e.relatedTarget)) hide(); };
+  group.onkeydown = e => {
+    if (e.key === 'ArrowRight') { show(); popup.querySelector('button').focus(); }
+    else if (e.key === 'ArrowLeft') { hide(); trigger.focus(); }
+  };
+  return popup;
 }
 const copyMenu = document.createElement('div');
 copyMenu.className = 'copy-menu';
@@ -1009,6 +1049,7 @@ for (const name of ['all', 'hit']) {
       copyMenu,
       views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id),
     );
+    if (document.body.classList.contains('file-mode')) window.appendFilenameMenu(copyMenu);
     ux.open(copyMenu);
     copyMenu.style.left =
       Math.max(0, Math.min(event.clientX, innerWidth - copyMenu.offsetWidth - 8)) + 'px';
@@ -1135,7 +1176,7 @@ function renderFavorites() {
       tag.textContent =
         (index ? ((rule.join || item.mode) === 'all' ? 'AND ' : 'OR ') : '') +
         (rule.negate ? '! ' : '') +
-        rule.text;
+        rule.text + [rule.sensitive && ' Aa',rule.regex && ' .*',rule.wholeWord && ' W'].filter(Boolean).join('');
       tag.classList.toggle('rule-disabled', !!rule.disabled);
       tag.style.color = rule.color;
       tags.append(tag);
@@ -1155,7 +1196,7 @@ function renderFavorites() {
         ? L('mixedLogic')
         : (item.rules[1]?.join || item.mode) === 'all'
           ? L('text0358')
-          : L('text0359')) + (item.sensitive ? L('text0360') : L('text0361'));
+          : L('text0359'));
     const actions = document.createElement('div');
     actions.className = 'favorite-actions';
     const use = document.createElement('button');
@@ -1164,7 +1205,7 @@ function renderFavorites() {
       action(async () => {
         getSelection().removeAllRanges();
         selecting = false;
-        rules = item.rules.map((r) => ({ ...r, join: r.join || item.mode }));
+        rules = item.rules.map((r) => ({ sensitive: !!item.sensitive, regex: !!item.regex, wholeWord: !!item.wholeWord, ...r, join: r.join || item.mode }));
         $('keyword').value = '';
         $('mode').value = item.mode;
         $('query-word').checked = !!item.wholeWord;
@@ -1239,7 +1280,7 @@ $('favorite-save').onclick = () =>
     const text = $('keyword').value.trim();
     const snapshot = rules.map((r) => ({ ...r }));
     if (text && !snapshot.some((r) => r.text === text))
-      snapshot.push({ text, color: $('color').value, join: $('mode').value });
+      snapshot.push({ ...matchFlags(), text, color: $('color').value, join: $('mode').value });
     favoriteItems = await api.favorites({
       type: 'save',
       name: $('favorite-name').value,
@@ -1260,70 +1301,6 @@ $('favorites-close').onclick = () => ux.close($('favorites-panel'));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') ux.close($('favorites-panel'));
 });
-
-function updatePageSizeStatus() {
-  $('page-size-status').textContent =
-    L('text0373') +
-    pageSizes.all +
-    L('text0374') +
-    pageSizes.hit +
-    L('text0375') +
-    currentPageLimits.min +
-    '–' +
-    currentPageLimits.max;
-}
-for (const name of ['all', 'hit']) {
-  const label = document.createElement('label');
-  label.className = 'page-size-label';
-  label.textContent = L('text0376');
-  const select = document.createElement('input');
-  select.type = 'number';
-  select.min = 50;
-  select.max = 20000;
-  select.step = 1;
-  select.id = name + '-size';
-  select.setAttribute('aria-label', name === 'all' ? L('text0377') : L('text0378'));
-  select.value = pageSizes[name];
-  label.append(select);
-  $(name + '-panel')
-    .querySelector('.panel-head')
-    .append(label);
-  select.addEventListener('focus', () => refreshPageLimits().catch(() => {}));
-  select.title = L('text0379');
-  select.onkeydown = (event) => {
-    if (event.key === 'Enter') select.blur();
-  };
-  select.onchange = () =>
-    action(async () => {
-      cancelResultAnimations();
-      selecting = false;
-      getSelection().removeAllRanges();
-      sizeGeneration++;
-      const limits = await api['page-limits']();
-      currentPageLimits = limits;
-      updatePageSizeStatus();
-      select.min = limits.min;
-      select.max = limits.max;
-      select.title = L('text0380') + limits.min + '–' + limits.max + L('text0381');
-      const oldSize = pageSizes[name],
-        newSize = Number(select.value),
-        oldPage = views[name].data?.page || 1;
-      try {
-        pageSizes = await api['page-size']({ panel: name, size: newSize });
-      } catch (error) {
-        select.value = oldSize;
-        throw error;
-      }
-      views[name].page = $(name + '-follow').checked
-        ? 'last'
-        : Math.floor(((oldPage - 1) * oldSize) / newSize) + 1;
-      views[name].data = null;
-      lastFetchKey = '';
-      updatePageSizeStatus();
-      notice(L('text0382'));
-      await tick();
-    });
-}
 
 let historyCursor = 0,
   navigationToken = 0,
@@ -1349,7 +1326,7 @@ async function locateLine(query, remember = true) {
     revision = result.revision;
     views.all.data = views.hit.data = null;
   }
-  const before = views.all.data?.rows[0];
+  const before = visibleLogs('all')[0];
   if (remember && before) {
     browseHistory.push({
       id: before.id,
@@ -1393,13 +1370,6 @@ async function locateLine(query, remember = true) {
 function revealLocatedLine() {
   if (!locationToReveal) return;
   const body = $('all-body');
-  if (body.classList.contains('virtual-page')) {
-    const index = views.all.data?.rows.findIndex((row) => row.id === locationToReveal.id);
-    if (index >= 0) {
-      body.scrollTop = Math.max(0, index * logRowHeight() - body.clientHeight / 2);
-      renderView('all', views.all.data, true);
-    }
-  }
   const target = $('all-body').querySelector('[data-id="' + locationToReveal.id + '"]');
   if (!target) return;
   $('all-body')
@@ -1508,8 +1478,8 @@ $('reading-layout').onchange = () =>
 $('reading-wrap').onchange = () =>
   action(() => changeDisplay({ ...displayOptions, wrap: $('reading-wrap').checked }));
 
-$('query-word').onchange = () => action(apply);
-$('query-regex').onchange = () => action(apply);
+
+
 $('query-level').onchange = () => action(apply);
 
 for (const name of ['all', 'hit']) {
@@ -1560,39 +1530,6 @@ discoverButton.onclick = () =>
     }
   });
 
-for (const name of ['all', 'hit']) {
-  const body = $(name + '-body');
-  let frame = null;
-  body.addEventListener('scroll', () => {
-    if (frame !== null || !body.classList.contains('virtual-page') || selectionHeld()) return;
-    frame = requestAnimationFrame(() => {
-      frame = null;
-      if (!selectionHeld() && views[name].data) renderView(name, views[name].data, true);
-    });
-  });
-}
-async function refreshPageLimits() {
-  const limits = await api['page-limits']();
-  currentPageLimits = limits;
-  updatePageSizeStatus();
-  for (const name of ['all', 'hit']) {
-    const input = $(name + '-size');
-    input.min = limits.min;
-    input.max = limits.max;
-    input.title =
-      L('text0398') +
-      limits.min +
-      '–' +
-      limits.max +
-      L('text0399') +
-      limits.freeMiB +
-      L('text0400') +
-      limits.budgetMiB +
-      L('text0401');
-  }
-  return limits;
-}
-refreshPageLimits().catch(() => {});
 const shareTools = document.createElement('div');
 shareTools.className = 'favorite-share';
 for (const [type, label] of [
@@ -1632,10 +1569,11 @@ $('clean-run').onclick = () =>
     const name = $('clean-panel').value;
     const result = await api['clear-range']({
       filtered: name === 'hit',
+      continuous:true,
       scope: $('clean-scope').value,
       from: Number($('clean-from').value),
       to: Number($('clean-to').value),
-      ids: (views[name].data?.pageRows || views[name].data?.rows || []).map((row) => row.id),
+      ids: (visibleLogs(name)).map((row) => row.id),
       revision,
     });
     if (!result) return;
@@ -1745,34 +1683,13 @@ api.onExternalFiles((result) => {
   paused = false;
   sizeGeneration++;
   revision = result.revision;
-  views.all.page = views.hit.page = 1;
+  views.all.page = views.hit.page = result.cleared ? 'last' : 1;
   views.all.data = views.hit.data = null;
-  $('all-follow').checked = $('hit-follow').checked = false;
+  $('all-follow').checked = $('hit-follow').checked = !!result.cleared;
   lastFetchKey = '';
   window.releaseLocalFind?.();
   scheduleRefresh();
 });
-
-for (const name of ['all', 'hit']) {
-  const body = $(name + '-body');
-  let settle = null;
-  const redraw = () => {
-    if (body.classList.contains('virtual-page') && !selectionHeld() && views[name].data) {
-      delete body.dataset.virtualWindow;
-      renderView(name, views[name].data, true);
-    }
-  };
-  body.addEventListener(
-    'scroll',
-    () => {
-      clearTimeout(settle);
-      settle = setTimeout(redraw, 120);
-    },
-    { passive: true },
-  );
-  body.addEventListener('scrollend', redraw);
-  body.addEventListener('pointerup', () => requestAnimationFrame(redraw));
-}
 
 api.onQueryState((state) => {
   if (state.revision === revision && !state.indexing) {
@@ -1872,10 +1789,40 @@ ruleMenu.className = 'search-history-menu';
 ruleMenu.setAttribute('role', 'menu');
 ruleMenu.hidden = true;
 document.body.append(ruleMenu);
+let finishOptions;
+function closeRuleMenu(commit = true) {
+  ruleMenu.hidden = true;
+  const finish = finishOptions;
+  finishOptions = null;
+  finish?.(commit);
+}
 function showRuleMenu(event, rule) {
+  closeRuleMenu();
   ruleMenu.replaceChildren();
   const chip = event.currentTarget;
   const rect = chip.getBoundingClientRect();
+  const options = addSubmenu(ruleMenu, document.documentElement.lang === 'en' ? 'Apply match options' : '应用匹配选项');
+  const draft = {};
+  for (const [key, label] of ruleOptions) {
+    draft[key] = !!rule[key];
+    const option = document.createElement('button');
+    option.setAttribute('role', 'menuitemcheckbox');
+    option.textContent = L(label);
+    option.setAttribute('aria-checked', String(draft[key]));
+    option.onclick = () => {
+      draft[key] = !draft[key];
+      option.setAttribute('aria-checked', String(draft[key]));
+    };
+    options.append(option);
+  }
+  finishOptions = commit => {
+    if (!commit || !rules.includes(rule) || !Object.keys(draft).some(k => draft[k] !== !!rule[k])) return;
+    Object.assign(rule, draft);
+    syncRuleOptions(chip, rule);
+    if (rule.disabled) action(() => api['rule-state']({ rules }));
+    else action(apply);
+  };
+
   for (const [label, key, value] of [
     [rule.negate ? L('text0417') : L('text0418'), 'negate', !rule.negate],
     [rule.disabled ? L('text0419') : L('text0420'), 'disabled', !rule.disabled],
@@ -1884,9 +1831,9 @@ function showRuleMenu(event, rule) {
     button.textContent = label;
     button.setAttribute('role', 'menuitem');
     button.onclick = () => {
-      ruleMenu.hidden = true;
+      closeRuleMenu();
       if (!!rule[key] === value) return;
-      const skipQuery = key === 'negate' && rule.disabled;
+      const skipQuery = key !== 'disabled' && rule.disabled;
       rule[key] = value;
       renderRules();
       if (skipQuery)
@@ -1899,7 +1846,7 @@ function showRuleMenu(event, rule) {
   edit.textContent = L('text0421');
   edit.setAttribute('role', 'menuitem');
   edit.onclick = () => {
-    ruleMenu.hidden = true;
+    closeRuleMenu();
     const text = chip.querySelector('.rule-text');
     const original = rule.text;
     text.textContent = original;
@@ -1909,7 +1856,7 @@ function showRuleMenu(event, rule) {
     const finish = (cancel) => {
       if (finished) return;
       finished = true;
-      const value = text.textContent.trim().slice(0, 200);
+      const value = text.textContent.trim();
       if (!cancel) {
         if (value) rule.text = value;
         else rules = rules.filter((r) => r !== rule);
@@ -1949,156 +1896,48 @@ function showRuleMenu(event, rule) {
   color.setAttribute('aria-label', L('text0422'));
   color.onchange = () => {
     rule.color = color.value;
-    ruleMenu.hidden = true;
+    closeRuleMenu();
     renderRules();
     action(apply);
   };
   colorLabel.append(color);
   ruleMenu.append(colorLabel);
-  ruleMenu.style.width = rect.width + 'px';
-  ruleMenu.style.left = rect.left + 'px';
+  ruleMenu.style.width = 'max-content';
+  ruleMenu.style.left = Math.min(rect.left, innerWidth - 205) + 'px';
   ruleMenu.style.top = rect.bottom + 5 + 'px';
   ruleMenu.hidden = false;
+  ruleMenu.style.top = Math.min(rect.bottom + 5, innerHeight - ruleMenu.offsetHeight - 6) + 'px';
   ruleMenu.querySelector('button').focus();
 }
 document.addEventListener('pointerdown', (event) => {
-  if (!ruleMenu.contains(event.target)) ruleMenu.hidden = true;
+  if (!ruleMenu.hidden && !ruleMenu.contains(event.target)) closeRuleMenu();
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') ruleMenu.hidden = true;
+  if (event.key === 'Escape') closeRuleMenu(false);
+  if (event.key === 'Enter' && !ruleMenu.hidden && event.target.matches('[role=menuitemcheckbox]')) {
+    event.preventDefault();
+    closeRuleMenu();
+  }
 });
-window.addEventListener('resize', () => (ruleMenu.hidden = true));
+window.addEventListener('resize', () => closeRuleMenu());
 
 (() => {
   const panels = document.querySelector('.panels');
-  let swapping = false,
-    pendingSwap = false,
-    activeAnimations = [];
-  async function animateSwap(name) {
+  let saveTimer;
+  function animateSwap() {
     queryAutoSwitch = false;
-    if (swapping) {
-      pendingSwap = !pendingSwap;
-      for (const animation of activeAnimations) animation.updatePlaybackRate(1.8);
-      return;
+    const layout = displayOptions.layout;
+    if (layout === 'split' || layout === 'stacked') {
+      panels.classList.toggle('panes-reversed');
+      window.updateSplitLayout?.();
+    } else {
+      ++displayGeneration;
+      applyDisplay({ ...displayOptions, layout: layout === 'all' ? 'hit' : 'all' });
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => api.display(displayOptions).catch(e => notice(e.message)), 80);
     }
-    swapping = true;
-    const nodes = ['all', 'hit'].map((kind) => $(kind + '-panel')),
-      styles = nodes.map((node) => node.getAttribute('style')),
-      before = nodes.map((node) => node.getBoundingClientRect()),
-      split = ['split', 'stacked'].includes(displayOptions.layout),
-      stacked = displayOptions.layout === 'stacked',
-      reduced =
-        matchMedia('(prefers-reduced-motion: reduce)').matches ||
-        document.body.classList.contains('motion-off');
-    const animations = [];
-    activeAnimations = animations;
-    try {
-      if (split) panels.classList.toggle('panes-reversed');
-      else await changeDisplay({ ...displayOptions, layout: name === 'all' ? 'hit' : 'all' });
-      panels.getAnimations().forEach((animation) => animation.cancel());
-      if (!reduced) {
-        panels.classList.add('panel-swap-running');
-        const parent = panels.getBoundingClientRect();
-        for (let i = 0; i < nodes.length; i++) {
-          const node = nodes[i],
-            old = before[i],
-            next = node.getBoundingClientRect();
-          node.style.transformOrigin = 'center';
-          node.style.willChange = 'transform, opacity';
-          if (split) {
-            const leading = stacked
-              ? old.top === Math.min(...before.map((r) => r.top))
-              : old.left === Math.min(...before.map((r) => r.left));
-            node.style.zIndex = leading ? '1' : '2';
-            node.style.position = 'relative';
-            const dx = old.left - next.left,
-              dy = old.top - next.top;
-            animations.push(
-              node.animate(
-                [
-                  {
-                    transform:
-                      'translate(' +
-                      dx +
-                      'px,' +
-                      dy +
-                      'px) scale(' +
-                      old.width / next.width +
-                      ',' +
-                      old.height / next.height +
-                      ')',
-                    opacity: 1,
-                  },
-                  {
-                    offset: 0.45,
-                    transform:
-                      'translate(' +
-                      dx * 0.55 +
-                      'px,' +
-                      dy * 0.55 +
-                      'px) scale(' +
-                      (leading ? 0.95 : 1.025) +
-                      ')',
-                    opacity: leading ? 0.75 : 1,
-                  },
-                  { transform: 'translate(0,0) scale(1)', opacity: 1 },
-                ],
-                { duration: 420, easing: 'cubic-bezier(.22,.75,.18,1)', fill: 'both' },
-              ),
-            );
-          } else if (old.width) {
-            node.style.setProperty('display', 'flex', 'important');
-            Object.assign(node.style, {
-              position: 'absolute',
-              left: old.left - parent.left + 'px',
-              top: old.top - parent.top + 'px',
-              width: old.width + 'px',
-              height: old.height + 'px',
-              zIndex: '1',
-              pointerEvents: 'none',
-            });
-            animations.push(
-              node.animate(
-                [
-                  { transform: 'translateY(0) scale(1)', opacity: 1 },
-                  { transform: 'translateY(14px) scale(.94)', opacity: 0.35 },
-                ],
-                { duration: 360, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'both' },
-              ),
-            );
-          } else {
-            Object.assign(node.style, { position: 'relative', zIndex: '2' });
-            animations.push(
-              node.animate(
-                [
-                  { transform: 'translateY(12%) scale(1.02)', opacity: 0.2 },
-                  { transform: 'translateY(0) scale(1)', opacity: 1 },
-                ],
-                { duration: 400, easing: 'cubic-bezier(.18,.8,.2,1)', fill: 'both' },
-              ),
-            );
-          }
-        }
-        await Promise.all(animations.map((animation) => animation.finished.catch(() => {})));
-      }
-      if (!split)
-        $(name === 'all' ? 'hit-switch-view' : 'all-switch-view').focus({ preventScroll: true });
-    } finally {
-      for (const animation of animations) animation.cancel();
-      nodes.forEach((node, i) =>
-        styles[i] === null ? node.removeAttribute('style') : node.setAttribute('style', styles[i]),
-      );
-      panels.classList.remove('panel-swap-running');
-      swapping = false;
-      activeAnimations = [];
-      window.dispatchEvent(new Event('resize'));
-      if (pendingSwap) {
-        pendingSwap = false;
-        animateSwap(
-          displayOptions.layout === 'all' ? 'all' : displayOptions.layout === 'hit' ? 'hit' : name,
-        ).catch((error) => notice(error.message));
-      }
-    }
+    panels.getAnimations().forEach(a => a.cancel());
+    window.dispatchEvent(new Event('resize'));
   }
   for (const name of ['all', 'hit']) {
     const button = document.createElement('button');
@@ -2112,6 +1951,6 @@ window.addEventListener('resize', () => (ruleMenu.hidden = true));
     const title = $(name + '-panel').querySelector('.panel-head>div');
     title.querySelector('.panel-icon')?.remove();
     title.prepend(button);
-    button.onclick = () => action(() => animateSwap(name));
+    button.onclick = animateSwap;
   }
 })();

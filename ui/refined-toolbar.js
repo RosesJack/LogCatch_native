@@ -151,13 +151,8 @@
   ])
     header.append(node);
   for (const name of ['all', 'hit']) {
-    const size = $(name + '-size').closest('label');
-    const setting = document.createElement('div');
-    setting.className = 'menu-setting';
-    setting.append(size);
-    menus.find((m) => m.button.id === name + '-export-menu').menu.append(setting);
     $(name + '-last').textContent = L('text0288');
-    $(name + '-last').title = L('text0289');
+    $(name + '-last').title = document.documentElement.lang === 'en' ? 'Follow latest' : '跟随最新';
   }
   const prior = window.updateDeviceIcons;
   window.updateDeviceIcons = (stats) => {
@@ -203,7 +198,7 @@
       footer = panel.querySelector('footer');
     footer.classList.add('header-pagination');
     head.querySelector('div').append(footer);
-    $(name + '-last').textContent = '»';
+    $(name + '-last').innerHTML = icon('<path d="m5 6 6 6-6 6m8-12 6 6-6 6"/>');
     $(name + '-last').setAttribute('aria-label', L('text0292'));
   }
   document.querySelector('.top-controls').after($('rules'));

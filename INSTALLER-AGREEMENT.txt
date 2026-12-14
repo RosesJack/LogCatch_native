@@ -21,4 +21,4 @@ LogCatch 按 Apache License 2.0 提供。完整许可及声明见随应用分发
 日志格式识别、时间排序、进程和级别判断可能受设备及日志格式影响。重要数据请保留源文件并自行验证分析结果。软件按 Apache License 2.0 规定的原样方式提供，相关担保和责任条款以该许可为准。
 
 7. 卸载与联系
-卸载移除程序和安装集成；如需删除个人设置及项目缓存，可先在应用内清理，或在退出应用后自行清理用户数据目录。反馈入口：https://github.com/RosesJack/LogCatch/issues
+卸载移除程序和安装集成；如需删除个人设置及项目缓存，可先在应用内清理，或在退出应用后自行清理用户数据目录。反馈入口：https://github.com/RosesJack/LogCatch_native/issues

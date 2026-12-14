@@ -1,7 +1,7 @@
 # Measure until the page acknowledges ready, without a debugger or device.
 param([int]$Runs = 3)
 $ErrorActionPreference = 'Stop'
-$artifact = (Get-Item "$PSScriptRoot\..\dist\LogCatchNative-1.18.11-win-x64.exe").FullName
+$artifact = (Get-Item "$PSScriptRoot\..\dist\LogCatchNative-1.18.12-win-x64.exe").FullName
 $profile = Join-Path (Resolve-Path "$PSScriptRoot\..\build").Path ("startup-" + [guid]::NewGuid())
 Add-Type -Name Window -Namespace NativeBench -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);'
 $env:LOGCATCH_STARTUP_TRACE = '1'
@@ -22,7 +22,7 @@ for ($i=0; $i -lt $Runs; $i++) {
 Get-Content -LiteralPath (Join-Path $profile 'startup.log')
 $env:LOGCATCH_STARTUP_TRACE = $null
 for ($i=0; $i -lt 100; $i++) {
-    if (!(Test-Path (Join-Path $profile 'WebView2\EBWebView\lockfile'))) { break }
+    if (!(Test-Path (Join-Path $profile 'WebView2*\EBWebView\lockfile'))) { break }
     Start-Sleep -Milliseconds 120
 }
 $target = (Resolve-Path -LiteralPath $profile).Path

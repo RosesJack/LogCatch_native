@@ -37,10 +37,12 @@ Json normalizeQuery(const Json& input) {
     require(rows.is_array() && rows.size() <= 30, "text0123");
     auto rules = array;
     for (const auto& row : rows) {
-        string text = cut(str(row, "text"), 200), c = str(row,"color"), join = str(row,"join");
+        require(wide(str(row,"text")).size() <= 65536, "text0152");
+        string text = cut(str(row, "text"), 65536), c = str(row,"color"), join = str(row,"join");
         if (text.empty()) continue;
         Json rule = {{"text", text}, {"color", color(c) ? c : "#ff0000"}, {"disabled",flag(row,"disabled")},
                      {"negate",flag(row,"negate")}};
+        for (auto key : {"regex","wholeWord","sensitive"}) rule[key] = flag(row.contains(key) ? row : input,key);
         if (join == "all" || join == "any") rule["join"] = join;
         rules.push_back(std::move(rule));
     }
@@ -189,7 +191,7 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
         SettingsLock lock;
         auto shared = readJson(root / "settings.json");
         auto history = shared.value("searchHistory", array);
-        auto text = cut(str(input,"text"),200);
+        auto text = cut(str(input,"text"),65536);
         if (flag(input,"clear")) history = array;
         else if (!text.empty()) {
             history.erase(std::remove(history.begin(), history.end(), text), history.end());

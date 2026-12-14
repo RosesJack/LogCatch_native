@@ -10,7 +10,12 @@
     '.compact-menu [data-target="about-toggle"]',
   ).parentElement;
   const aboutItem = moreMenu.querySelector('[data-target="about-toggle"]');
-  moreMenu.insertBefore(button, aboutItem);
+  const en = document.documentElement.lang === 'en';
+  const create = document.createElement('button');
+  create.id = 'project-new';
+  create.textContent = en ? 'New project' : '新建项目';
+  create.onclick = () => { $('toolbar-more').click(); action(() => api['project-new']()); };
+  moreMenu.querySelector('[data-target="theme-toggle"]').after(create, button);
   moreMenu.append(aboutItem);
   const overlay = document.createElement('div');
   overlay.className = 'project-cache-overlay';
@@ -49,7 +54,26 @@
               .join('、') +
             (row.files.length > 2 ? L('text0065') + row.files.length + L('text0066') : '')
           : row.source);
+      if (row.name) title.textContent = row.name + ' · ' + title.textContent;
       heading.append(check, title);
+      const rename = document.createElement('button');
+      rename.textContent = en ? 'Rename' : '重命名';
+      rename.className = 'rename-project';
+      rename.onclick = () => {
+        const field = document.createElement('input');
+        field.maxLength = 100;
+        field.value = row.name || '';
+        field.placeholder = en ? 'Project name' : '项目名称';
+        title.replaceWith(field);
+        field.focus(); field.select();
+        rename.textContent = en ? 'Save' : '保存';
+        field.onkeydown = e => {if (e.key==='Enter') rename.click(); if(e.key==='Escape') load()};
+        rename.onclick = async () => {
+          if (!field.value.trim()) return field.focus();
+          try { await api['project-rename']({id:row.id,name:field.value.trim()}); await load(); }
+          catch(e) { $('project-cache-state').textContent=e.message; }
+        };
+      };
       const info = document.createElement('div');
       info.textContent =
         size(row.bytes) +
@@ -94,7 +118,7 @@
       clear.textContent = L('text0079');
       clear.disabled = check.disabled;
       clear.onclick = () => confirm([row.id]);
-      card.append(heading, info, details, open, clear);
+      card.append(heading, info, details, rename, open, clear);
       list.append(card);
     }
   }

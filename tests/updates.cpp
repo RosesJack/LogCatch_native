@@ -33,6 +33,7 @@ int main(int argc, char**) {
         return 0;
     }
 
+    for (bool installer : {false, true}) {
     const auto hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     string filename = "LogCatchNative-9.0.1-win-x64.exe";
     Json asset{{"name", filename}, {"digest", "sha256:" + string(hash)}, {"size", 3}, {"state", "uploaded"}};
@@ -44,11 +45,11 @@ int main(int argc, char**) {
     std::promise<void> ready;
     auto transport = [&](const wstring& host, const wstring& path, HANDLE stop, const Updates::Chunk& chunk) {
         if (host == L"api.github.com") {
-            assert(path == L"/repos/RosesJack/LogCatch/releases/latest");
+            assert(path == L"/repos/RosesJack/LogCatch_native/releases/latest");
             chunk(dump(release));
         } else {
             assert(host == L"github.com");
-            assert(path == L"/RosesJack/LogCatch/releases/download/v9.0.1/" + wide(filename));
+            assert(path == L"/RosesJack/LogCatch_native/releases/download/v9.0.1/" + wide(filename));
             chunk(body.substr(0,1));
             if (block) {
                 ready.set_value();
@@ -63,8 +64,8 @@ int main(int argc, char**) {
         else if (name == "update-reminder") ++reminders;
         else throw std::runtime_error("bad event");
     };
-    Updates service(root, nullptr, events, transport);
-    const bool installer = service.call("update-info", object, true).at("channel") == "installer";
+    Updates service(root, nullptr, events, transport, installer);
+    assert(service.call("update-info", object, true).at("channel") == (installer ? "installer" : "portable"));
     if (installer) {
         filename = "LogCatchNative-Setup-9.0.1.exe";
         asset["name"] = filename;
@@ -77,7 +78,8 @@ int main(int argc, char**) {
     rejects(download);
     auto info = check(true);
     assert(info.at("available") && info.at("notify") && reminders == 1);
-    Updates second(root, nullptr, events, transport);
+    assert(info.at("releaseUrl") == "https://github.com/RosesJack/LogCatch_native/releases/tag/v9.0.1");
+    Updates second(root, nullptr, events, transport, installer);
     assert(!second.call("update-check", {{"automatic", true}}, true).at("notify") && reminders == 1);
     assert(latest.at("sha256") == hash);
     release["assets"][0]["name"] = "LogCatch-Setup-9.0.1.exe";
@@ -143,4 +145,5 @@ int main(int argc, char**) {
         assert(!fs::exists(ticket) && !fs::exists(cached) && fs::exists(chosen));
     }
     std::cout << "PASS updates (" << (installer ? "installer" : "portable") << ")\n";
+    }
 }

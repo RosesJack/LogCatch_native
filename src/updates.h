@@ -6,7 +6,8 @@ class Updates {
 public:
     using Chunk = std::function<void(std::string_view)>;
     using Fetch = std::function<void(const wstring&, const wstring&, HANDLE, const Chunk&)>;
-    Updates(fs::path root, HWND window, Send send, Fetch fetch = {});
+    Updates(fs::path root, HWND window, Send send);
+    Updates(fs::path root, HWND window, Send send, Fetch fetch, bool installed);
     ~Updates();
     Updates(const Updates&) = delete;
     Updates& operator=(const Updates&) = delete;

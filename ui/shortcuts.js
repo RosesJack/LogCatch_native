@@ -18,6 +18,7 @@
     'pause',
     'clear',
     'project-cache-manager',
+    'project-new',
     'apply',
     'add',
     'reset-rules',
@@ -50,11 +51,7 @@
     'hit-find-word',
     'note-sidebar-toggle',
     'note-sidebar-toggle-all',
-    'all-prev',
-    'all-next',
     'all-last',
-    'hit-prev',
-    'hit-next',
     'hit-last',
     'all-copy',
     'hit-copy',
@@ -219,7 +216,7 @@
       if (command) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (!e.repeat) command.run();
+        if (!e.repeat || command.id === 'switch-log-view') command.run();
       }
     },
     true,
