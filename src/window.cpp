@@ -1,5 +1,6 @@
 // Windows 程序入口。创建 WebView2、提供内嵌资源，并在窗口线程收发页面消息。
 #include "app.h"
+#include "runtime.h"
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <dwmapi.h>
@@ -477,7 +478,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         return 1;
     int code = 1;
     try {
-        code = run(instance, parse(count, argv));
+        // 在解析项目或消费 Explorer 的临时文件列表之前补齐运行库，安装成功后沿用原始启动参数。
+        webview::Mode mode = webview::Mode::Launch;
+        if (count > 1) {
+            wstring arg = argv[1];
+            if (arg == L"--webview-check")
+                mode = webview::Mode::Check;
+            else if (arg == L"--webview-setup")
+                mode = webview::Mode::Setup;
+            else if (arg == L"--webview-offline")
+                mode = webview::Mode::Offline;
+        }
+        const bool silent = mode != webview::Mode::Launch && count > 2 && !wcscmp(argv[2], L"--quiet");
+        code = webview::prepare(mode, silent);
+        if (!code && mode == webview::Mode::Launch)
+            code = run(instance, parse(count, argv));
     } catch (const std::exception& e) {
         MessageBoxW(nullptr, wide(localize(false, e.what())).c_str(), L"LogCatch Native", MB_ICONERROR);
     }

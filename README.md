@@ -1,6 +1,18 @@
 # LogCatch Native
 
-Windows x64 原生版，对应 [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11。双击 dist 中的 win-x64.exe 即可启动。Setup 安装版另提供目录选择、快捷方式和资源管理器多文件右键入口。需要系统安装 Microsoft Edge WebView2 Runtime，推荐 Windows 10 22H2 或 Windows 11。免安装版也会在用户目录保存数据。
+Windows x64 原生版，对应 [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11。推荐 Windows 10 22H2 或 Windows 11。安装版提供目录选择、快捷方式和资源管理器多文件右键入口。免安装版也会在用户目录保存数据。
+
+## 选择下载文件
+
+界面使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。已有可用运行库时，以下三种版本都会跳过补装。
+
+| 文件 | 缺少运行库时的行为 |
+| --- | --- |
+| `LogCatchNative-版本号-win-x64.exe` | 先询问，点击「立即安装」后联网补装，完成后继续打开原来选中的文件。取消不创建项目。 |
+| `LogCatchNative-Setup-版本号.exe` | 在安装 LogCatch 之前自动从微软下载引导程序并安装运行库。 |
+| `LogCatchNative-Setup-Offline-版本号-x64.exe` | 包含微软的 x64 独立安装程序，可在无法联网的电脑上补装运行库。 |
+
+在线引导程序的下载进度不包含后续由微软安装器管理的下载。校验或安装失败时可以重试。卸载 LogCatch 会保留系统共享的运行库。离线安装版与普通安装版使用相同的安装目录和更新渠道。无法联网时，手动复制新版安装包到目标电脑运行即可。
 
 ## 使用
 
@@ -22,6 +34,7 @@ Windows x64 原生版，对应 [LogCatch](https://github.com/RosesJack/LogCatch)
 | 连续滚动 | `src/engine.cpp` 的 `page`、`ui/reading.js`、`ui/renderer.js` 的 `renderView` | 页面只渲染视口附近的行。切片外用占位高度表示，切换切片时保留可见行的位置。 |
 | 项目管理 | `src/project.cpp`、`ui/cache-manager.js` | 每个窗口独占一个项目目录。打开历史项目时要等新窗口报告就绪。 |
 | 升级与安装 | `src/updates.cpp`、`scripts/installer.nsi` | 注册表中的安装目录、安装后的文件名和更新器的识别条件需保持一致。 |
+| 运行库引导 | `src/runtime.cpp`、`src/http.cpp` | 在打开项目之前检测运行库。下载和离线安装都要验证微软签名，并在安装结束后重新检测。 |
 
 ## 代码格式与注释
 
@@ -47,6 +60,8 @@ Win32 和 C++20 管理窗口、设备、扫描、项目及更新。ui 包含原�
 ./build.ps1 -Tests -Millions 10 -Package
 ./tests/startup.ps1 -Runs 2
 ~~~
+
+执行 `./build.ps1 -Tests -Offline` 可同时生成三种文件。构建离线包会从微软获取完整的 x64 运行库，普通构建无需下载它。随后可运行 `./build/release/runtime-test.exe --live` 联网校验引导程序并验证离线文件签名，测试不会安装运行库。
 
 可选的差分和窗口测试使用 Node.js、Playwright 和相邻的原版项目及其已安装依赖。窗口测试仅为测试进程启用临时调试端口和独立配置目录。
 

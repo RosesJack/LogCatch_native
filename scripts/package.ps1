@@ -1,5 +1,6 @@
 # 从版本头文件推导产物名称，用 NSIS 打包与当前 EXE 同版本的安装程序。
 param(
+    [switch]$Offline,
     [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist'),
     [string]$MakeNSIS
 )
@@ -63,3 +64,28 @@ $defines = @(
 & $MakeNSIS /V2 /WX /INPUTCHARSET UTF8 @defines (Join-Path $PSScriptRoot 'installer.nsi')
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw "NSIS packaging failed ($LASTEXITCODE)." }
 Get-Item -LiteralPath $setup | Select-Object FullName, Length
+
+if ($Offline) {
+    # 独立安装程序随微软更新，校验签名、发布者和产品信息。只在显式要求离线包时下载。
+    $runtime = Join-Path $root 'build\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    $url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124701'
+    & curl.exe -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$runtime.part.exe" $url
+    if ($LASTEXITCODE) { throw 'WebView2 x64 standalone installer download failed.' }
+    $signature = Get-AuthenticodeSignature -FilePath "$runtime.part.exe"
+    # 在线引导程序也有相同的签名和产品名，不能误将它装入离线包。
+    if ((Get-Item -LiteralPath "$runtime.part.exe").Length -lt 50MB -or
+        $signature.Status -ne 'Valid' -or
+        $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,' -or
+        [Diagnostics.FileVersionInfo]::GetVersionInfo("$runtime.part.exe").OriginalFilename -ne 'MicrosoftEdgeUpdateSetup.exe') {
+        throw 'Invalid Microsoft WebView2 installer signature or product.'
+    }
+    Move-Item -LiteralPath "$runtime.part.exe" -Destination $runtime -Force
+    $setup = Join-Path $folder "LogCatchNative-Setup-Offline-$version-x64.exe"
+    $argsOffline = @(
+        "/DROOT=$root", "/DWORK=$work", "/DVERSION=$version", "/DSETUP=$setup", "/DAPP=$app",
+        "/DWEBVIEW_OFFLINE=$runtime"
+    )
+    & $MakeNSIS /V2 /WX /INPUTCHARSET UTF8 @argsOffline (Join-Path $PSScriptRoot 'installer.nsi')
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $setup)) { throw 'Offline packaging failed.' }
+    Get-Item -LiteralPath $setup | Select-Object FullName, Length
+}

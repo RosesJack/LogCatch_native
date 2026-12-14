@@ -1,13 +1,12 @@
 // 从原生版 GitHub Releases 获取更新，按安装类型选择文件并校验下载结果。
 #include "updates.h"
-#include <winhttp.h>
+#include "http.h"
 #include <bcrypt.h>
 #include <shellapi.h>
 #include <array>
 #include <charconv>
 #include <stdexcept>
 
-#pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
 
 extern fs::path pickSave(HWND hwnd, const wstring& filename);
@@ -121,107 +120,6 @@ bool claimReminder(const fs::path& root, const string& number) {
     DWORD written = 0;
     WriteFile(marker.h, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
     return true;
-}
-
-struct Internet {
-    HINTERNET h;
-
-    explicit Internet(HINTERNET h) : h(h) { require(h != nullptr, "text0466"); }
-
-    Internet(const Internet&) = delete;
-
-    ~Internet() {
-        if (h)
-            WinHttpCloseHandle(h);
-    }
-};
-
-// 只有发起请求的工作线程访问 WinHTTP 句柄。取消时等待最终回调，再释放读缓冲和事件。
-struct Request {
-    Internet request;
-    File done{CreateEventW(nullptr, FALSE, FALSE, nullptr)},
-        closed{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-    std::array<char, 65536> bytes;
-    DWORD length = 0, status = 0;
-    HANDLE interrupt;
-    ULONGLONG deadline;
-
-    static void CALLBACK complete(HINTERNET, DWORD_PTR context, DWORD code, LPVOID, DWORD len) {
-        auto self = reinterpret_cast<Request*>(context);
-        if (!self)
-            return;
-        if (code == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) {
-            SetEvent(self->closed.h);
-        } else if (code == WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE ||
-                   code == WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE ||
-                   code == WINHTTP_CALLBACK_STATUS_READ_COMPLETE ||
-                   code == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR) {
-            self->status = code;
-            self->length = len;
-            SetEvent(self->done.h);
-        }
-    }
-
-    Request(HINTERNET server, const wstring& path, HANDLE stop, DWORD delay)
-        : request(WinHttpOpenRequest(server, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                     WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)),
-          interrupt(stop), deadline(GetTickCount64() + delay) {
-        DWORD_PTR ctx = reinterpret_cast<DWORD_PTR>(this);
-        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-        require(done.h && closed.h &&
-                    WinHttpSetOption(request.h, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)) &&
-                    WinHttpSetOption(request.h, WINHTTP_OPTION_CONTEXT_VALUE, &ctx, sizeof(ctx)) &&
-                    WinHttpSetStatusCallback(
-                        request.h, complete,
-                        WINHTTP_CALLBACK_FLAG_HANDLES | WINHTTP_CALLBACK_FLAG_SENDREQUEST_COMPLETE |
-                            WINHTTP_CALLBACK_FLAG_HEADERS_AVAILABLE | WINHTTP_CALLBACK_FLAG_READ_COMPLETE |
-                            WINHTTP_CALLBACK_FLAG_REQUEST_ERROR,
-                        0) != WINHTTP_INVALID_STATUS_CALLBACK,
-                "text0466");
-    }
-
-    ~Request() {
-        if (WinHttpCloseHandle(request.h))
-            WaitForSingleObject(closed.h, INFINITE);
-        request.h = nullptr;
-    }
-
-    void wait(BOOL ok, DWORD expected) {
-        const auto now = GetTickCount64();
-        HANDLE events[] = {interrupt, done.h};
-        require(ok && now < deadline &&
-                    WaitForMultipleObjects(2, events, FALSE, DWORD(deadline - now)) == WAIT_OBJECT_0 + 1 &&
-                    status == expected,
-                "text0466");
-    }
-};
-
-void httpGet(const wstring& host, const wstring& path, HANDLE stop, const Updates::Chunk& chunk) {
-    Internet session(WinHttpOpen((L"LogCatchNative/" + wide(version)).c_str(),
-                                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                 WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC));
-    WinHttpSetTimeouts(session.h, 8000, 8000, 10000, 20000);
-    Internet server(WinHttpConnect(session.h, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));
-    const bool info = host == L"api.github.com";
-    Request request(server.h, path, stop, info ? 10000 : 900000);
-    auto h = request.request.h;
-    request.wait(WinHttpSendRequest(h, info ? L"Accept: application/vnd.github+json\r\n" : nullptr,
-                                    info ? DWORD(-1) : 0, nullptr, 0, 0,
-                                    reinterpret_cast<DWORD_PTR>(&request)),
-                 WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE);
-    request.wait(WinHttpReceiveResponse(h, nullptr), WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE);
-    DWORD status = 0, size = sizeof(status);
-    require(WinHttpQueryHeaders(h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status,
-                                &size, nullptr),
-            "text0466");
-    require(status == 200, "HTTP " + std::to_string(status));
-    for (;;) {
-        request.wait(WinHttpReadData(h, request.bytes.data(), DWORD(request.bytes.size()), nullptr),
-                     WINHTTP_CALLBACK_STATUS_READ_COMPLETE);
-        if (!request.length)
-            break;
-        chunk(std::string_view(request.bytes.data(), request.length));
-    }
 }
 
 struct Sha256 {

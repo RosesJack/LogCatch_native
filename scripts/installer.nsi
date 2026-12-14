@@ -1,7 +1,12 @@
 ; Per-user x64 app. Never touch the Electron product's shortcuts, CLSID, or project data.
 Unicode true
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
+!ifdef WEBVIEW_OFFLINE
+  ; 微软完整安装程序已经压缩。单独存储，运行库可用时跳过提取。
+  SetCompressor lzma
+!else
+  SetCompressor /SOLID lzma
+!endif
 SetCompressorDictSize 8
 ManifestDPIAware true
 
@@ -48,6 +53,10 @@ LangString Require64 1033 "LogCatch Native requires 64-bit Windows."
 LangString Require64 2052 "LogCatch Native 需要 64 位 Windows 系统。"
 LangString CloseApp 1033 "Please close all LogCatch Native windows, then retry."
 LangString CloseApp 2052 "请先关闭所有 LogCatch Native 窗口，再重试。"
+LangString RuntimeCheck 1033 "Checking Microsoft Edge WebView2 Runtime..."
+LangString RuntimeCheck 2052 "正在检查 Microsoft Edge WebView2 运行库…"
+LangString RuntimeError 1033 "Cannot run the WebView2 prerequisite check. Please check your system and retry."
+LangString RuntimeError 2052 "无法执行 WebView2 运行库检查，请检查系统环境后重试。"
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -65,6 +74,38 @@ FunctionEnd
 Section "LogCatch Native"
   SetShellVarContext current
   SetRegView 64
+  ; 先在安装器临时目录中运行检查，成功后才写入程序目录、卸载信息和快捷方式。
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=LogCatchNative.exe "${APP}"
+  DetailPrint "$(RuntimeCheck)"
+  StrCpy $1 ""
+  IfSilent 0 +2
+    StrCpy $1 "--quiet"
+  !ifdef WEBVIEW_OFFLINE
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --webview-check --quiet' $0
+    IfErrors runtimeError
+    StrCmp $0 0 runtimeReady
+    StrCmp $0 126 0 runtimeError
+    SetCompress off
+    File /oname=MicrosoftEdgeWebView2RuntimeInstallerX64.exe "${WEBVIEW_OFFLINE}"
+    SetCompress auto
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --webview-offline $1' $0
+  !else
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --webview-setup $1' $0
+  !endif
+  IfErrors runtimeError
+  StrCmp $0 0 runtimeReady
+  SetErrorLevel $0
+  Abort
+  runtimeError:
+    MessageBox MB_OK|MB_ICONSTOP "$(RuntimeError)" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  runtimeReady:
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File /oname=LogCatchNative.exe "${APP}"
