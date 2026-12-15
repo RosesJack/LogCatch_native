@@ -247,7 +247,12 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     }
     if (name == "settings")
         return s;
-    require(engine != nullptr, lastError);
+    // 缓存不可读时不能向原文件追加。让界面提供新项目入口，保留原始文件供恢复。
+    if (!engine && name == "start")
+        return {{"projectUnavailable", true}, {"reason", lastError}};
+    // 工具和偏好设置独立于项目日志，缓存加载失败时仍允许查看、调整配置。
+    if (name == "capture-limits")
+        return settings.handle(name, input);
     if (name == "feedback") {
         require(INT_PTR(ShellExecuteW(nullptr, L"open",
                                       L"https://github.com/RosesJack/LogCatch_native/issues/new", nullptr,
@@ -265,7 +270,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         if (en != english) {
             english = en;
             devices.language(en);
-            engine->call("language", value);
+            if (engine)
+                engine->call("language", value);
             output({{"reload", bootstrap(false)}});
         }
         return value;
@@ -275,6 +281,7 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         output({{"theme", value}});
         return value;
     }
+    require(engine != nullptr, lastError);
     if (name == "open-files")
         return openFiles(files);
     if (name == "tool-path" || name == "favorites-share" || name == "theme-share" || name == "export") {
@@ -318,11 +325,17 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     if (name == "start") {
         stop();
         baseElapsed = project.meta.value("captureElapsed", uint64_t{});
+        // 同一轮内暂停、重启仍累计计时。达到上限后由用户主动开始下一轮，
+        // 不删除旧日志，不绕过项目空间限制，也不在设备启动失败时写回计时。
+        if (baseElapsed >= s["captureLimits"].value("hours", 2.) * 3600000.)
+            baseElapsed = 0;
         auto reason = limitReason();
-        require(reason.empty(), reason + localize(english, "text0225"));
+        if (!reason.empty())
+            return {{"storageFull", true}};
         engine->call("live");
         lastError.clear();
         devices.call(name, input, s);
+        project.meta["captureElapsed"] = baseElapsed;
         project.meta["files"] = array;
         project.meta["cleared"] = false;
         project.meta["source"] = str(input, "kind") == "demo"

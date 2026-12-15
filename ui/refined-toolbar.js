@@ -157,10 +157,16 @@
   const prior = window.updateDeviceIcons;
   window.updateDeviceIcons = (stats) => {
     prior(stats);
-    const running = !$('stop').disabled;
-    const file = document.body.classList.contains('file-mode');
-    $('start').hidden = running;
-    $('stop').hidden = !running;
+    // 文件扫描可单独停止，不能把“允许停止扫描”误判成“正在采集”。
+    // 在同一次状态更新中设置可见性和可点击性，不依赖上一次轮询留下的按钮属性。
+    if (stats) {
+      const running = !!stats.running;
+      const stoppable = running || (stats.fileMode && stats.indexing);
+      $('start').hidden = $('start').disabled = running;
+      $('stop').hidden = $('stop').disabled = !stoppable;
+    } else {
+      $('stop').hidden = $('stop').disabled;
+    }
     for (const [id, text] of [
       ['start', L('text0290')],
       ['stop', L('text0291')],

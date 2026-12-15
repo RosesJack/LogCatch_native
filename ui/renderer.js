@@ -30,6 +30,7 @@ document.addEventListener(
 let appliedRules = [],
   appliedSensitive = false,
   rules = [],
+  selectedPids = [],
   devices = [],
   revision = 0,
   paused = false,
@@ -218,7 +219,7 @@ async function apply(explicitSearch = false) {
   queryAutoSwitch = false;
   const hasConditions = !!(
     rules.some((r) => !r.disabled) ||
-    $('process-filter')?.value ||
+    selectedPids.length ||
     $('query-level').value
   );
   if (!hasConditions && !explicitSearch) {
@@ -244,7 +245,7 @@ async function apply(explicitSearch = false) {
   const sensitive = $('sensitive').checked;
   const r = await api
     .rules({
-      pid: $('process-filter')?.value || '',
+      pids: [...selectedPids],
       rules: snapshot,
       mode: $('mode').value,
       sensitive,
@@ -271,8 +272,7 @@ async function apply(explicitSearch = false) {
   dirtyRules = false;
   paused = false;
   window.updateDeviceIcons?.();
-  views.hit.page = 1;
-  $('hit-follow').checked = false;
+  views.hit.page = $('hit-follow').checked ? 'last' : 1;
   views.all.data = null;
   views.hit.data = null;
   historyCursor = 0;
@@ -397,7 +397,7 @@ function renderView(name, data, force = false) {
   body.contentEditable = data.rows.length ? 'true' : 'false';
   // 记录视口内首行及其相对位置。替换相邻切片后按行 ID 恢复偏移，避免换行造成滚动跳动。
   const anchor =
-    !data.seek && !$(name + '-follow').checked && previous?.revision === data.revision
+    !data.seek && (force || !$(name + '-follow').checked) && previous?.revision === data.revision
       ? [...body.querySelectorAll('.log-row')].find(
           (n) => n.offsetTop + n.offsetHeight > top && n.offsetTop < top + body.clientHeight,
         )
@@ -592,7 +592,8 @@ async function tick() {
     pollDelay = stats.indexing ? 100 : 1000;
     window.updateSearchProgress?.(stats);
     showQueryState(
-      (stats.queryRunning ?? stats.indexing) && !!(rules.length || $('query-level').value),
+      (stats.queryRunning ?? stats.indexing) &&
+        !!(rules.length || selectedPids.length || $('query-level').value),
     );
     const wasFileMode = document.body.classList.contains('file-mode');
     document.body.classList.toggle('file-mode', !!stats.fileMode);
@@ -609,8 +610,6 @@ async function tick() {
           : L('text0310');
     $('live-dot').classList.toggle('live', stats.running);
     $('running-badge').textContent = stats.running ? 'LIVE' : 'IDLE';
-    $('start').disabled = stats.running;
-    $('stop').disabled = !(stats.running || (stats.fileMode && stats.indexing));
     $('metrics').textContent =
       `${L('text0311')}${(stats.bytes / 1048576).toFixed(1)}${L('text0312')}${stats.evicted.toLocaleString()}${L('text0313')}${stats.queued}${L('text0314')}${stats.memory} MiB`;
     $('storage-fill').style.width =
@@ -679,7 +678,9 @@ async function tick() {
         views.all.data = views.hit.data = null;
       }
       if (all.revision === revision && hit.revision === revision) {
-        showQueryState(hit.indexing && !!(rules.length || $('query-level').value));
+        showQueryState(
+          hit.indexing && !!(rules.length || selectedPids.length || $('query-level').value),
+        );
         if (!views.all.fetching) renderView('all', all);
         if (!views.hit.fetching && !querySubmitting) presentResults(hit);
         revealLocatedLine();
@@ -688,7 +689,8 @@ async function tick() {
           queryPending = false;
           notice(L('text0325') + hit.count.toLocaleString() + L('text0326'));
         }
-        lastFetchKey = fetchKey;
+        // 滚动请求还在飞行时，这一批可能没有渲染到界面，下次轮询必须重新取最新切片。
+        if (!views.all.fetching && !views.hit.fetching) lastFetchKey = fetchKey;
       }
     }
   } catch (e) {
@@ -718,10 +720,14 @@ for (const name of ['all', 'hit']) {
   $(name + '-last').onclick = () => {
     $(name + '-follow').checked = true;
     views[name].page = 'last';
+    lastFetchKey = '';
+    $(name + '-body').scrollTop = $(name + '-body').scrollHeight;
     action(tick);
   };
   $(name + '-follow').onchange = () => {
     views[name].page = $(name + '-follow').checked ? 'last' : views[name].data?.page || 1;
+    lastFetchKey = '';
+    if ($(name + '-follow').checked) $(name + '-body').scrollTop = $(name + '-body').scrollHeight;
     action(tick);
   };
   $(name + '-export').onclick = () =>
@@ -734,8 +740,9 @@ async function refresh(silent = false) {
   if (deviceRefresh) return deviceRefresh;
   deviceRefresh = (async () => {
     if (!silent) notice(L('text0328'));
-    const selected = devices[$('devices').value];
     const result = await api.devices();
+    // 设备探测期间用户仍能切换设备，按返回时的选择匹配稳定 ID。
+    const selected = devices[$('devices').value];
     devices = result.devices;
     $('devices').replaceChildren();
     const hint = document.createElement('option');
@@ -768,30 +775,39 @@ setInterval(() => {
   if (!document.hidden) refresh(true).catch(() => {});
 }, 5000);
 $('refresh').onclick = () => action(refresh);
-$('start').onclick = () =>
-  action(async () => {
-    const device = devices[$('devices').value];
+async function beginCapture(device) {
+  if (!device) {
+    await refresh(true);
+    device = devices[$('devices').value];
     if (!device) throw Error(L('text0333'));
-    await api.start(device);
-    views.all.page = views.hit.page = 'last';
-    $('all-follow').checked = $('hit-follow').checked = true;
-    notice(L('text0334'));
-    tick();
-  });
+  }
+  const result = await api.start(device);
+  if (result?.storageFull || result?.projectUnavailable) {
+    const prompt = result.storageFull
+      ? L('captureFullProject')
+      : [L('captureUnavailableProject'), result.reason].filter(Boolean).join('\n\n');
+    if (confirm(prompt)) await api['project-new']();
+    return;
+  }
+  // 切回实时源时解除此前的暂停和定位，避免采集已启动而界面仍停在历史文件。
+  paused = false;
+  projectLoading = false;
+  locationToReveal = null;
+  ++sizeGeneration;
+  lastFetchKey = '';
+  views.all.page = views.hit.page = 'last';
+  $('all-follow').checked = $('hit-follow').checked = true;
+  notice(device.kind === 'demo' ? L('text0336') : L('text0334'));
+  await tick();
+}
+$('start').onclick = () => action(() => beginCapture(devices[$('devices').value]));
 $('stop').onclick = () =>
   action(async () => {
     await api.stop();
     notice(L('text0335'));
     tick();
   });
-$('demo').onclick = () =>
-  action(async () => {
-    await api.start({ kind: 'demo' });
-    views.all.page = views.hit.page = 'last';
-    $('all-follow').checked = $('hit-follow').checked = true;
-    notice(L('text0336'));
-    tick();
-  });
+$('demo').onclick = () => action(() => beginCapture({ kind: 'demo' }));
 $('pause').onclick = () => {
   cancelResultAnimations();
   paused = !paused;
@@ -816,6 +832,7 @@ for (const kind of ['adb', 'hdc'])
     });
 window.initialLayoutReady = (async () => {
   const settings = await api.settings();
+  selectedPids = settings.pids ?? (settings.pid ? [String(settings.pid)] : []);
   applyDisplay({ ...{ wrap: true }, ...settings.display, layout: 'all' });
 
   rules = settings.rules.map((r) => ({
@@ -1684,7 +1701,8 @@ document.addEventListener('keydown', (event) => {
 
 api.onExternalFiles((result) => {
   if (result.cleared) {
-    if ($('process-filter')) $('process-filter').value = '';
+    selectedPids = [];
+    window.resetProcessOptions?.();
     rules = [];
     appliedRules = [];
     appliedSensitive = false;

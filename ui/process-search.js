@@ -1,9 +1,5 @@
-// 可搜索进程下拉层：名称/PID 过滤、滚动列表、焦点状态及选择同步。
-// Searchable, bounded popup; the hidden select owns the selected PID.
+// 进程筛选。展开时冻结显示顺序，连续点选时只更新勾选状态，关闭后一次提交。
 (() => {
-  $('query-logic-help')?.remove();
-  const select = $('process-filter');
-  select.hidden = true;
   const wrapper = document.createElement('span');
   wrapper.className = 'process-search';
   const input = document.createElement('input');
@@ -11,6 +7,7 @@
   input.placeholder = L('text0128');
   input.setAttribute('aria-label', L('text0250'));
   input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-expanded', 'false');
   input.setAttribute('aria-controls', 'process-options');
   const arrow = document.createElement('button');
   arrow.type = 'button';
@@ -25,108 +22,182 @@
   list.hidden = true;
   document.body.append(list);
   wrapper.append(input, arrow);
-  select.after(wrapper);
-  let opened = false,
-    query = '';
-  function close() {
-    opened = false;
+  arrow.id = 'process-filter';
+  list.setAttribute('aria-multiselectable', 'true');
+  $('pause').after(wrapper);
+  const en = document.documentElement.lang === 'en';
+  // 将超限提示固定在列表底部，长列表滚动后仍能看到。
+  const warning = document.createElement('div');
+  warning.className = 'process-limit';
+  warning.setAttribute('role', 'alert');
+  warning.textContent = en ? 'Select up to 10 processes.' : '选择的进程不能超过 10 个';
+  warning.hidden = true;
+  const names = new Map();
+  let request = 0,
+    draft = null,
+    order = [];
+  const label = (id) => names.get(id) || 'PID ' + id;
+  function summary() {
+    const ids = draft ? [...draft] : selectedPids;
+    const text =
+      ids.length > 1
+        ? en
+          ? ids.length + ' processes'
+          : '已选 ' + ids.length + ' 个进程'
+        : ids.length
+          ? label(ids[0])
+          : '';
+    input.placeholder = text || L('text0128');
+    input.title = wrapper.title = ids.map(label).join('\n') || L('text0128');
+    if (!draft) input.value = text;
+  }
+  function close(commit = true) {
+    if (!draft) return;
+    const changed =
+      commit && (draft.size !== selectedPids.length || selectedPids.some((id) => !draft.has(id)));
+    if (changed) selectedPids = [...draft];
+    draft = null;
+    warning.hidden = true;
+    request++;
     list.hidden = true;
     input.setAttribute('aria-expanded', 'false');
+    summary();
+    if (changed) action(apply);
+  }
+  function checkRows() {
+    for (const row of list.querySelectorAll('[data-pid]')) {
+      const id = row.dataset.pid;
+      row.setAttribute('aria-selected', String(id ? draft.has(id) : !draft.size));
+    }
+    summary();
+  }
+  function toggle(id) {
+    if (!draft) return;
+    if (!id) draft.clear();
+    else if (draft.has(id)) draft.delete(id);
+    else if (draft.size >= 10) {
+      warning.hidden = false;
+      return;
+    } else draft.add(id);
+    warning.hidden = true;
+    checkRows();
   }
   function render() {
-    list.replaceChildren();
-    for (const source of [...select.options].filter(
-      (o) =>
-        !query ||
-        ((o.textContent || '') + ' ' + o.value).toLowerCase().includes(query.toLowerCase()),
-    )) {
+    const query = input.value.trim().toLowerCase();
+    const fragment = document.createDocumentFragment();
+    for (const id of order) {
+      const text = id ? label(id) : L('text0128');
+      if (query && !text.toLowerCase().includes(query)) continue;
       const row = document.createElement('button');
       row.type = 'button';
-      row.textContent = source.value ? source.textContent : L('text0128');
-      row.title = row.textContent;
+      row.dataset.pid = id;
       row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(source.value === select.value));
+      row.textContent = row.title = text;
       row.onmousedown = (e) => e.preventDefault();
-      row.onclick = () => {
-        select.value = source.value;
-        input.value = source.value ? source.textContent : '';
-        close();
-        input.blur();
-        select.dispatchEvent(new Event('change'));
-      };
-      list.append(row);
+      row.onclick = () => toggle(id);
+      fragment.append(row);
     }
-    if (!list.children.length) {
+    if (!fragment.childElementCount) {
       const empty = document.createElement('span');
       empty.textContent = L('text0252');
-      list.append(empty);
+      fragment.append(empty);
+    }
+    list.replaceChildren(fragment, warning);
+    checkRows();
+    list.scrollTop = 0;
+  }
+  async function open() {
+    if (draft) return;
+    const token = ++request;
+    const device = devices[$('devices').value];
+    draft = new Set(selectedPids);
+    input.value = '';
+    const bounds = wrapper.getBoundingClientRect();
+    list.hidden = false;
+    list.style.left = Math.max(4, Math.min(bounds.left, innerWidth - list.offsetWidth - 6)) + 'px';
+    list.style.top = bounds.bottom + 4 + 'px';
+    input.setAttribute('aria-expanded', 'true');
+    // 已退出的进程仍保留在已选区，便于查看和取消旧项目恢复的 PID。
+    order = [...new Set([...selectedPids, '', ...names.keys()])];
+    render();
+    if (!device) return;
+    try {
+      const rows = await api.processes(device);
+      if (token !== request) return;
+      const keep = new Map([...draft].map((id) => [id, label(id)]));
+      names.clear();
+      for (const row of rows) {
+        const id = String(row.pid);
+        if (/^[1-9]\d{0,9}$/.test(id)) names.set(id, row.name + ' · ' + id);
+      }
+      for (const [id, text] of keep) if (!names.has(id)) names.set(id, text);
+      order = [...new Set([...selectedPids, '', ...names.keys()])];
+      render();
+    } catch (error) {
+      if (token === request) notice(L('text0129') + error.message);
     }
   }
-  function open() {
-    opened = true;
-    query = '';
-    const bounds = wrapper.getBoundingClientRect();
-    list.style.left = bounds.left + 'px';
-    list.style.top = bounds.bottom + 4 + 'px';
-    list.hidden = false;
-    input.setAttribute('aria-expanded', 'true');
-    render();
-    select.onfocus?.();
-  }
-  input.onfocus = () => {
-    if (!opened) open();
-  };
+  input.onfocus = input.onclick = () => open();
   input.oninput = () => {
-    if (!opened) open();
-    query = input.value;
+    if (!draft) open();
     render();
   };
   input.onkeydown = (e) => {
-    if (e.key === 'Escape') {
-      close();
-      input.blur();
-    }
+    if (e.isComposing) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (!opened) open();
+      open();
       list.querySelector('button')?.focus();
-    }
-    if (e.key === 'Enter') {
+    } else if (e.key === 'Enter') {
       e.preventDefault();
-      list.querySelector('button')?.click();
+      if (input.value.trim()) list.querySelector('button')?.click();
+      else if (draft) {
+        close();
+        input.blur();
+      } else open();
     }
   };
   arrow.onmousedown = (e) => e.preventDefault();
   arrow.onclick = () => {
-    if (opened) close();
-    else open();
-  };
-  new MutationObserver(() => {
-    if (opened) render();
-  }).observe(select, { childList: true });
-  select.addEventListener('change', () => {
-    input.value = select.value ? select.selectedOptions[0]?.textContent || '' : '';
-    wrapper.title = input.title = input.value || L('text0128');
-  });
-  document.addEventListener('pointerdown', (e) => {
-    if (!wrapper.contains(e.target) && !list.contains(e.target)) close();
-  });
-  window.addEventListener('resize', close);
-  $('devices').addEventListener('change', () => {
-    input.value = '';
-    close();
-  });
-  api.onExternalFiles((result) => {
-    if (result.cleared) {
-      input.value = '';
+    if (draft) {
       close();
+      input.blur();
+    } else {
+      input.focus();
+      open();
+    }
+  };
+  document.addEventListener('keydown', (e) => {
+    if (!draft) return;
+    if (e.key === 'Escape') {
+      close(false);
+      input.blur();
+    } else if (list.contains(e.target) && ['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const next =
+        e.key === 'ArrowDown' ? e.target.nextElementSibling : e.target.previousElementSibling;
+      next?.focus();
     }
   });
-  wrapper.addEventListener('pointerenter', () => {
-    wrapper.title = input.title = select.value
-      ? select.selectedOptions[0]?.textContent || ''
-      : L('text0128');
+  const outside = (e) => {
+    if (!wrapper.contains(e.target) && !list.contains(e.target)) close();
+  };
+  document.addEventListener('pointerdown', outside);
+  document.addEventListener('focusin', outside);
+  window.addEventListener('resize', () => close());
+  window.addEventListener('blur', () => close());
+  window.resetProcessOptions = () => {
+    close(false);
+    names.clear();
+    summary();
+  };
+  $('devices').addEventListener('change', () => {
+    const filtered = selectedPids.length > 0;
+    selectedPids = [];
+    window.resetProcessOptions();
+    if (filtered) action(apply);
   });
+  window.initialLayoutReady.then(summary);
   document.querySelector('.top-controls').prepend($('device-toggle'));
   function fitSelects() {
     const canvas = document.createElement('canvas'),

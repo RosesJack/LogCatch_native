@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <string_view>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 using Json = nlohmann::json;
@@ -12,6 +13,8 @@ class Query {
 public:
     // 接受 rules 的完整参数，或 find-global / find-page 的 {query, options}。
     explicit Query(const Json& data);
+    // 新项目保存 PID 列表，旧项目和历史查询仍可能只有一个 pid。
+    static std::vector<std::string> processIds(const Json& data);
     bool active() const;
     bool matches(std::string_view utf8) const;
     // 普通关键词由页面着色。此时返回 null，区别于需要高亮但未命中的空数组。

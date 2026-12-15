@@ -119,6 +119,15 @@ void headers() {
     CHECK(!combined.matches("10:20:30.123  1201  1200 E App: ERROR beta"));
     CHECK(combined.matches("10:20:30.123  1200  1201 E App: ERROR beta"));
     CHECK(!combined.matches("10:20:30.123  1200  1201 E App: ERROR"));
+    // PID 之间取并集，级别与关键词仍约束整条日志。不能把线程号或正文当成 PID。
+    Query multi(single("beta", {{"pids", {"1200", 15, 15}}, {"level", "E"}}));
+    CHECK(multi.matches("10:20:30.123  1200  1201 E App: beta"));
+    CHECK(multi.matches("12-09 10:20:30.123  15  1201 E App: beta"));
+    CHECK(!multi.matches("10:20:30.123  150  15 E App: 1200 beta"));
+    CHECK(!multi.matches("10:20:30.123  15  1201 D App: beta"));
+    CHECK(!multi.matches("10:20:30.123  15  1201 E App: other"));
+    auto ids = Query::processIds({{"pids", {0, "x", 1, "1", 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}}});
+    CHECK(ids.size() == 10 && ids.front() == "1" && ids.back() == "10");
 }
 
 void positions() {

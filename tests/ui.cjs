@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.14-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.15-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -104,7 +104,34 @@ async function close() {
   }
   p = child = browser = null;
 }
+// 只模拟设备枚举，日志筛选、缓存与恢复仍走实际的原生引擎。
+async function mockDevice() {
+  await p.evaluate(async () => {
+    if (deviceRefresh) await deviceRefresh;
+    api.devices = async () => ({
+      devices: [{ kind: 'demo', id: 'test', label: 'Test device' }],
+      errors: [],
+    });
+    api.processes = async () =>
+      Array.from({ length: 12 }, (_, i) => ({ pid: String(1350 + i), name: 'Worker' + i }));
+    await refresh(true);
+    if (!document.body.classList.contains('show-device')) $('device-toggle').click();
+  });
+}
+
 async function run() {
+  // 构建过原生测试时，使用其工具副本覆盖真实设备枚举、启动子进程和管道读取。
+  const tool = path.resolve(__dirname, '../build/release/devices-test.exe');
+  const useTool = fs.existsSync(tool);
+  if (useTool) {
+    fs.mkdirSync(profile, { recursive: true });
+    const config = {};
+    for (const kind of ['adb', 'hdc']) {
+      config[kind] = path.join(root, kind + '.exe');
+      fs.copyFileSync(tool, config[kind]);
+    }
+    fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify(config));
+  }
   await open(files);
   await p.waitForFunction(() => views.all.data?.count === 700);
   assert.equal((await p.evaluate(() => api.stats())).files.length, 350);
@@ -248,9 +275,54 @@ async function run() {
     renderRules();
     await apply(true);
   });
+  await mockDevice();
+  await p.click('#process-search');
+  const processRow = (pid) => p.locator('#process-options [data-pid="' + pid + '"]');
+  await processRow(1359).click();
+  await processRow(1357).click();
+  await p.click('#process-filter');
+  await p.waitForFunction(
+    async () => (await api.settings()).pids.length === 2 && views.hit.data?.count === 117,
+  );
+  await p.click('#process-filter');
+  await p.waitForSelector('#process-options [data-pid="1352"]');
+  assert.deepEqual(
+    await p.evaluate(() =>
+      [...$('process-options').children]
+        .slice(0, 2)
+        .map((row) => [row.dataset.pid, row.ariaSelected]),
+    ),
+    [
+      ['1359', 'true'],
+      ['1357', 'true'],
+    ],
+  );
+  await processRow(1357).click();
+  await p.click('#keyword');
+  await p.waitForFunction(() => !queryPending && views.hit.data?.count === 0);
+  await p.click('#process-filter');
+  await processRow(1357).click();
+  await p.click('#keyword');
+  await p.waitForFunction(() => !queryPending && views.hit.data?.count === 117);
+  await p.click('#process-filter');
+  for (let pid = 1350; pid <= 1360; pid++)
+    if (pid !== 1357 && pid !== 1359) await processRow(pid).click();
+  assert.equal(await p.locator('#process-options [aria-selected=true]').count(), 10);
+  const warning = p.locator('#process-options [role=alert]');
+  assert.equal(await warning.isVisible(), true);
+  assert.match(await warning.innerText(), /不能超过 10 个/);
+  await processRow(1359).click();
+  assert.equal(await warning.isVisible(), false);
+  await p.keyboard.press('Escape');
+  assert.deepEqual(await p.evaluate(() => selectedPids), ['1359', '1357']);
   await close();
+  // 在测试项目中复现重启前已经耗尽一轮采集时间的情形，不触碰用户的实际项目。
+  const metaPath = path.join(profile, 'projects', project.id, 'project.json');
+  const saved = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  fs.writeFileSync(metaPath, JSON.stringify({ ...saved, captureElapsed: 7200000 }));
   await open([]);
   await p.waitForFunction(() => views.all.data?.count === 700 && views.hit.data?.count === 117);
+  assert.deepEqual(await p.evaluate(() => selectedPids), ['1359', '1357']);
   assert.equal(
     (await p.evaluate(() => api['project-caches']())).find((x) => x.current).id,
     project.id,
@@ -310,6 +382,35 @@ async function run() {
   assert.equal(await p.evaluate(() => window.manualSearch), true);
   await p.screenshot({ path: 'build/native-en.png' });
   await p.evaluate(() => api.preferences({ manualSearch: false }));
+  if (useTool) {
+    await p.evaluate(async () => {
+      await refresh(true);
+      const index = devices.findIndex((d) => d.kind === 'hdc' && d.id === '鸿蒙1');
+      if (index < 0) throw Error('Test HDC device missing');
+      $('devices').value = String(index);
+      if (!document.body.classList.contains('show-device')) $('device-toggle').click();
+    });
+  } else await mockDevice();
+  await p.evaluate(() => {
+    window.updateDeviceIcons({ fileMode: true, indexing: true, running: false });
+    if ($('start').disabled || $('start').hidden) throw Error('File indexing blocked capture');
+    if (!paused) $('pause').click();
+  });
+  await p.click('#start');
+  await p.waitForFunction(
+    async () =>
+      !paused &&
+      (await api.stats()).running &&
+      views.all.data?.count > 0 &&
+      !document.body.classList.contains('file-mode'),
+  );
+  if (useTool) await p.waitForFunction(() => views.all.data?.rows[0]?.text === 'hello');
+  await p.click('#stop');
+  await p.waitForFunction(async () => !(await api.stats()).running);
+  assert.equal((await p.evaluate(() => api.settings())).pids.length, 2);
+  console.log(
+    'Multiple PIDs, selection limit, restore, capture after elapsed limit and file mode passed',
+  );
   for (let i = 0; i < 3; i++) {
     await p.evaluate(() => api.clear({ confirmed: true }));
     await p.waitForFunction(() => views.all.data?.count === 0);
@@ -326,7 +427,33 @@ async function run() {
         $('all-body').scrollTop = 0;
       });
       await p.waitForFunction(() => visibleLogs('all')[0]?.id === 1);
+      assert.equal(await p.isChecked('#all-follow'), true);
       await p.evaluate(() => $('pause').click());
+      await p.waitForFunction(() => visibleLogs('all').at(-1)?.id === views.all.data.count);
+      await p.click('#all-follow');
+      await p.waitForFunction(() => !$('all-follow').checked);
+      await p.evaluate(async () => {
+        await changeDisplay({ ...displayOptions, layout: 'split' });
+        $('keyword').value = '.';
+        $('query-regex').checked = true;
+        $('apply').click();
+      });
+      await p.waitForFunction(
+        () =>
+          views.hit.data?.count > 1300 && visibleLogs('hit').at(-1)?.id === views.hit.data.count,
+      );
+      await p.evaluate(() => $('pause').click());
+      await p.hover('#hit-body');
+      await p.mouse.wheel(0, -460);
+      await p.waitForFunction(() => visibleLogs('hit').at(-1)?.id < views.hit.data.count);
+      assert.equal(await p.isChecked('#hit-follow'), true);
+      await p.evaluate(() => {
+        $('hit-body').scrollTop = 0;
+      });
+      await p.waitForFunction(() => visibleLogs('hit')[0]?.id === 1);
+      assert.equal(await p.isChecked('#hit-follow'), true);
+      await p.evaluate(() => $('pause').click());
+      await p.waitForFunction(() => visibleLogs('hit').at(-1)?.id === views.hit.data.count);
     }
     await p.evaluate(() => api.stop());
     assert.equal(await p.evaluate(async () => (await api.stats()).running), false);
@@ -336,6 +463,33 @@ async function run() {
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => !document.body.classList.contains('focus-mode'));
   assert.equal(fs.readFileSync(files[0], 'utf8').includes('needle0'), true);
+  // 只在临时项目模拟空间用尽及缓存损坏，拒绝打开新项目后原日志必须原样保留。
+  const projectDir = path.dirname(metaPath);
+  const padding = path.join(projectDir, 'test-padding.bin');
+  fs.writeFileSync(padding, Buffer.alloc(11 * 1024 * 1024));
+  await p.evaluate(() => api['capture-limits']({ hours: 2, gib: 0.01 }));
+  async function checkRecovery(message) {
+    await p.evaluate(() => {
+      window.confirm = (prompt) => {
+        window.recoveryMessage = prompt;
+        return false;
+      };
+      $('demo').click();
+    });
+    await p.waitForFunction(() => !!window.recoveryMessage);
+    assert.match(await p.evaluate(() => window.recoveryMessage), message);
+  }
+  await checkRecovery(/storage limit/);
+  assert.equal(await p.evaluate(async () => (await api.stats()).running), false);
+  fs.unlinkSync(padding);
+  await close();
+  const logPath = path.join(projectDir, 'logs.bin');
+  const damaged = Buffer.alloc(32, 255);
+  fs.writeFileSync(logPath, damaged);
+  await open([]);
+  await checkRecovery(/project cache/);
+  assert.deepEqual(fs.readFileSync(logPath), damaged);
+  console.log('Storage limit and unreadable cache recovery passed');
   assert.deepEqual(errors, []);
   console.log(
     'Project restore, English UI, theme, preferences, 3 clear/start/stop cycles, fullscreen and source preservation passed',

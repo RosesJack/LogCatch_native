@@ -150,10 +150,6 @@
         end = last.offsetTop + last.offsetHeight;
       const follow = $(name + '-follow');
       if (follow.checked && body.scrollHeight - bottom <= 3) return;
-      if (follow.checked) {
-        follow.checked = false;
-        view.page = data.page;
-      }
       if (window.localFindHold?.(name) && (top < from || bottom > end)) window.releaseLocalFind?.();
       // 靠近切片边缘时提前加载相邻行。长距离拖动越过占位区域时，用压缩比例把像素距离换算成行数。
       const edge = Math.min(40, data.size / 4) * logRowHeight();
@@ -164,10 +160,13 @@
         rank = data.start + data.rows.length + Math.max(0, Math.floor((bottom - end) / data.scale));
       } else return;
       const target = Math.max(1, Math.min(data.pages, Math.floor(rank / data.size) + 1));
-      if (view.page === target) return;
+      // 滚动只临时浏览历史。跟随开启时保留 'last' 作为下一批实时数据的请求位置，
+      // 用当前切片的页码判断滚动边界，避免滚轮事件和布局变化改写复选框。
+      if (data.page === target) return;
       if (view.fetching) return;
       const previous = view.page;
-      view.page = target;
+      if (!follow.checked) view.page = target;
+      const requestedPage = view.page;
       view.fetching = true;
       ++sizeGeneration;
       const seek = top >= end || bottom <= from;
@@ -184,8 +183,13 @@
       api
         .page({ page: target, filtered: name === 'hit', limit: paused ? data.count : undefined })
         .then((next) => {
-          if (view.page !== target || revision !== next.revision || selectionHeld()) {
-            if (view.page === target) view.page = previous;
+          if (
+            view.page !== requestedPage ||
+            view.data !== data ||
+            revision !== next.revision ||
+            selectionHeld()
+          ) {
+            if (view.page === requestedPage && view.data === data) view.page = previous;
             return;
           }
           if (seek) {
@@ -199,7 +203,7 @@
           window.refreshFindDecorations?.();
         })
         .catch((e) => {
-          view.page = previous;
+          if (view.page === requestedPage && view.data === data) view.page = previous;
           notice(e.message);
         })
         .finally(() => {

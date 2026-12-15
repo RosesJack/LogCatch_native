@@ -64,15 +64,15 @@ Json normalizeQuery(const Json& input) {
             rule["join"] = join;
         rules.push_back(std::move(rule));
     }
-    auto pid = str(input, "pid"), level = str(input, "level");
-    if (pid.starts_with("0") || pid.size() > 10 || pid.find_first_not_of("0123456789") != string::npos)
-        pid.clear();
+    auto pids = Query::processIds(input);
+    auto level = str(input, "level");
     if (level.size() != 1 || level.find_first_not_of("VDIWEF") != string::npos)
         level.clear();
     return {{"rules", std::move(rules)},
             {"mode", str(input, "mode") == "all" ? "all" : "any"},
             {"level", level},
-            {"pid", pid},
+            {"pid", pids.size() == 1 ? pids.front() : ""},
+            {"pids", std::move(pids)},
             {"regex", flag(input, "regex")},
             {"wholeWord", flag(input, "wholeWord")},
             {"sensitive", flag(input, "sensitive")}};

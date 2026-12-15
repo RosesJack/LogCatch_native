@@ -169,7 +169,7 @@ bool pairAt(View s, size_t pos, unsigned lo = 0, unsigned hi = 99) {
     return digit(a) && digit(b) && val >= lo && val <= hi;
 }
 
-bool hasPid(View s, View pid) {
+bool hasPid(View s, const std::vector<string>& pids) {
     if (s.size() < 16 || !digit(s.front()))
         return false;
     bool date = s[2] == '-';
@@ -184,9 +184,13 @@ bool hasPid(View s, View pid) {
         !pairAt(s, 6))
         return false;
     s.remove_prefix(9);
-    if (!number(s) || !spaces(s) || !s.starts_with(pid))
+    if (!number(s) || !spaces(s))
         return false;
-    s.remove_prefix(pid.size());
+    // 每行只解析一次 PID 列。直接比较原字符串视图，不匹配线程号、正文或更长 PID 的前缀。
+    auto start = s;
+    auto length = number(s);
+    if (!length || std::find(pids.begin(), pids.end(), start.substr(0, length)) == pids.end())
+        return false;
     if (!spaces(s) || !number(s) || !spaces(s) || s.empty() || levels.find(s.front()) == View::npos)
         return false;
     s.remove_prefix(1);
@@ -415,9 +419,31 @@ struct Subject {
 };
 } // namespace
 
+std::vector<string> Query::processIds(const Json& data) {
+    std::vector<string> result;
+    auto add = [&](const Json& value) {
+        auto id = value.is_number_integer() ? value.dump() : value.is_string() ? value.get<string>() : "";
+        if (id.empty() || id.size() > 10 || id.starts_with('0') ||
+            id.find_first_not_of("0123456789") != View::npos)
+            return;
+        if (std::find(result.begin(), result.end(), id) == result.end())
+            result.push_back(std::move(id));
+    };
+    if (auto list = data.find("pids"); list != data.end() && list->is_array()) {
+        for (const auto& value : *list) {
+            add(value);
+            if (result.size() == 10)
+                break;
+        }
+    } else if (data.contains("pid")) {
+        add(data["pid"]);
+    }
+    return result;
+}
+
 struct Query::Impl {
     std::vector<Rule> rules;
-    string pid;
+    std::vector<string> pids;
     int level = -1;
     Scope scope = Scope::Contains;
     bool regex = false, sensitive = false;
@@ -457,15 +483,7 @@ struct Query::Impl {
             if (l.size() == 1)
                 level = int(levels.find(l.front()));
         }
-        if (data.contains("pid")) {
-            const auto& value = data["pid"];
-            if (value.is_number_integer())
-                pid = value.dump();
-            else if (value.is_string())
-                pid = value.get<string>();
-            if (pid.size() > 10 || pid.starts_with('0') || pid.find_first_not_of("0123456789") != View::npos)
-                pid.clear();
-        }
+        pids = Query::processIds(data);
         if (!data.contains("rules"))
             return;
         const auto& list = data["rules"];
@@ -635,17 +653,17 @@ Query::Query(const Json& data) : impl_(std::make_shared<Impl>(data)) {
 }
 
 bool Query::active() const {
-    return !impl_->rules.empty() || !impl_->pid.empty() || impl_->level >= 0;
+    return !impl_->rules.empty() || !impl_->pids.empty() || impl_->level >= 0;
 }
 
 bool Query::matches(View text) const {
     const auto& q = *impl_;
-    if (!q.pid.empty() && !hasPid(text, q.pid))
+    if (!q.pids.empty() && !hasPid(text, q.pids))
         return false;
     if (q.level >= 0 && severity(text) < q.level)
         return false;
     if (q.rules.empty())
-        return q.level >= 0 || !q.pid.empty();
+        return q.level >= 0 || !q.pids.empty();
     string scratch;
     auto input = q.source(text, scratch);
     // 严格左结合。短路只跳过当前条件，后续 OR 可以令 false 变为 true。

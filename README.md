@@ -17,7 +17,8 @@ Windows x64 原生版，对应 [LogCatch](https://github.com/RosesJack/LogCatch)
 ## 使用
 
 - 打开一个或多个 UTF-8 文件，或将路径作为命令行参数传入。按首行时间排序，支持磁盘索引复用和追加扫描。打开历史项目需要保留源文件。
-- 连接 Android 或 HarmonyOS NEXT 设备，自动发现或手动选择 adb.exe、hdc.exe。也可以在更多菜单中运行演示。暂停显示时继续采集，默认每项目累计 2 小时或 10 GiB。
+- 连接 Android 或 HarmonyOS NEXT 设备，自动发现或手动选择 adb.exe、hdc.exe。也可以在更多菜单中运行演示。暂停显示时继续采集。默认每轮累计 2 小时，到限后手动开始新一轮会保留已有日志。每项目默认空间上限为 10 GiB。
+- 在进程列表中可连续勾选最多 10 个进程，收起时一次应用，按 Esc 放弃本次改动。再次展开时已选进程置顶。向上滚动浏览历史不会关闭跟随最新，新日志到达后会回到底部。
 - 支持左结合 AND/OR、多色关键词、排除、禁用、正则、全词、级别、进程、历史和收藏。可分屏、查找、定位上下文、标注、复制、导出、切换语言和自定义主题及快捷键。
 - 默认数据目录为 %APPDATA%\LogCatchNative，可用 --user-data-dir=路径 指定另一目录。与 Electron 版本隔离，旧 SQLite 缓存不自动迁移。收藏和主题可以通过 JSON 交换。
 - [下载与版本记录](https://github.com/RosesJack/LogCatch_native/releases)。应用只检查本仓库最新正式版。旧版 1.18.11 指向原版仓库，需要手动升级一次。
