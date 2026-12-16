@@ -4,11 +4,44 @@
 
 在 Windows 上采集 Android 和 HarmonyOS NEXT 日志，或直接分析本地 UTF-8 文件。左侧保留完整日志，右侧只看命中结果。点击命中行号，就能回到原文查看前后发生了什么。
 
-**[下载最新版本](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [版本记录](https://github.com/RosesJack/LogCatch_native/releases) · [反馈问题](https://github.com/RosesJack/LogCatch_native/issues) · [构建与测试](#架构与构建)
+**[下载最新版本](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [版本记录](https://github.com/RosesJack/LogCatch_native/releases) · [反馈问题](https://github.com/RosesJack/LogCatch_native/issues) · [性能实测](#大日志性能实测) · [构建与测试](#架构与构建)
 
 ![左右分屏展示 600 行原始日志和 90 行超时或重试记录](docs/media/zh-overview.png)
 
 > 截图和动图来自 v1.18.16 开发版，使用模拟日志。已发布版本的功能以对应的发布说明为准。
+
+## 大日志性能实测
+
+在 **1,000 万行**日志中忽略大小写搜索 `ERROR`，引擎用 **122.0 ms** 找到 10 万条记录。文件和查询条件都没变时，重开可复用索引和命中结果，本次实测耗时 **15.2 ms**。
+
+| 日志规模 | 首次建索引 | 搜索 `ERROR` | 复用缓存重开 | 读取 200 行 |
+| --- | ---: | ---: | ---: | ---: |
+| 100 万行（99.86 MB） | 23.1 ms | 17.5 ms | 3.7 ms | 0.85 ms |
+| 1,000 万行（998.6 MB） | 136.5 ms | 122.0 ms | 15.2 ms | 0.88 ms |
+
+引擎按块并行扫描文件，按原始顺序合并结果。浏览时按索引读取日志，窗口只渲染可见区域附近的行。测试中，日志量增加到 10 倍，建索引和搜索耗时随之增加，但读取 200 行仍在 1 ms 以内。
+
+### 和 Notepad++ 怎么选？
+
+- **编辑文本**时，Notepad++ 可以直接修改原文、批量替换。LogCatch 保留原始日志，筛选结果可另行导出。
+- **反复排查日志**时，Notepad++ 可以列出全部匹配。LogCatch 可以组合进程、级别和多条关键词，左右对照命中行与原文，下次打开项目还能复用索引。
+
+这里比较的是使用场景。上表只测了 LogCatch 引擎，无法据此判断两款应用的速度差距。
+
+<details>
+<summary>测试环境与复现方法</summary>
+
+Windows 11 专业版，Intel Core i5-13490F，LogCatch Native v1.18.16 Release x64。[测试程序](tests/engine.cpp) 每轮生成含中文的 UTF-8 日志，每 100 行有 1 行包含 `ERROR`。每种规模运行 5 次，表中取中位数。读取 200 行的耗时先在每轮取 50 次平均值，包含行标识和 JSON 构造。
+
+文件刚写入，可能命中系统缓存。计时不含程序启动、界面传输和绘制。冷盘读取、复杂正则和日志行长度都会影响结果。按[构建说明](#架构与构建)完成 `-Tests` 构建后，在仓库根目录运行以下 PowerShell 命令。
+
+```powershell
+foreach ($millions in 1, 10) {
+    1..5 | ForEach-Object { ./build/release/engine-test.exe $millions }
+}
+```
+
+</details>
 
 ## 选择 Windows x64 版本
 
@@ -137,6 +170,6 @@ node tests/query-diff.cjs build/release/query-test.exe
 node tests/ui.cjs
 ~~~
 
-本机一次 Release 测试中，刚写入的 998,600,000 字节合成文件共 1,000 万行，建索引 133.4 ms，忽略大小写搜索 ERROR 111.4 ms，同查询重开 14.6 ms，读取 200 行平均 0.92 ms。结果受系统文件缓存影响，不包含前端传输与绘制，不代表冷盘或所有查询速度。真机采集和实际安装升级仍需实机验证。
+真机采集和实际安装升级仍需实机验证。
 
 Apache-2.0，见 LICENSE、NOTICE 及 third_party 中的许可文件。

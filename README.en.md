@@ -4,11 +4,44 @@
 
 Capture Android and HarmonyOS NEXT logs on Windows or open local UTF-8 files. Keep the full log on the left and matching lines on the right. Click a match’s line number to see what happened before and after it.
 
-**[Download the latest release](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [Release notes](https://github.com/RosesJack/LogCatch_native/releases) · [Report an issue](https://github.com/RosesJack/LogCatch_native/issues) · [Build and test](#build-and-test)
+**[Download the latest release](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [Release notes](https://github.com/RosesJack/LogCatch_native/releases) · [Report an issue](https://github.com/RosesJack/LogCatch_native/issues) · [Benchmarks](#large-log-benchmarks) · [Build and test](#build-and-test)
 
 ![All 600 log lines on the left and 90 timeout or retry matches on the right](docs/media/en-overview.png)
 
 > The screenshots and recordings use synthetic logs in the v1.18.16 development build. Check the release notes for features available in published builds.
+
+## Large log benchmarks
+
+A case-insensitive search for `ERROR` found 100,000 matches in **10 million lines** in **122.0 ms**. With the file and query unchanged, the engine reused the index and matches in **15.2 ms**.
+
+| Log size | Initial index | Search for `ERROR` | Reopen with cache | Read 200 rows |
+| --- | ---: | ---: | ---: | ---: |
+| 1 million lines (99.86 MB) | 23.1 ms | 17.5 ms | 3.7 ms | 0.85 ms |
+| 10 million lines (998.6 MB) | 136.5 ms | 122.0 ms | 15.2 ms | 0.88 ms |
+
+The engine scans chunks in parallel and merges results in file order. The viewer uses the index to retrieve rows and renders only those near the viewport. With ten times as many lines, indexing and searching took longer, while reading 200 indexed rows still took less than 1 ms in this test.
+
+### When should I use Notepad++ or LogCatch?
+
+- **Editing text** and replacing multiple occurrences directly in the file are straightforward in Notepad++. LogCatch preserves the original logs and exports filtered results separately.
+- **Repeated log analysis** often involves several filters. Notepad++ can list all matches. LogCatch lets you combine processes, log levels and keyword rules, compare matches with the original lines side by side, and reuse the index when you reopen the project.
+
+This comparison covers workflows. The table measures only the LogCatch engine and cannot establish a speed difference between the two applications.
+
+<details>
+<summary>Test environment and reproduction steps</summary>
+
+Windows 11 Pro, Intel Core i5-13490F, LogCatch Native v1.18.16 Release x64. The [benchmark](tests/engine.cpp) generates a UTF-8 log with Chinese text and one `ERROR` every 100 lines. Each value is the median of five runs per size. Each run averages 50 reads of 200 rows, including row keys and JSON construction.
+
+Windows may cache the freshly written file. Timings exclude startup, UI transfer and rendering. Cold disk reads, complex regular expressions and different line lengths can change the results. After [building with `-Tests`](#build-and-test), run these PowerShell commands from the repository root.
+
+```powershell
+foreach ($millions in 1, 10) {
+    1..5 | ForEach-Object { ./build/release/engine-test.exe $millions }
+}
+```
+
+</details>
 
 ## Choose a Windows x64 download
 
@@ -108,7 +141,7 @@ node tests/query-diff.cjs build/release/query-test.exe
 node tests/ui.cjs
 ~~~
 
-In one local Release run on a freshly written 998,600,000-byte synthetic file with 10 million lines, indexing took 133.4 ms, a case-insensitive search for `ERROR` took 111.4 ms and reopening the same query took 14.6 ms. Reading 200 rows averaged 0.92 ms. These engine measurements may benefit from the OS file cache and exclude UI transfer and rendering. Device capture, installation and upgrades also need testing on real machines.
+Device capture, installation and upgrades also need testing on real machines.
 
 ## Source guide
 
