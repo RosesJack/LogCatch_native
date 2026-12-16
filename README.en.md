@@ -21,13 +21,6 @@ A case-insensitive search for `ERROR` found 100,000 matches in **10 million line
 
 The engine scans chunks in parallel and merges results in file order. The viewer uses the index to retrieve rows and renders only those near the viewport. With ten times as many lines, indexing and searching took longer, while reading 200 indexed rows still took less than 1 ms in this test.
 
-### When should I use Notepad++ or LogCatch?
-
-- **Editing text** and replacing multiple occurrences directly in the file are straightforward in Notepad++. LogCatch preserves the original logs and exports filtered results separately.
-- **Repeated log analysis** often involves several filters. Notepad++ can list all matches. LogCatch lets you combine processes, log levels and keyword rules, compare matches with the original lines side by side, and reuse the index when you reopen the project.
-
-This comparison covers workflows. The table measures only the LogCatch engine and cannot establish a speed difference between the two applications.
-
 <details>
 <summary>Test environment and reproduction steps</summary>
 
@@ -40,6 +33,26 @@ foreach ($millions in 1, 10) {
     1..5 | ForEach-Object { ./build/release/engine-test.exe $millions }
 }
 ```
+
+</details>
+
+### Where Notepad++ slows down on 10 million lines
+
+When you refine a query repeatedly, waiting for the results interrupts the investigation. On the same nearly 1 GB log, Notepad++ took **3.2 seconds** to list 100,000 matches. LogCatch indexed all matches and showed the first screen in **0.24 seconds**, about **1/13** of the wait.
+
+| Operation | LogCatch Native 1.18.16 | Notepad++ 8.8.7 | Time saved with LogCatch |
+| --- | ---: | ---: | ---: |
+| Launch and load 10 million lines | **820 ms** | 1,261 ms | 35% |
+| Find `error` ignoring case, 100,000 matching lines | **244 ms** | 3,210 ms | 92% |
+
+<details>
+<summary>How we timed the applications</summary>
+
+We alternated applications on the same Windows 11 PC and took the median of three runs per application. Both opened the same 998.6 MB synthetic UTF-8 log without flushing the OS file cache. LogCatch used a fresh project each time. Notepad++ ran in a separate instance with plugins and session restore disabled.
+
+- **Loading** started at process launch. For LogCatch, timing ended when indexing finished, the total line count was correct and the first rows were present. For Notepad++, timing ended when the editor was visible and the loaded byte count matched the file size.
+- **Searching** started when submitting the prefilled keyword. Notepad++ ran Find All in Current Document and populated the results pane. LogCatch indexed all matches and displayed the count and first highlighted rows, rendering further rows on demand. These timings include UI automation overhead.
+- Results depend on file size and match count. In a preliminary test with 3 million lines, LogCatch did not show the same loading advantage.
 
 </details>
 
