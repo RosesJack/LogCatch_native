@@ -1,134 +1,115 @@
-**English** · [简体中文](README.zh-CN.md)
+**简体中文** · [English](README.en.md)
 
 # LogCatch Native
 
-Capture Android and HarmonyOS NEXT logs on Windows or open local UTF-8 files. Keep the full log on the left and matching lines on the right. Click a match’s line number to see what happened before and after it.
+在 Windows 上采集 Android 和 HarmonyOS NEXT 日志，或直接分析本地 UTF-8 文件。左侧保留完整日志，右侧只看命中结果。点击命中行号，就能回到原文查看前后发生了什么。
 
-**[Download the latest release](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [Release notes](https://github.com/RosesJack/LogCatch_native/releases) · [Report an issue](https://github.com/RosesJack/LogCatch_native/issues) · [Build and test](#build-and-test)
+**[下载最新版本](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [版本记录](https://github.com/RosesJack/LogCatch_native/releases) · [反馈问题](https://github.com/RosesJack/LogCatch_native/issues) · [构建与测试](#架构与构建)
 
-![All 600 log lines on the left and 90 timeout or retry matches on the right](docs/media/en-overview.png)
+![左右分屏展示 600 行原始日志和 90 行超时或重试记录](docs/media/zh-overview.png)
 
-> The screenshots and recordings use synthetic logs in the v1.18.16 development build. Check the release notes for features available in published builds.
+> 截图和动图来自 v1.18.16 开发版，使用模拟日志。已发布版本的功能以对应的发布说明为准。
 
-## Choose a Windows x64 download
+## 选择 Windows x64 版本
 
-Windows 10 22H2 or Windows 11 is recommended. Under **Assets** on the release page, choose one file. All three editions reuse the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) when available.
+推荐 Windows 10 22H2 或 Windows 11。打开下载页，在 **Assets** 中选择一个文件。三种版本都会复用已安装的 [WebView2 运行库](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
-| Use case | File | If WebView2 is missing |
+| 使用场景 | 文件名 | 缺少运行库时 |
 | --- | --- | --- |
-| Run directly | `LogCatchNative-<version>-win-x64.exe` | Asks before downloading the runtime, then opens the selected files. Canceling creates no project |
-| Install for regular use | `LogCatchNative-Setup-<version>.exe` | Downloads Microsoft’s bootstrapper and installs the runtime first |
-| Install without internet access | `LogCatchNative-Setup-Offline-<version>-x64.exe` | Includes Microsoft’s standalone x64 runtime installer |
+| 直接运行或临时排查 | `LogCatchNative-<版本>-win-x64.exe` | 确认后联网补装，继续打开所选文件。取消不会创建项目 |
+| 日常使用 | `LogCatchNative-Setup-<版本>.exe` | 安装前从微软下载引导程序并补装 |
+| 内网或无网络环境 | `LogCatchNative-Setup-Offline-<版本>-x64.exe` | 包含微软 x64 独立安装程序，可离线补装 |
 
-Both installers let you choose the destination, create shortcuts and open multiple files from File Explorer’s context menu. The portable edition also saves data in your user profile. The bootstrapper progress indicator covers the initial download only. You can retry failed setup, and uninstalling LogCatch leaves the shared runtime in place.
+安装版可选择目录、创建快捷方式，并支持从资源管理器右键打开多个文件。免安装版也会在用户目录保存数据。在线引导程序的进度不包括微软安装器后续的下载，失败可重试。卸载应用会保留共享运行库。
 
-## Open logs or start capturing
+## 打开日志或开始采集
 
-- **Try the demo.** Open the **More** menu and start the demo to practice filtering and navigating logs without a device.
-- **Open local files.** Click the folder icon and select one or more UTF-8 files. LogCatch orders files by the timestamp on each file’s first line. The status bar shows the file count. Right-click the log to hide file names or show short or full names. Reopening a project can reuse the disk index and scan appended data.
-- **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable in **More**. Pausing the display keeps capture and its timer running.
-- **Follow the live stream.** Scrolling up leaves **Follow latest** on. New lines bring you back to the bottom. To stay on an older entry, turn off following or pause the display.
+- **先试用**。没有设备时，打开「更多」菜单启动演示，练习暂停、筛选和定位。
+- **本地文件**。点击文件夹图标，一次选择一个或多个 UTF-8 文件。应用按各文件首行时间排列文件，底部显示文件数。右键日志可隐藏文件名、显示简短文件名或完整文件名。重新打开时可复用磁盘索引，文件追加后可增量扫描。
+- **设备采集**。打开设备工具栏，选择已连接的 Android 或 HarmonyOS NEXT 设备，点击开始采集。应用可自动寻找 `adb.exe` 或 `hdc.exe`，也可在「更多」中手动指定。暂停显示期间，采集和计时仍会继续。
+- **跟随最新**。向上滚动不会取消跟随，收到新日志时会回到底部。要停留在历史记录，取消勾选「跟随最新」或暂停显示。
 
-You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
+也可以从命令行打开文件。以下示例使用 PowerShell，将程序名和文件路径换成本机实际值。
 
 ~~~powershell
 & ".\LogCatchNative-1.18.16-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
-## Walkthrough: investigate a timeout and retry
+## 示例：排查请求超时与重试
 
-### 1. Filter with the top search bar
+### 1. 用顶部搜索框筛选
 
-Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color, then type `retry` and press **Enter** again. In this example, the match count rises from 30 to 90 while **All logs** keeps all 600 lines.
+输入 `timeout`，按 **Enter**。选择 **OR**，换一个高亮颜色，再输入 `retry` 并按 **Enter**。示例中的 600 行原文保持不变，命中结果从 30 行增加到 90 行。
 
-![Adding timeout and retry as separate filters with different highlight colors](docs/media/en-filter.gif)
+![依次添加 timeout 和 retry，观察命中数量与颜色变化](docs/media/zh-filter.gif)
 
-- **Combine conditions.** AND and OR evaluate from left to right. For example, `timeout OR retry AND Network` means `(timeout OR retry) AND Network`. With regex enabled, try `timeout|retry|HTTP 5[0-9]{2}` to catch several failure patterns.
-- **Tune each rule.** Rules keep their own color, case sensitivity, regex and whole-word settings. Right-click a rule to change several options together, exclude it or temporarily disable it.
-- **Narrow results by process and severity.** Check up to 10 processes. Close the list to apply the selection or press **Esc** to discard changes. Selected processes appear first when you reopen the list. During capture, LogCatch periodically looks up selected names to follow restarted processes. Process and severity filters affect **Matches** only.
-- **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON.
+- **组合条件**。AND 和 OR 从左到右计算。例如 `timeout OR retry AND Network` 等价于 `(timeout OR retry) AND Network`。正则模式下也可用 `timeout|retry|HTTP 5[0-9]{2}` 查找多种异常。
+- **单独调整规则**。每条条件独立保存颜色、大小写、正则和全词匹配选项。右键条件可一次调整多个选项，也可以排除或临时禁用条件。
+- **按进程和级别缩小范围**。进程列表可多选 10 项，收起时统一应用，按 **Esc** 放弃改动。已选进程在下次展开时置顶。采集期间会按名称重新查找重启后的进程。进程和日志级别筛选只影响命中结果。
+- **控制执行时机**。偏好设置中，自动模式在追加或修改筛选条件后执行，手动模式允许先调整多条条件，再按 **Enter** 或点击搜索。常用组合可以加入收藏、填写描述或通过 JSON 分享。
 
-### 2. Find a line and inspect its context
+### 2. 在窗口内查找并回看原文
 
-Focus a panel, press **Ctrl+F** and type `HTTP 503`. Find wraps within that panel without changing the filters above. If **Matches** contains only timeout and retry lines, look for the 503 response in **All logs**.
+点击要查找的窗口，按 **Ctrl+F**，输入 `HTTP 503`。窗口查找在当前面板内循环定位，不改动顶部筛选条件。若当前只显示 `timeout` 和 `retry` 的命中行，请在「全部日志」里查找 503。
 
-![Finding HTTP 503 in All logs and moving forward and backward between occurrences](docs/media/en-find.gif)
+![在全部日志中查找 HTTP 503，向后再向前定位](docs/media/zh-find.gif)
 
-| Action | How |
+| 操作 | 方法 |
 | --- | --- |
-| Find selected text | Select text in the log, then press **Ctrl+F** |
-| Next / previous occurrence | Press **Enter** / **Shift+Enter** in the find field or use the arrows |
-| Clear / close | The × inside the field clears the text and keeps the options. The outer × or **Esc** closes and clears Find |
-| Read surrounding lines | Click a line number in **Matches** |
-| Switch panels or swap their positions | Press **Alt+Q**. Choose a single panel, side-by-side or stacked layout and drag the divider to resize |
-| Hide or show the toolbar | Press **Ctrl+Shift+H**. In full screen, press **Esc** to exit |
+| 从选中文字开始查找 | 选中日志正文，再按 **Ctrl+F** |
+| 下一个 / 上一个 | 在查找框内按 **Enter** / **Shift+Enter**，或点击上下箭头 |
+| 清空 / 关闭 | 框内 × 清除文字并保留选项，右侧 × 或 **Esc** 关闭并清空 |
+| 查看命中行上下文 | 点击「命中结果」的行号 |
+| 切换窗口或交换分屏 | **Alt+Q**。支持单窗口、左右分屏、上下分屏，拖动分隔条调整比例 |
+| 收起或展开工具栏 | **Ctrl+Shift+H**。全屏时按 **Esc** 退出全屏 |
 
-Find supports case sensitivity, regex, whole words and whole lines. Toggle wrapping for long messages or scroll horizontally with line numbers pinned on the left. Customize the theme, fonts, severity colors and shortcuts to suit your setup.
+窗口查找支持区分大小写、正则、全词和整行匹配。长行可切换自动换行，横向滚动时行号固定在左侧。主题、字体、日志级别颜色和快捷键均可调整。
 
-### 3. Annotate a significant event
+### 3. 标记关键行
 
-Right-click a log entry and add a note such as “Check the retry delay after HTTP 503”. Drag the bubble or anchor to keep the message readable. Click the bubble to change the connector, colors, stroke width or dash pattern. Lines, borders and text start in red. New notes inherit your latest style. Open the annotations sidebar to search, edit, delete or jump to an annotated line.
+右键目标日志添加标注，例如「检查 HTTP 503 后的重试间隔」。拖动气泡或锚点可避开正文。点击气泡可调整直线、折线、颜色、线宽和虚实线。默认连线、边框和文字为红色，新标注沿用上次调整的外观。展开右侧标注栏可搜索、编辑、删除或跳转到原文。
 
-![An annotation pointing to HTTP 503 with its source line listed in the sidebar](docs/media/en-notes.png)
+![标注连线指向 HTTP 503，侧栏列出标注和来源行号](docs/media/zh-notes.png)
 
-### 4. Export the interval you need
+### 4. 导出需要分享的时间段
 
-Export from **All logs** for full context or from **Matches** for filtered records. You can copy or export just the visible rows. For a longer interval, open the panel’s export menu and choose **Export all rows**.
+从「全部日志」导出完整上下文，或从「命中结果」只导出筛选后的记录。只要屏幕上的几行时，可直接复制或导出可见行。需要更多记录时，打开导出菜单，选择「导出全部日志」。
 
-<img src="docs/media/en-export.png" width="420" alt="Custom time range with a 100 MB split size">
+<img src="docs/media/zh-export.png" width="420" alt="指定起止时间，按每个文件 100 MB 分卷导出">
 
-- Choose all time, the last few hours or a custom start and end time. Continuation lines inherit the preceding timestamp read from the same source. A time filter skips lines whose time cannot be determined.
-- Save a single file or split the output into parts. The default is 100 MiB per part. Each line stays intact, so a single oversized line can exceed the target size.
-- Each file uses the local timestamp of its first line. Duplicate names receive a numeric suffix. An all-time export falls back to the export time if the first timestamp is unavailable.
+- 可导出全部时间、最近若干小时或自定义起止时间。无时间的续行沿用同一来源上一条已读取的时间。指定时间范围时，无法确定时间的行会跳过。
+- 可生成单个文件或多个文件。默认每卷 100 MiB，可修改。分卷保留完整日志行，因此单行超出上限时文件可能更大。
+- 文件按首行的本地时间命名，重名自动追加序号。全部时间导出时，首行无法确定时间则使用导出时间。
 
-## Projects, storage and updates
+## 项目、存储与升级
 
-- Each window owns one project. Start a new project to keep the current one for later. Use the project manager to rename, reopen or clear projects. **Keep the original local files** because their indexes refer to those files.
-- Capture stops after two cumulative hours per cycle or at 10 GiB per project by default, whichever comes first. Starting another cycle after the time limit keeps earlier logs. At the storage limit, start a new project or adjust the limit in Preferences.
-- User data defaults to `%APPDATA%\LogCatchNative`. Pass `--user-data-dir="D:\LogCatchData"` to isolate a profile. Changing the project cache folder in Preferences affects new windows. Old projects stay in their original folder. Switch back and open a new window to access them, or clear the field to restore the default.
-- This project builds on [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11. Its data is separate from the Electron edition. SQLite caches do not migrate automatically. Exchange themes and favorites through JSON.
-- The updater checks this repository’s latest stable release. Portable users choose a new EXE location and keep the previous copy. Both installed editions use the standard installer update channel. For disconnected machines, transfer a new offline installer manually. Version 1.18.11 still checks the original repository and needs a one-time manual upgrade.
-- For releases, tag `vMAJOR.MINOR.PATCH` and omit the leading `v` in asset names. Publish the portable EXE and standard installer together, optionally including the offline installer. The updater selects the matching package type and verifies the file length and GitHub SHA-256 digest.
+- 每个窗口独立使用一个项目。新建项目会保留原项目，在项目管理中可重命名、重新打开或清理。**请保留本地源文件**，项目索引依赖它们。
+- 默认每轮累计采集 2 小时，每项目 10 GiB，先到达的上限生效。时长到限后手动开始新一轮可保留旧日志。空间到限后可新建项目或调整偏好设置。
+- 默认用户目录为 `%APPDATA%\LogCatchNative`，可用 `--user-data-dir="D:\LogCatchData"` 指定独立目录。偏好设置中的项目缓存路径对新窗口生效。旧项目保留在原目录，切回原路径并重新打开窗口即可访问，留空恢复默认。
+- 本项目源自 [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11，与 Electron 版隔离，不自动迁移 SQLite 缓存。主题和收藏可通过 JSON 交换。
+- 应用检查本仓库最新正式版。免安装版另存新版 EXE，保留原程序。普通和离线安装版共用安装更新渠道，确认后运行安装向导。离线电脑需手动复制新离线包。1.18.11 指向旧仓库，需先手动升级一次。
+- 发布使用 `v主版本.次版本.修订号` 标签，文件名版本不带 `v`。同一正式版应提供免安装和普通安装文件，另可附加离线包。更新器按安装类型选择文件，校验长度和 GitHub 提供的 SHA-256。
 
-## Build and test
 
-Install Visual Studio 2022 with Desktop development with C++, the Windows SDK, PowerShell 7 and NSIS 3. The first build downloads and verifies pinned versions of the WebView2 SDK and RE2. Building the application does not require Electron or Node.js.
+## 源码阅读指南
 
-~~~powershell
-./build.ps1 -Tests -Millions 10 -Package
-./tests/startup.ps1 -Runs 2
-~~~
-
-Run `./build.ps1 -Tests -Offline` to produce all three downloads. This also fetches Microsoft’s full x64 runtime installer. The optional `./build/release/runtime-test.exe --live` checks the online bootstrapper and offline installer signature without installing the runtime.
-
-Optional differential and window tests require Node.js, Playwright and a sibling checkout of the original LogCatch project with dependencies installed. The window test uses an isolated profile and a temporary debugging port for the test process.
-
-~~~powershell
-node tests/query-diff.cjs build/release/query-test.exe
-node tests/ui.cjs
-~~~
-
-In one local Release run on a freshly written 998,600,000-byte synthetic file with 10 million lines, indexing took 133.4 ms, a case-insensitive search for `ERROR` took 111.4 ms and reopening the same query took 14.6 ms. Reading 200 rows averaged 0.92 ms. These engine measurements may benefit from the OS file cache and exclude UI transfer and rendering. Device capture, installation and upgrades also need testing on real machines.
-
-## Source guide
-
-Win32 and C++20 handle the desktop window and backend. The executable embeds the UI and serves it from memory through the system WebView2 Runtime. Rapid restarts may use an alternate WebView2 profile. RE2 links statically and Unicode processing uses system ICU. Workers scan blocks in parallel and publish results in order. Line offsets and matches use disk-backed indexes.
-
-| Area | Start here | Key detail |
+| 想了解的功能 | 从哪里开始 | 关键约定 |
 | --- | --- | --- |
-| Startup and messaging | `src/window.cpp`, `ui/bridge.js`, `src/dispatch.cpp` | Request IDs correlate asynchronous responses across task queues |
-| Capture and recovery | `src/devices.cpp`, `src/engine.cpp` | Decode pipe bytes in batches and recover complete records from `logs.bin` |
-| Search and highlighting | `src/settings.cpp`, `src/query.cpp`, `ui/renderer.js` | Match UTF-8 bytes and convert ranges to UTF-16 for highlighting |
-| Continuous scrolling | `src/engine.cpp`, `ui/reading.js`, `ui/renderer.js` | Render near the viewport and preserve the visible anchor when replacing rows |
-| Project management | `src/project.cpp`, `ui/cache-manager.js` | Each window holds an exclusive project lock and reports readiness |
-| Installation and updates | `src/updates.cpp`, `scripts/installer.nsi` | Keep registry paths, installed file names and update detection consistent |
-| Runtime setup | `src/runtime.cpp`, `src/http.cpp` | Verify Microsoft signatures and recheck the runtime after installation |
+| 启动与消息传递 | `src/window.cpp`、`ui/bridge.js`、`src/dispatch.cpp` | 页面按请求 ID 接收异步结果。原生端按任务类型分队列处理。 |
+| 采集与恢复 | `src/devices.cpp`、`src/engine.cpp` 的 `ingest` 和 `restoreLive` | 管道以字节到达，解码成行后批量写入。重启时只能恢复完整记录。 |
+| 搜索与高亮 | `src/settings.cpp`、`src/query.cpp`、`ui/renderer.js` | 每条规则独立保存选项。引擎按 UTF-8 字节匹配，页面用 UTF-16 偏移高亮。 |
+| 连续滚动 | `src/engine.cpp` 的 `page`、`ui/reading.js`、`ui/renderer.js` 的 `renderView` | 页面只渲染视口附近的行。切片外用占位高度表示，切换切片时保留可见行的位置。 |
+| 项目管理 | `src/project.cpp`、`ui/cache-manager.js` | 每个窗口独占一个项目目录。打开历史项目时要等新窗口报告就绪。 |
+| 升级与安装 | `src/updates.cpp`、`scripts/installer.nsi` | 注册表中的安装目录、安装后的文件名和更新器的识别条件需保持一致。 |
+| 运行库引导 | `src/runtime.cpp`、`src/http.cpp` | 在打开项目之前检测运行库。下载和离线安装都要验证微软签名，并在安装结束后重新检测。 |
 
-### Formatting and comments
+## 代码格式与注释
 
-Use UTF-8 and LF. Document each source file’s purpose and explain constraints around threading, indexing, cancellation and recovery. Keep the keys in `ui/locales/en.json` and `ui/locales/zh-CN.json` synchronized. Both are strict JSON. Exclude third-party code, generated files and binaries from formatting.
+源码使用 UTF-8 和 LF。C++ 使用仓库的 `.clang-format`，界面和 Node.js 测试使用 `.prettierrc.yaml`。新增源文件时，在文件开头说明职责。在跨线程读写、索引换算、异步取消和异常恢复等位置写清原因和约束，修改逻辑时同步更新注释。
 
-Run clang-format 19 and Prettier 3 from the repository root.
+`ui/locales/zh-CN.json` 和 `ui/locales/en.json` 是严格 JSON，分别存放简体中文和英文文案。两份文件使用相同的消息键，不要添加注释字段。新增文案时同步维护两份语言包。第三方代码、生成文件和二进制资源不参与源码格式化。
+
+在仓库根目录使用 clang-format 19 和 Prettier 3 检查格式。
 
 ~~~powershell
 $nativeFiles = Get-ChildItem src, tests -Recurse -File -Include *.cpp, *.h
@@ -136,4 +117,26 @@ clang-format --dry-run --Werror $nativeFiles.FullName
 prettier --check 'ui/*.js' 'ui/*.css' 'ui/*.html' 'tests/*.cjs'
 ~~~
 
-Licensed under Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and the licenses in [third_party](third_party).
+## 架构与构建
+
+Win32 和 C++20 管理窗口、设备、扫描、项目及更新。ui 包含原版渲染模块与 WebView2 消息桥。页面资源编译进 EXE，从本地内存提供。WebView2 使用系统运行时，快速重启时可能使用备用配置目录。RE2 静态链接，Unicode 处理使用系统 ICU。文件按块并行处理，按原顺序发布结果。行偏移和命中索引映射到磁盘，实时数据写入项目的 logs.bin。
+
+在 VS 2022 桌面 C++ 工作负载、Windows SDK、PowerShell 7 和 NSIS 3 环境中执行。首次构建下载并校验固定版本的 WebView2 SDK 与 RE2。构建无需 Electron 或 Node.js。
+
+~~~powershell
+./build.ps1 -Tests -Millions 10 -Package
+./tests/startup.ps1 -Runs 2
+~~~
+
+执行 `./build.ps1 -Tests -Offline` 可同时生成三种文件。构建离线包会从微软获取完整的 x64 运行库，普通构建无需下载它。随后可运行 `./build/release/runtime-test.exe --live` 联网校验引导程序并验证离线文件签名，测试不会安装运行库。
+
+可选的差分和窗口测试使用 Node.js、Playwright 和相邻的原版项目及其已安装依赖。窗口测试仅为测试进程启用临时调试端口和独立配置目录。
+
+~~~powershell
+node tests/query-diff.cjs build/release/query-test.exe
+node tests/ui.cjs
+~~~
+
+本机一次 Release 测试中，刚写入的 998,600,000 字节合成文件共 1,000 万行，建索引 133.4 ms，忽略大小写搜索 ERROR 111.4 ms，同查询重开 14.6 ms，读取 200 行平均 0.92 ms。结果受系统文件缓存影响，不包含前端传输与绘制，不代表冷盘或所有查询速度。真机采集和实际安装升级仍需实机验证。
+
+Apache-2.0，见 LICENSE、NOTICE 及 third_party 中的许可文件。
