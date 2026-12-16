@@ -40,7 +40,34 @@
     '</option><option value="manual">' +
     L('searchManual') +
     '</option></select>';
-  panel.querySelector('form>div').before(manual);
+  const cache = document.createElement('label');
+  cache.innerHTML =
+    '<span>' +
+    (en ? 'Project cache folder' : '项目缓存路径') +
+    '</span><input id="cache-location" type="text">';
+  const browse = document.createElement('button');
+  browse.type = 'button';
+  browse.textContent = en ? 'Browse…' : '浏览…';
+  cache.style.gridTemplateColumns = 'auto minmax(0,1fr) auto';
+  cache.style.gap = '8px';
+  cache.append(browse);
+  browse.onclick = async () => {
+    try {
+      const folder = await api['choose-cache']();
+      if (folder) $('cache-location').value = folder;
+    } catch (error) {
+      $('preferences-status').textContent = error.message;
+    }
+  };
+  const hint = document.createElement('small');
+  hint.textContent = en
+    ? 'Applies to new windows. Old projects stay in their original folder. Clear to reset.'
+    : '新窗口生效，旧项目保留在原路径，切回即可查看。留空恢复默认。';
+  const searchHint = document.createElement('small');
+  searchHint.id = 'search-mode-hint';
+  searchHint.textContent = L('searchModeHint');
+  manual.querySelector('select').setAttribute('aria-describedby', searchHint.id);
+  panel.querySelector('form>div').before(manual, searchHint, cache, hint);
   document.body.append(panel);
   button.onclick = async () => {
     $('toolbar-more').click();
@@ -48,11 +75,15 @@
     $('capture-hours').value = limits.hours;
     $('capture-gib').value = limits.gib;
     $('preferences-language').value = en ? 'en' : 'zh-CN';
+    $('cache-location').defaultValue = $('cache-location').value = await api['cache-location']();
     panel.showModal();
   };
   $('preferences-save').onclick = async () => {
     if (!panel.querySelector('form').reportValidity()) return;
     try {
+      const path = $('cache-location');
+      if (path.value !== path.defaultValue)
+        await api['cache-location']({ path: path.value.trim() });
       await api['capture-limits']({
         hours: Number($('capture-hours').value),
         gib: Number($('capture-gib').value),

@@ -36,7 +36,8 @@
   let request = 0,
     draft = null,
     order = [];
-  const label = (id) => names.get(id) || 'PID ' + id;
+  const label = (id) =>
+    names.get(id) || (processNames[id] ? processNames[id] + ' · ' + id : 'PID ' + id);
   function summary() {
     const ids = draft ? [...draft] : selectedPids;
     const text =
@@ -55,11 +56,18 @@
     if (!draft) return;
     const changed =
       commit && (draft.size !== selectedPids.length || selectedPids.some((id) => !draft.has(id)));
-    if (changed) selectedPids = [...draft];
+    if (changed) {
+      selectedPids = [...draft];
+      processNames = Object.fromEntries(
+        selectedPids
+          .map((id) => [id, names.get(id)?.split(' · ')[0] || processNames[id]])
+          .filter(([, name]) => name && !name.startsWith('PID ')),
+      );
+    }
     draft = null;
     warning.hidden = true;
     request++;
-    list.hidden = true;
+    ux.close(list);
     input.setAttribute('aria-expanded', 'false');
     summary();
     if (changed) action(apply);
@@ -113,7 +121,7 @@
     draft = new Set(selectedPids);
     input.value = '';
     const bounds = wrapper.getBoundingClientRect();
-    list.hidden = false;
+    ux.open(list);
     list.style.left = Math.max(4, Math.min(bounds.left, innerWidth - list.offsetWidth - 6)) + 'px';
     list.style.top = bounds.bottom + 4 + 'px';
     input.setAttribute('aria-expanded', 'true');
@@ -191,9 +199,68 @@
     names.clear();
     summary();
   };
+  // 只在采集期间按需查询。优先保留仍存在的同名 PID，异步返回时复核设备与筛选状态。
+  let nextCheck = 0,
+    checking = false;
+  window.refreshProcessIds = async () => {
+    const device = devices[$('devices').value],
+      ids = selectedPids;
+    if (
+      !device ||
+      paused ||
+      draft ||
+      checking ||
+      !ids.length ||
+      dirtyRules ||
+      querySubmitting ||
+      performance.now() < nextCheck
+    )
+      return;
+    nextCheck = performance.now() + 5000;
+    checking = true;
+    try {
+      const rows = await api.processes(device);
+      const current = devices[$('devices').value];
+      if (
+        draft ||
+        ids !== selectedPids ||
+        dirtyRules ||
+        querySubmitting ||
+        paused ||
+        current?.id !== device.id ||
+        current.kind !== device.kind
+      )
+        return;
+      const next = {},
+        used = new Set();
+      for (const id of ids) {
+        const name = processNames[id];
+        const match =
+          rows.find((row) => String(row.pid) === id && (!name || name === row.name)) ||
+          rows.find(
+            (row) =>
+              row.name === name && !used.has(String(row.pid)) && !ids.includes(String(row.pid)),
+          );
+        const pid = match ? String(match.pid) : id;
+        used.add(pid);
+        if (match || name) next[pid] = match?.name || name;
+      }
+      if (ids.every((id) => used.has(id) && processNames[id] === next[id])) return;
+      selectedPids = [...used];
+      processNames = next;
+      names.clear();
+      summary();
+      await apply(true, true);
+    } catch (error) {
+      /* 设备离线时保留选择，下一轮探测重试。 */
+    } finally {
+      checking = false;
+    }
+  };
   $('devices').addEventListener('change', () => {
     const filtered = selectedPids.length > 0;
     selectedPids = [];
+    processNames = {};
     window.resetProcessOptions();
     if (filtered) action(apply);
   });

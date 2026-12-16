@@ -13,10 +13,52 @@
   focus.textContent = L('text0122');
   focus.title = L('text0272');
   document.body.append(focus);
+  focus.setAttribute('aria-expanded', 'true');
+  let transition = 0;
   const toggle = () => {
-    const hidden = document.body.classList.toggle('reading-focus');
-    window.updateControlIcons?.();
+    const hidden = focus.getAttribute('aria-expanded') === 'true';
+    const token = ++transition;
+    const toolbar = document.querySelector('.top-controls'),
+      rules = $('rules');
+    const grid = document.querySelector('.reading-grid');
+    // 从当前帧的实际位置继续，连续点击反向时不用等上一次动画结束。
+    const start = grid.getBoundingClientRect().top;
+    const opacity = document.body.classList.contains('reading-focus')
+      ? 0
+      : getComputedStyle(toolbar).opacity;
+    for (const node of [toolbar, rules]) node.getAnimations().forEach((a) => a.cancel());
     focus.setAttribute('aria-expanded', String(!hidden));
+    const finish = () => {
+      if (token !== transition) return;
+      document.body.classList.toggle('reading-focus', hidden);
+      toolbar.inert = rules.inert = false;
+      window.updateControlIcons?.();
+    };
+    if (!ux.enabled || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      finish();
+      return;
+    }
+    document.body.classList.remove('reading-focus');
+    const expanded = grid.getBoundingClientRect().top;
+    const edge = toolbar.closest('main').getBoundingClientRect().top + 5;
+    const from = start - expanded,
+      to = hidden ? edge - expanded : 0;
+    // 只移动工具栏的上边距，让日志视口自然伸缩，正文行和标注仍保持原始比例。
+    const timing = { duration: hidden ? 175 : 220, easing: 'cubic-bezier(.2,.75,.25,1)' };
+    toolbar.inert = rules.inert = hidden;
+    const endOpacity = hidden ? 0 : 1;
+    const slide = ux.play(
+      toolbar,
+      [
+        { marginTop: from + 'px', opacity },
+        { marginTop: to + 'px', opacity: endOpacity },
+      ],
+      timing,
+    );
+    if (rules.childElementCount) ux.play(rules, [{ opacity }, { opacity: endOpacity }], timing);
+    window.updateControlIcons?.();
+    if (slide) slide.finished.then(finish, finish);
+    else finish();
   };
   focus.onclick = toggle;
   document.addEventListener('keydown', (e) => {
@@ -149,7 +191,12 @@
       const from = first.offsetTop,
         end = last.offsetTop + last.offsetHeight;
       const follow = $(name + '-follow');
-      if (follow.checked && body.scrollHeight - bottom <= 3) return;
+      if (
+        follow.checked &&
+        data.start + data.rows.length >= data.count &&
+        body.scrollHeight - bottom <= 3
+      )
+        return;
       if (window.localFindHold?.(name) && (top < from || bottom > end)) window.releaseLocalFind?.();
       // 靠近切片边缘时提前加载相邻行。长距离拖动越过占位区域时，用压缩比例把像素距离换算成行数。
       const edge = Math.min(40, data.size / 4) * logRowHeight();
@@ -162,7 +209,7 @@
       const target = Math.max(1, Math.min(data.pages, Math.floor(rank / data.size) + 1));
       // 滚动只临时浏览历史。跟随开启时保留 'last' 作为下一批实时数据的请求位置，
       // 用当前切片的页码判断滚动边界，避免滚轮事件和布局变化改写复选框。
-      if (data.page === target) return;
+      if (data.page === target && top < end && bottom > from) return;
       if (view.fetching) return;
       const previous = view.page;
       if (!follow.checked) view.page = target;
@@ -172,9 +219,16 @@
       const seek = top >= end || bottom <= from;
       const ratio = top / Math.max(1, body.scrollHeight - body.clientHeight);
       // 拖动到远处时只重新分配上下占位高度，保持滚动范围不变，新数据到达前仍显示旧行。
+      let restorePadding = () => {};
       if (seek) {
         const pad = body.firstElementChild,
           tail = body.lastElementChild;
+        const before = pad.style.height,
+          after = tail.style.height;
+        restorePadding = () => {
+          pad.style.height = before;
+          tail.style.height = after;
+        };
         const total = pad.offsetHeight + tail.offsetHeight;
         const start = Math.min(top, total);
         pad.style.height = start + 'px';
@@ -184,6 +238,8 @@
         .page({ page: target, filtered: name === 'hit', limit: paused ? data.count : undefined })
         .then((next) => {
           if (
+            // 拖动未停时丢弃过期位置，恢复真实占位高度供下一帧重新计算。
+            Math.abs(body.scrollTop - top) > 2 ||
             view.page !== requestedPage ||
             view.data !== data ||
             revision !== next.revision ||
@@ -207,6 +263,7 @@
           notice(e.message);
         })
         .finally(() => {
+          if (view.data === data) restorePadding();
           view.fetching = false;
           window.trackLog(name);
         });

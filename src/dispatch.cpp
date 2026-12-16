@@ -4,9 +4,18 @@
 
 void Workbench::select(const string& id, const string& name, Json data) {
     Json files = array;
+    if (name == "choose-cache") {
+        files = pickOpen(hwnd, name, data, english);
+        return result(id, files.empty() ? Json(nullptr) : files[0]);
+    }
     if (name == "clear-range") {
         if (!confirmRange(hwnd, data, english))
             return result(id, nullptr);
+    } else if (name == "export-all" && flag(data, "autoName")) {
+        files = pickOpen(hwnd, name, data, english);
+        if (files.empty())
+            return result(id, nullptr);
+        files[0] = pathText(fs::path(wide(files[0].get<string>())) / L"logcatch-export.log");
     } else if (name == "open-files" || name == "tool-path" || str(data, "type") == "import") {
         files = pickOpen(hwnd, name, data, english);
         if (files.empty())
@@ -104,7 +113,7 @@ void Workbench::request(string id, string name, Json data) {
         });
     } else if (name == "open-files" || name == "tool-path" || name == "theme-share" ||
                name == "favorites-share" || name == "export" || name == "export-all" ||
-               name == "clear-range") {
+               name == "choose-cache" || name == "clear-range") {
         dialogs.post([this, id, name, data = std::move(data)]() mutable {
             if (closing)
                 return;

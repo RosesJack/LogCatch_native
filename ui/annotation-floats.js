@@ -2,12 +2,7 @@
 (() => {
   let styles = {};
   const redraw = [];
-  api['annotation-style']()
-    .then((value) => {
-      styles = value;
-      redraw.forEach((fn) => fn());
-    })
-    .catch((error) => notice(error.message));
+  let styleVersion = 0;
   const menu = document.createElement('div');
   menu.className = 'annotation-tools';
   menu.hidden = true;
@@ -16,10 +11,13 @@
   const hideMenu = () => {
     menu.hidden = true;
   };
-  api.onAnnotationsChanged(() => {
+  // 新增、编辑和重新打开项目都通过同一事件读取原生层保存的样式。
+  window.addEventListener('annotations-updated', () => {
     hideMenu();
+    const version = ++styleVersion;
     api['annotation-style']()
       .then((value) => {
+        if (version !== styleVersion) return;
         styles = value;
         redraw.forEach((fn) => fn());
       })
@@ -61,9 +59,13 @@
     ];
   }
   function store(key, value) {
+    ++styleVersion;
+    const positionOnly = 'dx' in value || 'pointDx' in value;
     value = { line: 'straight', dx: null, dy: null, ...styles[key], ...value };
     styles = { ...styles, [key]: value };
-    return api['annotation-style']({ key, value }).catch((error) => notice(error.message));
+    return api['annotation-style']({ key, value, positionOnly }).catch((error) =>
+      notice(error.message),
+    );
   }
 
   for (const name of ['all', 'hit']) {
@@ -189,13 +191,14 @@
         line.setAttribute('points', item.points.map((point) => point.join(',')).join(' '));
         svg.append(line);
         layer.prepend(svg);
-        const appearance = styles[dot.dataset.key] || {};
+        const appearance = styles[dot.dataset.key] || styles.__default || {};
         for (const [property, key] of [
           ['backgroundColor', 'bubbleColor'],
           ['borderColor', 'bubbleBorderColor'],
           ['color', 'textColor'],
         ])
           if (appearance[key]) bubble.style[property] = appearance[key];
+          else if (key !== 'bubbleColor') bubble.style[property] = '#ff0000';
         bubble.style.borderWidth = (appearance.bubbleWidth ?? 1) + 'px';
         bubble.style.borderStyle = appearance.bubbleDash || 'solid';
         dot.style.width = dot.style.height = (appearance.dotSize ?? 10) + 'px';
@@ -238,10 +241,10 @@
               } else if (mode === 'appearance')
                 store(key, {
                   bubbleColor: null,
-                  bubbleBorderColor: null,
-                  textColor: null,
-                  lineColor: null,
-                  dotColor: null,
+                  bubbleBorderColor: '#ff0000',
+                  textColor: '#ff0000',
+                  lineColor: '#ff0000',
+                  dotColor: '#ff0000',
                   dotBorderColor: null,
                   bubbleWidth: 1,
                   lineWidth: 1.5,

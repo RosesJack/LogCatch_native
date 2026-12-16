@@ -227,7 +227,44 @@ struct Window {
         color();
         ComPtr<ICoreWebView2Settings> s;
         view->get_Settings(&s);
-        s->put_AreDefaultContextMenusEnabled(FALSE);
+        // 只允许可编辑区域的原生粘贴命令。由 WebView2 处理剪贴板、选区替换和撤销，
+        // 不向脚本暴露读取剪贴板的接口。日志等区域仍使用应用自己的右键菜单。
+        ComPtr<ICoreWebView2_11> menus;
+        EventRegistrationToken menuToken{};
+        bool registered =
+            SUCCEEDED(view.As(&menus)) &&
+            SUCCEEDED(menus->add_ContextMenuRequested(
+                Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
+                    [this](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* args) -> HRESULT {
+                        ComPtr<ICoreWebView2ContextMenuTarget> target;
+                        ComPtr<ICoreWebView2ContextMenuItemCollection> items;
+                        BOOL editable = FALSE;
+                        UINT32 count = 0;
+                        if (FAILED(args->get_ContextMenuTarget(&target)) ||
+                            FAILED(target->get_IsEditable(&editable)) || !editable ||
+                            FAILED(args->get_MenuItems(&items)) || FAILED(items->get_Count(&count)))
+                            return args->put_Handled(TRUE);
+                        bool found = false;
+                        while (count) {
+                            ComPtr<ICoreWebView2ContextMenuItem> item;
+                            PWSTR name = nullptr;
+                            --count;
+                            if (SUCCEEDED(items->GetValueAtIndex(count, &item)))
+                                item->get_Name(&name);
+                            bool paste = name && !_wcsicmp(name, L"paste");
+                            CoTaskMemFree(name);
+                            if (paste)
+                                found = true;
+                            else if (FAILED(items->RemoveValueAtIndex(count)))
+                                return args->put_Handled(TRUE);
+                        }
+                        if (found)
+                            mark("paste-menu");
+                        return args->put_Handled(!found);
+                    })
+                    .Get(),
+                &menuToken));
+        s->put_AreDefaultContextMenusEnabled(registered);
         s->put_AreDevToolsEnabled(FALSE);
         s->put_IsStatusBarEnabled(FALSE);
         s->put_IsZoomControlEnabled(FALSE);
@@ -412,6 +449,8 @@ Launch parse(int count, wchar_t** argv) {
         wstring arg = argv[i];
         if (arg.starts_with(L"--user-data-dir="))
             args.root = fs::absolute(arg.substr(16));
+        else if (arg.starts_with(L"--reopen-cache="))
+            args.reopenCache = arg.substr(15);
         else if (arg.starts_with(L"--open-project="))
             args.reopen = utf8(arg.substr(15));
         else if (arg.starts_with(L"--new-project"))

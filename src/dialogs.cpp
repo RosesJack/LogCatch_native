@@ -39,7 +39,13 @@ Json pickOpen(HWND hwnd, const string& name, const Json& input, bool en) {
             "FileOpenDialog");
     DWORD opts = FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;
     wstring title, label, all = t("text0215"), pattern;
-    if (name == "open-files") {
+    if (name == "export-all" || name == "choose-cache") {
+        opts = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
+        if (name == "choose-cache")
+            title = en ? L"Choose project cache folder" : L"选择项目缓存目录";
+        else
+            title = en ? L"Choose export folder" : L"选择日志导出目录";
+    } else if (name == "open-files") {
         opts |= FOS_ALLOWMULTISELECT;
         title = t("text0213");
         label = t("text0214");
@@ -55,7 +61,8 @@ Json pickOpen(HWND hwnd, const string& name, const Json& input, bool en) {
     }
     COMDLG_FILTERSPEC filters[] = {{label.c_str(), pattern.c_str()}, {all.c_str(), L"*.*"}};
     dialog->SetTitle(title.c_str());
-    dialog->SetFileTypes(2, filters);
+    if (!(opts & FOS_PICKFOLDERS))
+        dialog->SetFileTypes(2, filters);
     dialog->SetOptions(opts);
     if (FAILED(dialog->Show(hwnd)))
         return array;

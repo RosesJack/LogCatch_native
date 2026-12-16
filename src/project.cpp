@@ -47,7 +47,7 @@ uint64_t diskUsage(const fs::path& dir, Json* breakdown = nullptr) {
 
 fs::path Project::directory(const string& key) const {
     require(valid(key), "text0255");
-    fs::path p = root / "projects" / key;
+    fs::path p = cache / key;
     auto attrs = GetFileAttributesW(p.c_str());
     require(attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
                 !(attrs & FILE_ATTRIBUTE_REPARSE_POINT),
@@ -81,7 +81,14 @@ bool Project::claim(const string& key) {
 }
 
 Project::Project(const Launch& args) : root(args.root) {
-    fs::create_directories(root / "projects");
+    // 缓存目录按窗口固定，路径变更仅影响之后打开的项目。
+    cache = wide(str(readJson(root / "cache-location.json"), "path"));
+    // 从旧窗口的管理列表打开时，仍使用该列表所属的目录。
+    if (!args.reopen.empty() && args.reopenCache.is_absolute())
+        cache = args.reopenCache;
+    if (!cache.is_absolute())
+        cache = root / "projects";
+    fs::create_directories(cache);
     if (!args.reopen.empty())
         require(claim(args.reopen), "text0232");
     else if (!args.fresh && args.paths.empty()) {
@@ -94,7 +101,7 @@ Project::Project(const Launch& args) : root(args.root) {
     }
     if (id.empty()) {
         id = uuid();
-        dir = root / "projects" / id;
+        dir = cache / id;
         require(fs::create_directory(dir), "text0232");
         lock = acquire(dir);
         require(lock != INVALID_HANDLE_VALUE, "text0254");
@@ -142,7 +149,7 @@ uint64_t Project::bytes() const {
 Json Project::list() const {
     auto names = readJson(root / "project-names.json");
     auto result = array;
-    for (const auto& folder : fs::directory_iterator(root / "projects")) {
+    for (const auto& folder : fs::directory_iterator(cache)) {
         auto key = pathText(folder.path().filename());
         if (!valid(key))
             continue;
@@ -184,6 +191,7 @@ Json Project::open(const string& key) {
         return {{"state", "current"}};
     if (!active(path)) {
         wstring args = L"--open-project=" + wide(key) + L" --user-data-dir=\"" + root.wstring() + L"\"";
+        args += L" --reopen-cache=\"" + cache.wstring() + L"\"";
         require(INT_PTR(ShellExecuteW(nullptr, L"open", executable().c_str(), args.c_str(), nullptr,
                                       SW_SHOWNORMAL)) > 32,
                 "text0233");

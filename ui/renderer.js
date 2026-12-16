@@ -31,6 +31,7 @@ let appliedRules = [],
   appliedSensitive = false,
   rules = [],
   selectedPids = [],
+  processNames = {},
   devices = [],
   revision = 0,
   paused = false,
@@ -66,9 +67,42 @@ headerActions.className = 'header-actions';
 for (const id of ['open-files', 'demo', 'adb', 'hdc']) headerActions.append($(id));
 const deviceToggle = document.createElement('button');
 deviceToggle.textContent = L('text0293');
+let deviceMotion;
 deviceToggle.onclick = () => {
-  document.body.classList.toggle('show-device');
+  const panel = document.querySelector('.connection');
+  // 保留当前帧，连续点击时从已经露出的宽度反向滑动。
+  const current = getComputedStyle(panel);
+  const hidden = current.display === 'none';
+  const start = {
+    marginRight: current.marginRight,
+    clipPath: current.clipPath,
+    opacity: current.opacity,
+  };
+  deviceMotion?.cancel();
+  panel.classList.remove('device-closing');
+  const show = document.body.classList.toggle('show-device');
   window.updateDeviceConnection?.();
+  if (!document.body.classList.contains('file-mode')) return;
+
+  // 收起时保留整组控件的自然宽度，裁剪与搜索框让位同步，避免挤压设备名。
+  panel.classList.toggle('device-closing', !show);
+  const collapsed = {
+    marginRight: '-' + panel.offsetWidth + 'px',
+    clipPath: 'inset(0 100% 0 0)',
+    opacity: 0,
+  };
+  const expanded = { marginRight: '0px', clipPath: 'inset(0 0% 0 0)', opacity: 1 };
+  const animation = ux.play(panel, [hidden ? collapsed : start, show ? expanded : collapsed], {
+    duration: show ? 190 : 160,
+  });
+  deviceMotion = animation;
+  const finish = () => {
+    if (deviceMotion !== animation) return;
+    panel.classList.remove('device-closing');
+    deviceMotion = null;
+  };
+  if (animation) animation.finished.then(finish, finish);
+  else finish();
 };
 headerActions.prepend(deviceToggle);
 document.querySelector('header').append(headerActions);
@@ -81,9 +115,14 @@ api.onProjectLoad((state) => {
   if (!views.all.data?.rows.length)
     renderView('all', views.all.data || { rows: [], count: 0, pages: 1, page: 1, revision }, true);
 });
-function notice(text) {
+let exportCounter = null,
+  exporting = false;
+let endPanelSwap = () => {};
+function notice(text, animate = true) {
+  if (exportCounter) return;
   if ($('notice').textContent === text) return;
   $('notice').textContent = text;
+  if (!animate) return;
   ux.play(
     $('notice'),
     [
@@ -151,6 +190,7 @@ function syncRuleOptions(chip, rule) {
     color.before(tag);
   }
 }
+const shownRules = new WeakSet();
 function renderRules() {
   window.fitQuerySelects?.();
   const root = $('rules');
@@ -182,6 +222,7 @@ function renderRules() {
       action(apply);
     };
     chip.oncontextmenu = (event) => {
+      if (event.target.isContentEditable) return;
       event.preventDefault();
       showRuleMenu(event, r);
     };
@@ -200,17 +241,25 @@ function renderRules() {
     chip.append(color, text, remove);
     syncRuleOptions(chip, r);
     root.append(chip);
+    // 只让新增条件入场，修改匹配选项时保留其余条件的视觉位置。
+    if (
+      !shownRules.has(r) &&
+      document.documentElement.hasAttribute('data-starting') === false &&
+      i >= rules.length - 3
+    ) {
+      ux.play(
+        chip,
+        [
+          { opacity: 0, translate: '-5px 0', scale: 0.97 },
+          { opacity: 1, translate: '0 0', scale: 1 },
+        ],
+        { duration: 155 },
+      );
+    }
+    shownRules.add(r);
   });
-  ux.play(
-    root,
-    [
-      { opacity: 0.5, transform: 'translateY(-2px)' },
-      { opacity: 1, transform: 'translateY(0)' },
-    ],
-    { duration: 140 },
-  );
 }
-async function apply(explicitSearch = false) {
+async function apply(explicitSearch = false, refreshPid = false) {
   if (window.manualSearch && explicitSearch !== true) {
     dirtyRules = true;
     return;
@@ -225,7 +274,7 @@ async function apply(explicitSearch = false) {
   if (!hasConditions && !explicitSearch) {
     displayGeneration++;
     applyDisplay({ ...displayOptions, layout: 'all' });
-  } else if (displayOptions.layout === 'all') {
+  } else if (!refreshPid && displayOptions.layout === 'all') {
     displayGeneration++;
     applyDisplay({ ...displayOptions, layout: 'hit' });
   }
@@ -246,6 +295,7 @@ async function apply(explicitSearch = false) {
   const r = await api
     .rules({
       pids: [...selectedPids],
+      processNames,
       rules: snapshot,
       mode: $('mode').value,
       sensitive,
@@ -599,6 +649,7 @@ async function tick() {
     document.body.classList.toggle('file-mode', !!stats.fileMode);
     if (stats.fileMode && !wasFileMode) document.body.classList.remove('show-device');
     window.updateDeviceIcons?.(stats);
+    if (stats.running) window.refreshProcessIds?.();
     $('all-count').textContent = stats.total.toLocaleString();
     $('source').textContent = $('source').title = stats.source;
     $('status').textContent = paused
@@ -627,6 +678,8 @@ async function tick() {
       $('storage-text').textContent = L('text0320') + (stats.bytes / 1048576).toFixed(1) + ' MiB';
       $('storage-fill').style.width = '0%';
       $('metrics').textContent =
+        stats.source +
+        ' · ' +
         L('text0321') +
         stats.total.toLocaleString() +
         L('text0322') +
@@ -832,6 +885,7 @@ for (const kind of ['adb', 'hdc'])
     });
 window.initialLayoutReady = (async () => {
   const settings = await api.settings();
+  processNames = settings.processNames || {};
   selectedPids = settings.pids ?? (settings.pid ? [String(settings.pid)] : []);
   applyDisplay({ ...{ wrap: true }, ...settings.display, layout: 'all' });
 
@@ -861,8 +915,18 @@ action(async () => {
 });
 
 function focusMode(enabled) {
+  if (document.body.classList.contains('focus-mode') === enabled) return;
   document.body.classList.toggle('focus-mode', enabled);
   window.updateHeaderIcons?.();
+  // 系统窗口切换只做一次。裁剪边缘而不缩放日志文字，避免快速切换时重排每一行。
+  const main = document.querySelector('main');
+  const edge = { clipPath: 'inset(1.25% 1% round 7px)', opacity: 0.94 };
+  const full = { clipPath: 'inset(0% 0% round 0px)', opacity: 1 };
+  const restore = { clipPath: 'inset(0% 0% 1.5% 0% round 4px)', opacity: 0.95 };
+  ux.play(main, [enabled ? edge : restore, full], {
+    duration: enabled ? 245 : 205,
+    easing: 'cubic-bezier(.2,.75,.25,1)',
+  });
 }
 $('fullscreen').onclick = () =>
   action(async () => {
@@ -1057,7 +1121,8 @@ for (const name of ['all', 'hit']) {
   body.addEventListener('pointerdown', (event) => {
     focusedLog = name;
     fullPageSelection = null;
-    if (event.button === 0) {
+    // 原生滚动条也可能触发 pointerdown，只有按住日志正文才锁定选区。
+    if (event.button === 0 && event.target.closest('.log-row')) {
       selecting = true;
       cancelResultAnimations();
     }
@@ -1110,8 +1175,13 @@ for (const name of ['all', 'hit']) {
       Math.max(0, Math.min(event.clientY, innerHeight - copyMenu.offsetHeight - 8)) + 'px';
   });
 }
-document.addEventListener('pointerup', () => {
+function endLogDrag() {
   selecting = false;
+  for (const name of ['all', 'hit']) window.trackLog?.(name);
+}
+document.addEventListener('pointercancel', endLogDrag);
+document.addEventListener('pointerup', () => {
+  endLogDrag();
   if (!selectionHeld()) scheduleRefresh();
 });
 window.addEventListener('blur', () => {
@@ -1226,13 +1296,19 @@ function renderFavorites() {
     tags.className = 'favorite-tags';
     for (const [index, rule] of item.rules.entries()) {
       const tag = document.createElement('span');
-      tag.textContent =
-        (index ? ((rule.join || item.mode) === 'all' ? 'AND ' : 'OR ') : '') +
-        (rule.negate ? '! ' : '') +
-        rule.text +
-        [rule.sensitive && ' Aa', rule.regex && ' .*', rule.wholeWord && ' W']
-          .filter(Boolean)
-          .join('');
+      const options = [
+        index ? ((rule.join || item.mode) === 'all' ? 'AND' : 'OR') : '',
+        rule.negate ? '!' : '',
+        rule.sensitive ? 'Aa' : '',
+        rule.regex ? '.*' : '',
+        rule.wholeWord ? 'W' : '',
+      ].filter(Boolean);
+      if (options.length) {
+        const flags = document.createElement('b');
+        flags.textContent = options.join(' ');
+        tag.append(flags);
+      }
+      tag.append(document.createTextNode(rule.text));
       tag.classList.toggle('rule-disabled', !!rule.disabled);
       tag.style.color = rule.color;
       tags.append(tag);
@@ -1326,7 +1402,29 @@ function renderFavorites() {
         $('favorite-status').textContent = L('text0371');
       });
     actions.append(use, rename, editDescription, remove);
-    card.append(tags, name, description, meta, actions);
+    const more = document.createElement('button');
+    more.className = 'favorite-more';
+    const english = document.documentElement.lang === 'en';
+    function expand(on) {
+      tags.classList.toggle('expanded', on);
+      more.textContent = on ? (english ? 'Collapse' : '收起') : english ? 'Expand' : '展开';
+      more.setAttribute('aria-expanded', String(on));
+    }
+    expand(false);
+    more.hidden = true;
+    more.onclick = () => {
+      const height = tags.getBoundingClientRect().height;
+      tags.getAnimations().forEach((a) => a.cancel());
+      expand(!tags.classList.contains('expanded'));
+      ux.play(tags, [{ height: height + 'px' }, { height: tags.offsetHeight + 'px' }], {
+        duration: 190,
+      });
+    };
+    card.append(tags, more, name, description, meta, actions);
+    new ResizeObserver(() => {
+      if (!tags.classList.contains('expanded') && !tags.getAnimations().length)
+        more.hidden = tags.scrollHeight <= tags.clientHeight + 1;
+    }).observe(tags);
     list.append(card);
   }
 }
@@ -1484,7 +1582,8 @@ readingTools.setAttribute('aria-label', L('text0387'));
 readingTools.innerHTML = L('text0388');
 document.querySelector('.workspace-tools>div:last-child').prepend(readingTools);
 readingTools.append($('fullscreen'));
-function applyDisplay(options) {
+function applyDisplay(options, swapping = false) {
+  if (!swapping) endPanelSwap();
   const layoutChanged = displayOptions.layout !== options.layout;
   cancelResultAnimations();
   selecting = false;
@@ -1518,7 +1617,7 @@ function applyDisplay(options) {
     }
     if (options.wrap) body.scrollLeft = 0;
   }
-  if (layoutChanged)
+  if (layoutChanged && !swapping)
     ux.play(
       document.querySelector('.panels'),
       [
@@ -1551,23 +1650,112 @@ for (const name of ['all', 'hit']) {
       const buttons = [$('all-export-all'), $('hit-export-all')];
       buttons.forEach((b) => (b.disabled = true));
       try {
-        const result = await api['export-all']({ filtered: name === 'hit' });
-        if (result) notice(L('text0390') + result.count + L('text0391'));
+        const options = await exportSettings();
+        if (!options) return;
+        exporting = true;
+        const result = await api['export-all']({ filtered: name === 'hit', ...options }).finally(
+          () => {
+            exporting = false;
+            exportCounter = null;
+          },
+        );
+        if (result) {
+          const en = document.documentElement.lang === 'en';
+          notice(
+            result.count
+              ? L('text0390') +
+                  result.count +
+                  L('text0391') +
+                  ' · ' +
+                  result.parts +
+                  (en ? ' files' : ' 个文件')
+              : en
+                ? 'No matching logs. No file created.'
+                : '没有符合时间范围的日志，未生成文件。',
+            false,
+          );
+        }
       } finally {
         buttons.forEach((b) => (b.disabled = false));
       }
     });
   $(name + '-export').after(button);
 }
-api.onExportProgress((data) =>
-  notice(
-    L('text0392') +
-      data.written.toLocaleString() +
-      ' / ' +
-      data.total.toLocaleString() +
-      L('text0393'),
-  ),
-);
+// 本地时间控件由浏览器转换成 UTC 毫秒，原生导出线程按绝对时间比较。
+function exportSettings() {
+  const en = document.documentElement.lang === 'en';
+  const dialog = document.createElement('dialog');
+  dialog.id = 'export-settings';
+  const t = (zh, english) => (en ? english : zh);
+  dialog.innerHTML = `<form method="dialog">
+<strong>${t('导出日志', 'Export logs')}</strong>
+<label>${t('时间范围', 'Time range')}<select name="period"><option value="all">${t('全部时间', 'All time')}</option><option value="recent">${t('最近几小时', 'Recent hours')}</option><option value="range">${t('指定时间段', 'Custom range')}</option></select></label>
+<label>${t('最近（小时）', 'Hours')}<input name="hours" type="number" min="0.01" step="any" value="1" required></label>
+<label>${t('开始', 'From')}<input name="start" type="datetime-local" min="1970-01-02T00:00" step="1" required></label>
+<label>${t('结束', 'To')}<input name="end" type="datetime-local" step="1" required></label>
+<label>${t('文件方式', 'Output')}<select name="mode"><option value="one">${t('单个文件', 'Single file')}</option><option value="many">${t('多个文件', 'Multiple files')}</option></select></label>
+<label>${t('每个文件（MB）', 'Size (MB)')}<input type="number" name="mb" min="1" max="1048576" required></label>
+<small>${t('选择目录后按首行时间命名，重名自动加序号。', 'Files use the first timestamp and a suffix for duplicates.')}</small>
+<div><button type="button">${t('取消', 'Cancel')}</button><button class="primary">${t('选择目录', 'Choose folder')}</button></div></form>`;
+  document.body.append(dialog);
+  const form = dialog.querySelector('form'),
+    { period, hours, start, end, mode, mb } = form.elements;
+  mb.value = localStorage.getItem('export-mb') || 100;
+  const local = (date) =>
+    new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+  start.value = local(new Date(Date.now() - 3600000));
+  end.value = local(new Date());
+  function update() {
+    for (const input of [hours, start, end, mb]) {
+      input.disabled = input.parentElement.hidden =
+        input === mb
+          ? mode.value !== 'many'
+          : period.value !== (input === hours ? 'recent' : 'range');
+    }
+    end.min = start.value;
+  }
+  form.oninput = update;
+  update();
+  dialog.querySelector('button').onclick = () => dialog.close();
+  return new Promise((resolve) => {
+    let options = null;
+    form.onsubmit = () => {
+      options = { autoName: true };
+      if (mode.value === 'many') {
+        options.partBytes = Number(mb.value) * 1048576;
+        localStorage.setItem('export-mb', mb.value);
+      }
+      if (period.value === 'recent') {
+        options.to = Date.now();
+        options.from = Math.max(0, options.to - Math.round(Number(hours.value) * 3600000));
+      }
+      if (period.value === 'range') {
+        options.from = Date.parse(start.value);
+        options.to = Date.parse(end.value) + 999;
+      }
+    };
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(options);
+    };
+    dialog.showModal();
+  });
+}
+// 进度事件每秒可达十余次。复用提示节点并预留数字宽度，避免反复淡入和布局抖动。
+function showExportProgress({ written, total }) {
+  if (!exporting) return;
+  if (!exportCounter) {
+    const bar = $('notice');
+    bar.getAnimations().forEach((animation) => animation.cancel());
+    exportCounter = document.createElement('span');
+    exportCounter.className = 'export-counter';
+    const count = total.toLocaleString();
+    exportCounter.style.minWidth = count.length + 'ch';
+    bar.replaceChildren(L('text0392'), exportCounter, ' / ' + count + L('text0393'));
+  }
+  exportCounter.textContent = written.toLocaleString();
+}
+api.onExportProgress(showExportProgress);
 
 const discoverButton = document.createElement('button');
 discoverButton.id = 'discover-tools';
@@ -1702,6 +1890,7 @@ document.addEventListener('keydown', (event) => {
 api.onExternalFiles((result) => {
   if (result.cleared) {
     selectedPids = [];
+    processNames = {};
     window.resetProcessOptions?.();
     rules = [];
     appliedRules = [];
@@ -1994,21 +2183,75 @@ window.addEventListener('resize', () => closeRuleMenu());
 (() => {
   const panels = document.querySelector('.panels');
   let saveTimer;
+  const nodes = ['all', 'hit'].map((name) => $(name + '-panel'));
   // 每次快捷键立即切换布局，只有写入偏好设置需要合并。不能等待上次动画或保存请求完成。
   function animateSwap() {
     queryAutoSwitch = false;
     const layout = displayOptions.layout;
-    if (layout === 'split' || layout === 'stacked') {
+    const split = layout === 'split' || layout === 'stacked';
+    const motion = ux.enabled && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // 中途反向时从当前画面接续，布局立即生效，不排队等待动画。
+    const previous = motion
+      ? nodes.map((node) => {
+          const style = getComputedStyle(node);
+          return {
+            rect: node.getBoundingClientRect(),
+            transform: style.transform,
+            opacity: style.opacity,
+          };
+        })
+      : [];
+    endPanelSwap();
+    if (split) {
       panels.classList.toggle('panes-reversed');
       window.updateSplitLayout?.();
     } else {
       ++displayGeneration;
-      applyDisplay({ ...displayOptions, layout: layout === 'all' ? 'hit' : 'all' });
+      applyDisplay({ ...displayOptions, layout: layout === 'all' ? 'hit' : 'all' }, true);
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => api.display(displayOptions).catch((e) => notice(e.message)), 80);
     }
     panels.getAnimations().forEach((a) => a.cancel());
     window.dispatchEvent(new Event('resize'));
+    if (!motion) return;
+    panels.classList.add('panel-swap-running');
+    if (!split) $(layout + '-panel').classList.add('swap-out');
+    const next = nodes.map((node) => node.getBoundingClientRect());
+    const animations = [];
+    nodes.forEach((node, i) => {
+      const old = previous[i],
+        box = next[i];
+      if (!box.width || !box.height) return;
+      const leaving = node.classList.contains('swap-out');
+      let start = old.rect.width
+        ? { transform: old.transform, opacity: old.opacity }
+        : { transform: 'translateY(8%) scale(1.015)', opacity: 0.18 };
+      if (split) {
+        const dx = old.rect.left - box.left,
+          dy = old.rect.top - box.top;
+        start = {
+          transform: `translate(${dx}px,${dy}px) scale(${old.rect.width / box.width},${old.rect.height / box.height})`,
+        };
+      }
+      const finish = leaving
+        ? { transform: 'translateY(12px) scale(.96)', opacity: 0.3 }
+        : { transform: 'none', opacity: 1 };
+      const animation = ux.play(node, [start, finish], {
+        duration: split ? 320 : 270,
+        easing: 'cubic-bezier(.2,.78,.2,1)',
+      });
+      if (animation) animations.push(animation);
+    });
+    const cleanup = () => {
+      animations.forEach((animation) => animation.cancel());
+      panels.classList.remove('panel-swap-running');
+      nodes.forEach((node) => node.classList.remove('swap-out'));
+      endPanelSwap = () => {};
+    };
+    endPanelSwap = cleanup;
+    Promise.allSettled(animations.map((a) => a.finished)).then(() => {
+      if (endPanelSwap === cleanup) cleanup();
+    });
   }
   for (const name of ['all', 'hit']) {
     const button = document.createElement('button');

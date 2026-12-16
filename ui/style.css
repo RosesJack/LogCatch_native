@@ -1516,7 +1516,7 @@ body[data-theme='midnight'] main {
 .page-find label {
   white-space: nowrap;
 }
-.page-find span {
+.page-find > span {
   font-size: 0.769231rem;
   color: #9ab0c5;
 }
@@ -2161,7 +2161,8 @@ body.reading-focus .statusbar {
   display: none !important;
 }
 body.reading-focus main {
-  padding: 5px;
+  /* 保持阅读区左右边界，工具栏收起时不触发日志重新换行。 */
+  padding: 5px 8px 6px;
   gap: 0;
 }
 body.reading-focus #reading-focus {
@@ -2223,7 +2224,8 @@ body .page-find :is(input, button, select) {
   color: var(--ui-ink);
   border-color: var(--ui-border);
 }
-body .page-find span {
+/* 状态文字使用次要色，匹配图标继承所在按钮的选中色。 */
+body .page-find > span {
   color: var(--ui-muted);
 }
 .page-find,
@@ -2782,12 +2784,6 @@ body[data-theme='light'] .panel-head .panel-reading-wrap {
   margin: 0;
   width: 7px;
   height: 7px;
-}
-body.file-mode:not(.show-device) .top-controls .connection {
-  display: flex;
-}
-body.file-mode:not(.show-device) .top-controls .connection > :not(#clear) {
-  display: none;
 }
 
 header .header-icon,
@@ -3451,6 +3447,12 @@ body[data-layout='stacked'] .bridge {
 }
 body.file-mode:not(.show-device) .top-controls .connection {
   display: none;
+}
+
+/* 退出动画结束后恢复文件模式的隐藏规则。 */
+body.file-mode:not(.show-device) .top-controls .connection.device-closing {
+  display: flex;
+  pointer-events: none;
 }
 
 /* One toolbar row: application actions follow search actions. */
@@ -4281,7 +4283,28 @@ body .panels {
 }
 body .panels.panel-swap-running {
   overflow: hidden;
+}
+/* 旧面板只负责退场。新面板立即接收点击，分屏按左上角计算位移。 */
+body .panels.panel-swap-running > .panel {
+  z-index: 2;
+}
+body .panels.panel-swap-running > .panel.swap-out {
+  display: flex !important;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   pointer-events: none;
+}
+body:is([data-layout='split'], [data-layout='stacked']) .panel-swap-running > .panel {
+  transform-origin: top left;
+}
+#notice .export-counter {
+  display: inline-block;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+body .panels.panel-swap-running .swap-out * {
+  pointer-events: none !important;
 }
 body .panel-head .switch-log-view {
   width: 26px;
@@ -4405,9 +4428,7 @@ body .rule-text.rule-editing {
   cursor: text;
   white-space: pre-wrap;
 }
-body.file-mode:not(.show-device) .process-search {
-  display: none;
-}
+
 body .process-search {
   display: inline-flex;
   flex: 0 0 120px;
@@ -4832,6 +4853,14 @@ body > .selection-color-menu {
   text-align: left;
 }
 /* 全项目查找沿用当前主题，用轻量转圈提示后台定位，不缩放工具按钮。 */
+/* 固定状态栏占位，查找进度和结果不改变输入框及导航按钮的位置。 */
+.page-find > [id$='-find-count'] {
+  flex: 0 0 17em;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .page-find .find-busy::before {
   content: '';
   display: inline-block;
@@ -4911,21 +4940,43 @@ body .chip .rule-text {
   cursor: default;
   caret-color: transparent;
 }
-/* 窗口查找的提交按钮与顶栏共用放大镜，仅文字色响应悬停和焦点。 */
-body .page-find .page-find-search {
-  display: inline-grid;
-  place-items: center;
-  min-width: 28px;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: var(--ui-muted);
-  transform: none !important;
+/* 查找框占满导航按钮之前的剩余空间，窄分屏时优先让结果提示换行。 */
+body .page-find .find-field {
+  display: flex;
+  align-items: center;
+  flex: 1 1 230px;
+  min-width: min(218px, 100%);
+  height: 32px;
+  padding: 0 3px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-input);
 }
-body .page-find .page-find-search:is(:hover, :focus-visible, :active) {
+body .page-find .find-field:focus-within {
+  border-color: var(--ui-accent);
+}
+body .page-find .find-field > :is(input, button) {
+  min-width: 0;
+  padding: 0 5px !important;
+  border: 0 !important;
+  outline: none;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+body .page-find .find-clear {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  height: 28px;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+/* 两处提示文字跟随界面字号，空内容时也保留清空按钮。 */
+#keyword::placeholder,
+.page-find .find-field > input::placeholder {
+  font-size: var(--ui-font-size, 13px);
+}
+body .page-find .find-clear:is(:hover, :focus-visible, :active) {
   color: var(--ui-accent);
 }
 
@@ -5062,15 +5113,25 @@ body .chip .rule-text:not(.rule-editing) {
 body #rule-context-menu {
   min-width: 180px;
 }
-body[data-theme] .panel-head :is(#all-find-next, #hit-find-next, #all-find-prev, #hit-find-prev) {
-  min-width: 34px !important;
-  width: 34px !important;
-  height: 30px !important;
-  font-size: 19px !important;
+body .page-find .find-action {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 36px;
+  min-width: 36px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
-body .page-find button:is([id$='-next'], [id$='-prev']) svg {
+body .page-find .find-action:is(:hover, :focus-visible) {
+  background: var(--ui-raised);
+  color: var(--ui-accent);
+}
+body .page-find .find-action svg {
   width: 21px;
   height: 21px;
+  pointer-events: none;
 }
 body
   .panel-head
@@ -5167,4 +5228,288 @@ body .panel-head .header-pagination button > svg {
   flex: none;
   width: 17px;
   height: 17px;
+}
+/* 非换行模式下所有行共享当前渲染区最长行的宽度，避免短行滚出固定行号。 */
+body:not(.wrap-logs) .log-body:not(:has(.empty)) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  justify-items: stretch;
+}
+body .log-body .log-row .line-no {
+  position: sticky !important;
+  left: 0;
+  z-index: 3;
+  white-space: nowrap !important;
+  overflow-wrap: normal;
+  word-break: keep-all;
+  width: max(63px, 11ch);
+  min-width: max(63px, 11ch);
+  flex: none;
+  background: var(--log-background) !important;
+}
+body .favorite-card > .favorite-tags {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.7;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+body .favorite-card > .favorite-tags.expanded {
+  display: block;
+}
+body .favorite-card > .favorite-tags span {
+  display: inline;
+  background: none !important;
+  padding: 0 !important;
+  margin-right: 8px;
+  font-weight: 500;
+  border: none;
+}
+.favorite-tags b {
+  background: var(--ui-raised);
+  color: var(--ui-accent);
+  font-size: 0.85em;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-right: 5px;
+}
+.favorite-more {
+  align-self: flex-start;
+  color: var(--ui-accent) !important;
+  border: none !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+body .favorite-card .favorite-item-description:read-only {
+  padding-left: 0 !important;
+  text-align: left;
+}
+/* 时间段和按大小分卷导出 */
+#export-settings {
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  width: min(420px, 94vw);
+  padding: 20px;
+}
+#export-settings::backdrop {
+  background: #0006;
+}
+#export-settings form {
+  display: grid;
+  gap: 14px;
+}
+#export-settings label:not([hidden]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+#export-settings label[hidden] {
+  display: none !important;
+}
+#export-settings :is(input, select) {
+  width: 230px;
+  color-scheme: inherit;
+}
+#export-settings form > div {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+#preferences-dialog #cache-location {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 短距离入场，收起更快。只作用于交互控件，不给虚拟日志行或滚动中重建的标注气泡绑定动画。 */
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.motion-off) {
+    --pop-ease: cubic-bezier(0.18, 0.78, 0.24, 1);
+    --pop-in: 160ms;
+    --pop-out: 105ms;
+  }
+  body:not(.motion-off) :is(.compact-menu, .process-popup, .copy-menu) {
+    transform-origin: top center;
+  }
+  body:not(.motion-off)
+    :is(
+      .search-history-menu,
+      .annotation-tools,
+      .selection-color-menu,
+      .shortcut-overlay,
+      .cache-confirm-overlay,
+      .project-cache-overlay,
+      dialog
+    ) {
+    --enter-y: -5px;
+    transition:
+      opacity var(--pop-in) ease,
+      translate var(--pop-in) var(--pop-ease),
+      scale var(--pop-in) var(--pop-ease),
+      display var(--pop-in) allow-discrete,
+      overlay var(--pop-in) allow-discrete;
+  }
+  body:not(.motion-off) .submenu-popup {
+    --enter-y: 0px;
+    --enter-x: -5px;
+  }
+  body:not(.motion-off) :is(.shortcut-overlay, .cache-confirm-overlay, .project-cache-overlay) {
+    --enter-y: 0px;
+    --enter-scale: 1;
+  }
+  body:not(.motion-off) dialog {
+    --enter-y: 8px;
+    --pop-in: 200ms;
+  }
+  body:not(.motion-off)
+    :is(
+      .search-history-menu,
+      .annotation-tools,
+      .selection-color-menu,
+      .shortcut-overlay,
+      .cache-confirm-overlay,
+      .project-cache-overlay
+    )[hidden],
+  body:not(.motion-off) dialog:not([open]) {
+    opacity: 0;
+    translate: var(--enter-x, 0px) var(--enter-y);
+    scale: var(--enter-scale, 0.985);
+    pointer-events: none;
+    transition-duration: var(--pop-out);
+  }
+  @starting-style {
+    body:not(.motion-off)
+      :is(
+        .search-history-menu,
+        .annotation-tools,
+        .selection-color-menu,
+        .shortcut-overlay,
+        .cache-confirm-overlay,
+        .project-cache-overlay
+      ):not([hidden]),
+    body:not(.motion-off) dialog[open] {
+      opacity: 0;
+      translate: var(--enter-x, 0px) var(--enter-y);
+      scale: var(--enter-scale, 0.985);
+    }
+  }
+  body:not(.motion-off) :is(.shortcut-dialog, .project-cache-dialog, .cache-confirm) {
+    animation: sheet-in 205ms var(--pop-ease);
+  }
+  body:not(.motion-off) .history-dropdown[open] .history-bar {
+    animation: list-in var(--pop-in) var(--pop-ease);
+  }
+  /* 右侧标注栏保持内容宽度，随面板腾出的空间平滑滑入。 */
+  body:not(.motion-off) .reading-grid {
+    overflow: clip;
+  }
+  body:not(.motion-off) #annotation-sidebar {
+    transition:
+      margin-right 225ms var(--pop-ease),
+      opacity 165ms ease,
+      display 225ms allow-discrete;
+  }
+  body:not(.motion-off) #annotation-sidebar[hidden] {
+    margin-right: calc(-1 * min(270px, 32vw) - 12px);
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: 175ms;
+  }
+  @starting-style {
+    body:not(.motion-off) #annotation-sidebar:not([hidden]) {
+      margin-right: calc(-1 * min(270px, 32vw) - 12px);
+      opacity: 0;
+    }
+  }
+  body:not(.motion-off) :is(.process-popup, .submenu-popup) button::before {
+    transition:
+      color 100ms ease,
+      scale 140ms var(--pop-ease);
+  }
+  body:not(.motion-off)
+    :is(.process-popup, .submenu-popup)
+    button:is([aria-selected='false'], [aria-checked='false'])::before {
+    scale: 0.75;
+  }
+  body:not(.motion-off) .process-arrow svg {
+    transition: rotate 150ms var(--pop-ease);
+  }
+  body:not(.motion-off) #process-search[aria-expanded='true'] + .process-arrow svg {
+    rotate: 180deg;
+  }
+  body:not(.motion-off) .note-sidebar-card {
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease;
+  }
+  @supports (appearance: base-select) {
+    body:not(.motion-off) select::picker(select) {
+      opacity: 0;
+      translate: 0 -4px;
+      scale: 0.99;
+      transform-origin: top center;
+      transition:
+        opacity 110ms ease,
+        translate 125ms var(--pop-ease),
+        scale 125ms var(--pop-ease),
+        display 125ms allow-discrete,
+        overlay 125ms allow-discrete;
+    }
+    body:not(.motion-off) select:open::picker(select) {
+      opacity: 1;
+      translate: 0 0;
+      scale: 1;
+      transition-duration: 155ms;
+    }
+    @starting-style {
+      body:not(.motion-off) select:open::picker(select) {
+        opacity: 0;
+        translate: 0 -4px;
+        scale: 0.99;
+      }
+    }
+    body:not(.motion-off) select::picker-icon {
+      transition: rotate 155ms var(--pop-ease);
+    }
+    body:not(.motion-off) select:open::picker-icon {
+      rotate: 180deg;
+    }
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0.15;
+    translate: 0 9px;
+    scale: 0.98;
+  }
+}
+@keyframes list-in {
+  from {
+    opacity: 0.15;
+    translate: 0 -4px;
+  }
+}
+/* 旧版运行库的下拉列表与原生主题保持一致，长设备名不撑开窗口。 */
+body .select-popup {
+  max-width: min(460px, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 3200;
+}
+body .select-popup button {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body .select-popup button[aria-selected='true'] {
+  color: var(--ui-accent);
+  font-weight: 700;
+}
+body .select-popup button.highlight {
+  background: var(--ui-raised);
 }

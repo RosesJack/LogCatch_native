@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.15-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.16-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -43,6 +43,7 @@ async function open(args) {
     windowsHide: true,
     env: {
       ...process.env,
+      LOGCATCH_STARTUP_TRACE: '1',
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
     },
   });
@@ -135,6 +136,26 @@ async function run() {
   await open(files);
   await p.waitForFunction(() => views.all.data?.count === 700);
   assert.equal((await p.evaluate(() => api.stats())).files.length, 350);
+  // 连续反向展开时，旧退出动画不得隐藏新菜单或导致控件无法操作。
+  if (await p.evaluate(() => !!window.openSelectPopup)) {
+    const original = await p.inputValue('#mode');
+    await p.click('#mode');
+    await p.waitForSelector('#select-popup [aria-selected=true]');
+    await p.keyboard.press('Escape');
+    await p.click('#mode');
+    await p.click('#select-popup [aria-selected=false]');
+    assert.notEqual(await p.inputValue('#mode'), original);
+    await p.click('#mode');
+    await p.keyboard.press(original === 'any' ? 'Home' : 'End');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.inputValue('#mode'), original);
+  }
+  await p.evaluate(() => {
+    for (let i = 0; i < 3; i++) $('note-sidebar-toggle-all').click();
+  });
+  await p.waitForSelector('#annotation-sidebar');
+  await p.click('#note-sidebar-toggle-all');
+  await p.waitForSelector('#annotation-sidebar', { state: 'hidden' });
   await p.evaluate(() => {
     $('all-body').scrollTop = $('all-body').scrollHeight;
   });
@@ -159,8 +180,69 @@ async function run() {
       );
       if (displayOptions.layout !== (i % 2 ? 'all' : 'hit')) throw Error('Dropped switch ' + i);
     }
+    if (
+      !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      !$('all-panel').getAnimations().length
+    )
+      throw Error('Missing switch animation');
+  });
+  await p.waitForFunction(() => !document.querySelector('.panel-swap-running,.swap-out'));
+  // 进度跨越千位时，固定文案和数字节点都不应替换或重新入场。
+  await p.evaluate(() => {
+    exporting = true;
+    showExportProgress({ written: 1, total: 100000 });
+    const bar = $('notice'),
+      prefix = bar.firstChild,
+      counter = bar.querySelector('.export-counter');
+    const width = counter.offsetWidth;
+    for (const written of [99, 1000, 99000, 100000]) {
+      showExportProgress({ written, total: 100000 });
+      if (
+        bar.firstChild !== prefix ||
+        counter.textContent !== written.toLocaleString() ||
+        counter.offsetWidth !== width ||
+        bar.getAnimations().length
+      )
+        throw Error('Unstable export progress');
+    }
+    exporting = false;
+    exportCounter = null;
+    notice('Done', false);
+  });
+  assert.match(await p.innerText('#metrics'), /350/);
+  // 使用真实选区，确保按钮获得焦点前已经取到日志文字。
+  await p.evaluate(() => {
+    const range = document.createRange();
+    const node = $('all-body').querySelector('.log-text').lastChild;
+    range.setStart(node, 0);
+    range.setEnd(node, 5);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
   });
   await p.click('#all-find-toggle');
+  assert.equal(await p.inputValue('#all-find-query'), '12-12');
+  await p.click('#all-find-clear');
+  assert.equal(await p.inputValue('#all-find-query'), '');
+  assert.equal(await p.isVisible('#all-find-clear'), true);
+  await p.locator('#all-find').screenshot({ path: 'build/find-empty.png' });
+  assert.equal(await p.evaluate(() => document.activeElement.id), 'all-find-query');
+  await p.evaluate(() => {
+    const group = $('all-find').querySelector('.find-field');
+    const hintSize = (node) => getComputedStyle(node, '::placeholder').fontSize;
+    if (hintSize($('keyword')) !== hintSize($('all-find-query'))) throw Error('Search hint size');
+    const controls = [...group.querySelectorAll('.icon-check input')];
+    if (
+      controls[0].id !== 'all-find-case' ||
+      controls[1].id !== 'all-find-regex' ||
+      controls[2].id !== 'all-find-word'
+    )
+      throw Error('Find option order');
+    if (group.querySelectorAll('.icon-check').length !== 4 || $('all-find-search'))
+      throw Error('Find controls');
+    const gap =
+      $('all-find-prev').getBoundingClientRect().left - group.getBoundingClientRect().right;
+    if (Math.abs(gap - 5) > 1) throw Error('Find spacing ' + gap);
+  });
   await p.evaluate(() => {
     const theme = document.querySelector('[data-target="theme-toggle"]');
     if (
@@ -168,6 +250,24 @@ async function run() {
       $('project-new').nextElementSibling.id !== 'project-cache-manager'
     )
       throw Error('Project menu order');
+    // 检查实际绘制的 SVG，防止内部 span 的颜色覆盖选中态。
+    for (const panel of ['all', 'hit']) {
+      for (const input of $(panel + '-find').querySelectorAll('.icon-check input')) {
+        const icon = input.closest('label').querySelector('svg');
+        const before = getComputedStyle(icon).color;
+        input.click();
+        if (
+          getComputedStyle(icon).color === before ||
+          parseFloat(getComputedStyle(icon).strokeWidth) < 2
+        )
+          throw Error('Unchanged find icon ' + input.id);
+        input.click();
+      }
+    }
+    for (const button of $('all-find').querySelectorAll('.find-action')) {
+      if (button.offsetWidth < 36 || button.offsetHeight < 32)
+        throw Error('Small target ' + button.id);
+    }
     const label = $('all-find-case').closest('label');
     const old = getComputedStyle(label).color;
     $('all-find-case').click();
@@ -176,14 +276,62 @@ async function run() {
       throw Error('Find toggle ' + s.cssText + ' ' + old + ' ' + s.color);
     $('all-find-case').click();
   });
-  await p.fill('#all-find-query', 'needle349');
+  await p.fill('#all-find-query', 'needle');
   await p.press('#all-find-query', 'Enter');
+  await p.waitForSelector('#all-body .find-current');
+  const rowId = () =>
+    document.querySelector('#all-body .find-current')?.closest('.log-row').dataset.id;
+  const firstId = await p.evaluate(rowId);
+  await p.press('#all-find-query', 'Enter');
+  await p.waitForFunction(
+    (id) =>
+      Number(document.querySelector('#all-body .find-current')?.closest('.log-row').dataset.id) >
+      Number(id),
+    firstId,
+  );
+  await p.press('#all-find-query', 'Shift+Enter');
+  await p.waitForFunction(
+    (id) =>
+      document.querySelector('#all-body .find-current')?.closest('.log-row').dataset.id === id,
+    firstId,
+  );
+  await p.fill('#all-find-query', 'needle349');
+  // 人为延迟一次查找，确认等待和完成时的输入框宽度相同。
+  const findWidth = () => p.locator('#all-find-query').evaluate((el) => el.offsetWidth);
+  const initialWidth = await findWidth();
+  await p.evaluate(() => {
+    const find = api['find-global'];
+    api['find-global'] = async (args) => {
+      api['find-global'] = find;
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      return find(args);
+    };
+  });
+  await p.press('#all-find-query', 'Enter');
+  await p.waitForSelector('#all-find-count.find-busy');
+  assert.equal(await findWidth(), initialWidth);
   await p.waitForFunction(
     () =>
       $('all-find-count').textContent.includes('已定位') &&
       views.all.data.rows.some((r) => r.text.endsWith('needle349')),
   );
+  assert.equal(await findWidth(), initialWidth);
   await p.click('#all-find-close');
+  assert.equal(await p.inputValue('#all-find-query'), '');
+  await p.evaluate(() => {
+    $('all-export-all').click();
+  });
+  await p.selectOption('#export-settings select[name=period]', 'range');
+  await p.selectOption('#export-settings select[name=mode]', 'many');
+  assert.equal(await p.inputValue('#export-settings input[name=mb]'), '100');
+  assert.equal(await p.isVisible('#export-settings input[name=start]'), true);
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('#export-settings', { state: 'detached' });
+  // 检查实际原生菜单命令，不读取或替换测试机器上的剪贴板。
+  await p.click('#keyword', { button: 'right' });
+  await p.waitForTimeout(200);
+  assert.ok(fs.readFileSync(path.join(profile, 'startup.log'), 'utf8').includes('paste-menu'));
+  await p.keyboard.press('Escape');
   await p.fill('#keyword', 'error');
   await p.press('#keyword', 'Enter');
   await p.waitForFunction(
@@ -191,6 +339,20 @@ async function run() {
   );
   assert.ok((await p.locator('#hit-body mark').count()) > 0);
   await p.evaluate(() => changeDisplay({ ...displayOptions, layout: 'split' }));
+  for (const layout of ['stacked', 'split']) {
+    await p.evaluate((layout) => {
+      applyDisplay({ ...displayOptions, layout });
+      $('all-switch-view').click();
+      if (
+        !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+        !$('hit-panel').getAnimations().length
+      )
+        throw Error('Missing split animation');
+    }, layout);
+    await p.waitForTimeout(80);
+    await p.evaluate(() => $('hit-switch-view').click());
+    await p.waitForFunction(() => !document.querySelector('.panel-swap-running,.panes-reversed'));
+  }
   await p.waitForTimeout(400);
   await p.screenshot({ path: 'build/native.png' });
   for (const name of ['all', 'hit']) {
@@ -235,11 +397,26 @@ async function run() {
     const row = views.hit.data.rows[0];
     await api.annotations({ key: row.noteKey, text: '追踪连接错误', row });
     const styles = await api['annotation-style']();
-    if (styles[row.noteKey].dotColor !== '#ff0000') throw Error('Wrong default annotation style');
+    for (const key of ['dotColor', 'lineColor', 'bubbleBorderColor', 'textColor'])
+      if (styles[row.noteKey][key] !== '#ff0000')
+        throw Error('Wrong default annotation style ' + key);
     await api['annotation-style']({
       key: row.noteKey,
-      value: { ...styles[row.noteKey], dotColor: '#123456' },
+      value: {
+        ...styles[row.noteKey],
+        dotColor: '#123456',
+        textColor: '#be1234',
+        lineColor: '#123abc',
+        bubbleBorderColor: '#654321',
+      },
     });
+    const next = views.hit.data.rows[1];
+    await api.annotations({ key: next.noteKey, text: '样式继承', row: next });
+    const updated = await api['annotation-style']();
+    for (const field of ['dotColor', 'lineColor', 'bubbleBorderColor', 'textColor'])
+      if (updated[next.noteKey][field] !== updated[row.noteKey][field])
+        throw Error('Style not inherited ' + field);
+    await api.annotations({ key: next.noteKey, text: '' });
     if ((await api['annotation-jump']({ key: row.noteKey })).row.id !== row.id)
       throw Error('Jump failed');
     await api.favorites({ type: 'save', name: '组合', description: '网络', rules, mode: 'any' });
@@ -275,6 +452,18 @@ async function run() {
     renderRules();
     await apply(true);
   });
+  await p.evaluate(() => {
+    $('favorites-toggle').click();
+  });
+  await p.waitForSelector('.favorite-tags');
+  await p.evaluate(() => {
+    favoriteItems[0].rules[0].text = 'keyword'.repeat(120);
+    renderFavorites();
+  });
+  await p.click('.favorite-more');
+  assert.equal(await p.locator('.favorite-tags.expanded').count(), 1);
+  await p.click('.favorite-more');
+  await p.evaluate(() => $('favorites-toggle').click());
   await mockDevice();
   await p.click('#process-search');
   const processRow = (pid) => p.locator('#process-options [data-pid="' + pid + '"]');
@@ -315,6 +504,19 @@ async function run() {
   assert.equal(await warning.isVisible(), false);
   await p.keyboard.press('Escape');
   assert.deepEqual(await p.evaluate(() => selectedPids), ['1359', '1357']);
+  // 同名重启后即使旧 PID 被其他进程复用，也只能跟随原进程名。
+  await p.evaluate(async () => {
+    api.processes = async () => [
+      { name: 'Worker9', pid: '2359' },
+      { name: 'Other', pid: '1359' },
+      { name: 'Worker7', pid: '1357' },
+    ];
+    await window.refreshProcessIds();
+  });
+  assert.deepEqual(await p.evaluate(() => selectedPids), ['2359', '1357']);
+  const alternate = path.join(root, 'alternate');
+  assert.equal(await p.evaluate((path) => api['cache-location']({ path }), alternate), alternate);
+  await p.evaluate(() => api['cache-location']({ path: '' }));
   await close();
   // 在测试项目中复现重启前已经耗尽一轮采集时间的情形，不触碰用户的实际项目。
   const metaPath = path.join(profile, 'projects', project.id, 'project.json');
@@ -322,7 +524,8 @@ async function run() {
   fs.writeFileSync(metaPath, JSON.stringify({ ...saved, captureElapsed: 7200000 }));
   await open([]);
   await p.waitForFunction(() => views.all.data?.count === 700 && views.hit.data?.count === 117);
-  assert.deepEqual(await p.evaluate(() => selectedPids), ['1359', '1357']);
+  assert.deepEqual(await p.evaluate(() => selectedPids), ['2359', '1357']);
+  assert.equal(await p.evaluate(() => processNames['2359']), 'Worker9');
   assert.equal(
     (await p.evaluate(() => api['project-caches']())).find((x) => x.current).id,
     project.id,
@@ -381,6 +584,16 @@ async function run() {
   assert.equal(await p.evaluate(() => views.all.data.count), 700);
   assert.equal(await p.evaluate(() => window.manualSearch), true);
   await p.screenshot({ path: 'build/native-en.png' });
+  // 连点反向，最后一次点击决定设备栏的可见性。
+  await p.evaluate(() => {
+    const toggle = $('device-toggle');
+    if (document.body.classList.contains('show-device')) toggle.click();
+    toggle.click();
+    toggle.click();
+  });
+  await p.waitForSelector('.connection', { state: 'hidden', timeout: 3000 });
+  await p.click('#device-toggle');
+  await p.waitForSelector('.connection', { state: 'visible', timeout: 3000 });
   await p.evaluate(() => api.preferences({ manualSearch: false }));
   if (useTool) {
     await p.evaluate(async () => {
@@ -458,8 +671,37 @@ async function run() {
     await p.evaluate(() => api.stop());
     assert.equal(await p.evaluate(async () => (await api.stats()).running), false);
   }
+  // 工具栏滑动中反向操作，最终状态以最后一次点击为准。
+  await p.evaluate(async () => {
+    const toggle = $('reading-focus'),
+      grid = document.querySelector('.reading-grid');
+    const top = grid.getBoundingClientRect().top;
+    toggle.click();
+    await new Promise((resolve) => setTimeout(resolve, 65));
+    const mid = grid.getBoundingClientRect().top;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !(mid < top && mid > 0))
+      throw Error('Toolbar did not slide ' + [top, mid]);
+    toggle.click();
+    toggle.click();
+  });
+  await p.waitForFunction(() => document.body.classList.contains('reading-focus'));
+  await p.keyboard.press('Control+Shift+h');
+  await p.waitForFunction(
+    () =>
+      !document.body.classList.contains('reading-focus') &&
+      !document.querySelector('.top-controls').getAnimations().length,
+  );
   await p.evaluate(() => $('fullscreen').click());
   await p.waitForFunction(() => document.body.classList.contains('focus-mode'));
+  await p.waitForFunction(() => !document.querySelector('main').getAnimations().length);
+  await p.click('#reading-focus');
+  await p.waitForFunction(() => document.body.classList.contains('reading-focus'));
+  await p.click('#reading-focus');
+  await p.waitForFunction(
+    () =>
+      !document.querySelector('.top-controls').getAnimations().length &&
+      !document.body.classList.contains('reading-focus'),
+  );
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => !document.body.classList.contains('focus-mode'));
   assert.equal(fs.readFileSync(files[0], 'utf8').includes('needle0'), true);
@@ -490,6 +732,49 @@ async function run() {
   await checkRecovery(/project cache/);
   assert.deepEqual(fs.readFileSync(logPath), damaged);
   console.log('Storage limit and unreadable cache recovery passed');
+  await close();
+  // 通过实际的滚动容器快速连续跳到远处，验证最后一次位置不依赖后续滚轮事件。
+  const large = path.join(root, 'wide.log');
+  fs.writeFileSync(large, 'long ' + 'w'.repeat(3000) + '\n' + 'short line\n'.repeat(99999));
+  await open([large]);
+  await p.waitForFunction(() => views.all.data?.count === 100000);
+  await p.evaluate(() => {
+    applyDisplay({ ...displayOptions, wrap: false });
+    const body = $('all-body');
+    body.scrollTop = 0;
+  });
+  await p.waitForFunction(() => visibleLogs('all')[0]?.id === 1);
+  await p.evaluate(() => {
+    const body = $('all-body');
+    body.scrollLeft = body.scrollWidth;
+    if (body.scrollLeft < 1000) throw Error('Horizontal range');
+    const gutter = body.querySelectorAll('.line-no')[1];
+    if (Math.abs(gutter.getBoundingClientRect().left - body.getBoundingClientRect().left) > 12)
+      throw Error('Gutter not pinned');
+  });
+  await p.evaluate(async () => {
+    const body = $('all-body');
+    for (const fraction of [0.7, 0.08, 0.9, 0.5, 0.99, 0.15, 1]) {
+      body.scrollTop = body.scrollHeight * fraction;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await p.waitForFunction(
+    () => visibleLogs('all').at(-1)?.id === 100000 && $('all-body').scrollLeft === 0,
+  );
+  await p.evaluate(() => {
+    applyDisplay({ ...displayOptions, wrap: true });
+    $('all-body').scrollTop = 0;
+  });
+  await p.waitForFunction(() => visibleLogs('all')[0]?.id === 1);
+  assert.equal(
+    await p
+      .locator('#all-body .line-no')
+      .first()
+      .evaluate((n) => getComputedStyle(n).whiteSpace),
+    'nowrap',
+  );
+  console.log('100k row rapid seeking, horizontal clamping and sticky numbers passed');
   assert.deepEqual(errors, []);
   console.log(
     'Project restore, English UI, theme, preferences, 3 clear/start/stop cycles, fullscreen and source preservation passed',

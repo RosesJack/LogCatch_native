@@ -85,7 +85,8 @@
         if (node.tagName === 'SELECT') {
           node.focus();
           try {
-            node.showPicker();
+            if (window.openSelectPopup) window.openSelectPopup(node);
+            else node.showPicker();
           } catch {}
         } else node.click();
       },

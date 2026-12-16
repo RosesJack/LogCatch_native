@@ -386,9 +386,13 @@
       advance && state.current && state.caretVersion === carets[name]?.version
         ? { id: state.current.id, offset: direction > 0 ? state.current.end : state.current.start }
         : carets[name] || { id: Number(visible?.dataset.id || 0), offset: 0 };
-    $(name + '-find-count').textContent = L('text0515');
     body.setAttribute('aria-busy', 'true');
-    $(name + '-find-count').classList.add('find-busy');
+    // 保留上一条结果直到慢查询确实需要显示进度，避免连续 Enter 时状态来回闪动。
+    const loading = setTimeout(() => {
+      if (token !== state.token) return;
+      $(name + '-find-count').textContent = L('text0515');
+      $(name + '-find-count').classList.add('find-busy');
+    }, 180);
     state.caretVersion = carets[name]?.version;
     try {
       const result = await api['find-global']({
@@ -452,6 +456,7 @@
     } catch (error) {
       if (token === state.token) $(name + '-find-count').textContent = error.message;
     } finally {
+      clearTimeout(loading);
       if (token === state.token) {
         body.removeAttribute('aria-busy');
         $(name + '-find-count').classList.remove('find-busy');
@@ -495,12 +500,6 @@
     $(name + '-panel')
       .querySelector('.column-head')
       .before(bar);
-    const searchButton = document.createElement('button');
-    searchButton.id = name + '-find-search';
-    searchButton.type = 'button';
-    searchButton.className = 'page-find-search';
-    searchButton.onclick = () => runFind(name);
-    $(name + '-find-query').after(searchButton);
     const button = document.createElement('button');
     button.className = 'find-toggle';
     button.id = name + '-find-toggle';
@@ -508,45 +507,55 @@
     $(name + '-panel')
       .querySelector('.panel-head>div')
       .append(button);
+    const field = $(name + '-find-query');
+    let pendingSelection = '';
+    const selected = () => (selectedLogBody() === $(name + '-body') ? selectionText() : '');
+    button.onpointerdown = () => {
+      pendingSelection = selected();
+    };
     button.onclick = () => {
-      if (bar.hidden) {
-        ux.open(bar);
-        $(name + '-find-query').focus();
-      } else {
-        release(name);
-        ux.close(bar);
-        lastFetchKey = '';
-        scheduleRefresh();
+      if (!bar.hidden && !bar.dataset.uxClosing) {
+        $(name + '-find-close').click();
+        return;
       }
+      field.value = pendingSelection || selected();
+      pendingSelection = '';
+      ux.open(bar);
+      field.focus();
+      field.select();
     };
     $(name + '-find-close').onclick = () => {
+      pendingSelection = '';
+      field.value = '';
       release(name);
       ux.close(bar);
       lastFetchKey = '';
       scheduleRefresh();
     };
     $(name + '-find-query').title = L('findAcrossPagesHint');
-    // 编辑仅取消旧任务并清除过期结果，Enter/放大镜等明确动作才提交查找。
+    // 清空、编辑与切换匹配方式只取消旧任务，按回车或方向按钮才开始查找。
     const invalidateFind = () => {
       release(name);
       if ($(name + '-find-query').value) $(name + '-find-count').textContent = L('findReady');
       $(name + '-find-count').title = L('findAcrossPagesHint');
     };
     $(name + '-find-query').oninput = invalidateFind;
-    $(name + '-find-query').onkeydown = (event) => {
-      if (event.key === 'Enter' && !event.isComposing) {
+    // 首次查找也要保留方向，键盘和按钮共用同一套定位逻辑。
+    const step = (direction) =>
+      state.matches?.length ? moveFind(name, direction) : runFind(name, direction);
+    field.onkeydown = (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Enter') {
         event.preventDefault();
-        if (state.matches?.length) moveFind(name, event.shiftKey ? -1 : 1);
-        else runFind(name);
+        event.stopPropagation();
+        step(event.shiftKey ? -1 : 1);
       }
       if (event.key === 'Escape') $(name + '-find-close').click();
     };
     for (const suffix of ['regex', 'case', 'scope'])
       $(name + '-find-' + suffix).onchange = invalidateFind;
-    $(name + '-find-next').onclick = () =>
-      state.matches?.length ? moveFind(name, 1) : runFind(name);
-    $(name + '-find-prev').onclick = () =>
-      state.matches?.length ? moveFind(name, -1) : runFind(name, -1);
+    $(name + '-find-next').onclick = () => step(1);
+    $(name + '-find-prev').onclick = () => step(-1);
   }
   window.releaseLocalFind = () => {
     release('all');
@@ -601,7 +610,10 @@
     if (event.ctrlKey && event.key.toLowerCase() === 'f') {
       event.preventDefault();
       const name = focusedLog || 'all';
-      ux.open($(name + '-find'));
+      if ($(name + '-find').hidden || $(name + '-find').dataset.uxClosing)
+        $(name + '-find-toggle').click();
+      else if (selectedLogBody() === $(name + '-body'))
+        $(name + '-find-query').value = selectionText();
       $(name + '-find-query').focus();
     }
     if (event.key === 'Escape') ux.close(panel);

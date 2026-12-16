@@ -32,15 +32,15 @@
       item.hidden = true;
     }
     function close() {
-      menu.hidden = true;
+      ux.close(menu);
       button.setAttribute('aria-expanded', 'false');
     }
     button.onclick = () => {
-      const opening = menu.hidden;
+      const opening = menu.hidden || menu.dataset.uxClosing;
       menus.forEach((m) => m.close());
       if (!opening) return;
       const r = button.getBoundingClientRect();
-      menu.hidden = false;
+      ux.open(menu);
       menu.style.left =
         Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth)) + 'px';
       menu.style.top = Math.min(innerHeight - menu.offsetHeight - 8, r.bottom + 5) + 'px';

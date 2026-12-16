@@ -52,6 +52,8 @@ for (const name of [
   'find-page',
   'find-global',
   'find-cancel',
+  'cache-location',
+  'choose-cache',
   'capture-limits',
   'preferences',
   'update-cancel',

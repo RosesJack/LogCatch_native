@@ -3,7 +3,7 @@
 #include "common.h"
 
 struct Launch {
-    fs::path root;
+    fs::path root, reopenCache;
     string reopen;
     Json paths = array;
     bool fresh = false;
@@ -17,7 +17,7 @@ class Project {
     HWND visible(const string& id) const;
 
 public:
-    fs::path root, dir;
+    fs::path root, dir, cache;
     string id;
     Json meta;
     explicit Project(const Launch& args);

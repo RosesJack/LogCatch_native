@@ -5,7 +5,7 @@
     visibility = new WeakMap(),
     closing = new Set(),
     reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  let enabled = true;
+  let enabled = localStorage.getItem('logcatch-ui-motion') !== 'off';
   function cancel(node) {
     const animation = active.get(node);
     if (animation) {
@@ -39,20 +39,38 @@
     node.setAttribute('aria-hidden', 'true');
     cancel(node);
   }
+  // 使用独立的位移和缩放属性，保留弹窗自身居中定位用的 transform。
+  // 快速反向操作时从当前帧继续，避免动画先跳回起点。
+  function surface(node, opening) {
+    const bar = node.matches('.page-find,.clean-bar');
+    const menu = node.matches('.copy-menu,.compact-menu,.process-popup');
+    const resting = { opacity: 1, translate: '0px 0px', scale: '1' };
+    const folded = {
+      opacity: 0,
+      translate: bar ? '0px -5px' : menu ? '0px -4px' : '0px 8px',
+      scale: bar ? '1' : menu ? '0.985' : '0.98',
+    };
+    let start = opening ? folded : resting;
+    if (active.has(node)) {
+      const { opacity, translate, scale } = getComputedStyle(node);
+      start = { opacity, translate, scale };
+    }
+    return play(node, [start, opening ? resting : folded], {
+      duration: opening ? (menu ? 145 : bar ? 165 : 205) : 115,
+      easing: opening ? 'cubic-bezier(.18,.78,.24,1)' : 'cubic-bezier(.4,0,.8,.45)',
+      fill: opening ? 'none' : 'forwards',
+    });
+  }
   function open(node) {
     const previous = visibility.get(node);
     if (previous) clearTimeout(previous.timer);
     visibility.set(node, { open: true });
     closing.delete(node);
     delete node.dataset.uxClosing;
-    cancel(node);
     node.hidden = false;
     node.inert = false;
     node.setAttribute('aria-hidden', 'false');
-    play(node, [
-      { opacity: 0, transform: 'translateY(6px)' },
-      { opacity: 1, transform: 'translateY(0)' },
-    ]);
+    surface(node, true);
   }
   function close(node) {
     if (node.hidden) {
@@ -71,14 +89,7 @@
     node.dataset.uxClosing = 'true';
     node.inert = true;
     node.setAttribute('aria-hidden', 'true');
-    const animation = play(
-      node,
-      [
-        { opacity: 1, transform: 'translateY(0)' },
-        { opacity: 0, transform: 'translateY(4px)' },
-      ],
-      { duration: 110 },
-    );
+    const animation = surface(node, false);
     if (!animation) {
       finishClose(node, state);
       return;

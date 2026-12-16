@@ -14,8 +14,6 @@
     'match-next': '<path d="M12 3v18M5 14l7 7 7-7"/>',
     'all-find-toggle': search,
     'hit-find-toggle': search,
-    'all-find-search': search,
-    'hit-find-search': search,
   };
   const labels = {
     apply: L('text0102'),
@@ -25,8 +23,6 @@
     'match-next': L('text0106'),
     'all-find-toggle': L('text0107'),
     'hit-find-toggle': L('text0108'),
-    'all-find-search': L('text0102'),
-    'hit-find-search': L('text0102'),
   };
   for (const [id, path] of Object.entries(paths)) {
     const button = $(id);
@@ -62,6 +58,20 @@
   for (const name of ['all', 'hit']) {
     const bar = $(name + '-find'),
       scope = $(name + '-find-scope');
+    // 图标和点击区域独立设置，避免箭头字形随主题字体缩小。
+    for (const [key, path, shortcut] of [
+      ['prev', 'M12 20V4m-7 7 7-7 7 7', 'Shift+Enter'],
+      ['next', 'M12 4v16m-7-7 7 7 7-7', 'Enter'],
+      ['close', 'M5 5l14 14M19 5 5 19', 'Esc'],
+    ]) {
+      const action = $(name + '-find-' + key);
+      const label =
+        action.title || (document.documentElement.lang === 'en' ? 'Close search' : '关闭查找');
+      action.classList.add('find-action');
+      action.title = label + ' (' + shortcut + ')';
+      action.setAttribute('aria-label', label);
+      action.innerHTML = svg('<path d="' + path + '"/>');
+    }
     for (const [suffix, source, title] of [
       ['case', 'sensitive', L('text0109')],
       ['regex', 'query-regex', L('text0110')],
@@ -113,6 +123,32 @@
     scope.addEventListener('change', () => {
       exact.checked = scope.value === 'line';
     });
+    // 复用原开关和输入框，保留查找状态、快捷键及无障碍标签。
+    const field = $(name + '-find-query');
+    const group = document.createElement('div');
+    group.className = 'find-field';
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.id = name + '-find-clear';
+    clear.className = 'find-clear';
+    clear.title = L('findClear');
+    clear.setAttribute('aria-label', clear.title);
+    clear.innerHTML = svg('<path d="M6 6l12 12M18 6 6 18"/>');
+    clear.onmousedown = (e) => e.preventDefault();
+    clear.onclick = () => {
+      field.value = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+    };
+    field.before(group);
+    group.append(
+      field,
+      clear,
+      $(name + '-find-case').closest('label'),
+      $(name + '-find-regex').closest('label'),
+      word,
+      line,
+    );
   }
   const topWord = $('query-word'),
     topLabel = topWord.closest('label');
@@ -173,8 +209,8 @@
       select.setAttribute('aria-label', id === 'devices' ? L('text0116') : L('text0118'));
     }
     window.updateDeviceConnection();
-    const hidden = document.body.classList.contains('reading-focus'),
-      focus = $('reading-focus');
+    const focus = $('reading-focus'),
+      hidden = focus.getAttribute('aria-expanded') === 'false';
     focus.title = hidden ? L('text0119') : L('text0120');
     focus.setAttribute('aria-label', hidden ? L('text0121') : L('text0122'));
     focus.innerHTML = svg(

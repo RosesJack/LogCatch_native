@@ -96,6 +96,23 @@ void fileCases() {
         e.call("export-all", {{"destination", utf8(output)}, {"filtered", true}});
         CHECK(read(output) == "error   test\r\n\xef\xbb\xbf"
                               "2026-12-04 12:00:03.000 I/Tag: ERROR 三\r\n");
+        // 时间筛选保留续行，分卷按首行时间命名，重复导出不覆盖。
+        Json options = {{"destination", utf8(output)},
+                        {"autoName", true},
+                        {"partBytes", 40},
+                        {"from", 1796256000000ULL},
+                        {"to", 1796515200000ULL}};
+        auto parts = e.call("export-all", options);
+        CHECK(parts["count"] == 5 && parts["parts"] >= 3);
+        auto single = options;
+        single["filtered"] = true;
+        single["partBytes"] = 0;
+        CHECK(e.call("export-all", single)["count"] == 1);
+        single["from"] = 1796515200001ULL;
+        CHECK(e.call("export-all", single)["parts"] == 0);
+        CHECK(fs::exists(t.dir / L"2026-12-04_12-00-02-123.log"));
+        e.call("export-all", options);
+        CHECK(fs::exists(t.dir / L"2026-12-04_12-00-02-123_1.log"));
         bool refused = false;
         try {
             e.call("export-all", {{"destination", utf8(a)}});

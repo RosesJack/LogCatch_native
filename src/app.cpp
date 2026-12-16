@@ -23,6 +23,7 @@ Workbench::Workbench(HWND hwnd, const Launch& args, std::function<void(Json)> ou
       updates(args.root, hwnd, send) {
     devices.language(english);
     settings.data.update(normalizeQuery(project.meta.value("query", object)));
+    settings.data["processNames"] = project.meta.value("processNames", object);
     boot = bootstrap(!project.meta["files"].empty());
     control.post([this] {
         try {
@@ -175,7 +176,8 @@ void Workbench::checkTarget(const fs::path& path) {
     auto& root = project.root;
     require(!same(executable()) && !same(root / "settings.json") && !same(root / "favorites.json") &&
                 !same(root / "project-names.json") && !same(root / "last-project.json") &&
-                !under(root / "projects") && !under(root / "updates"),
+                !same(root / "cache-location.json") && !under(project.cache) && !under(root / "projects") &&
+                !under(root / "updates"),
             "text0267");
     for (auto& file : project.meta["files"])
         require(!same(wide(file.get<string>())), "text0125");
@@ -244,6 +246,24 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
                 project.erase(key.get<string>());
         }
         return project.list();
+    }
+    if (name == "cache-location") {
+        auto file = project.root / "cache-location.json";
+        if (input.is_object()) {
+            fs::path path = wide(str(input, "path"));
+            if (path.empty())
+                path = project.root / "projects";
+            require(path.is_absolute() && path != path.root_path(), "text0216");
+            path = fs::weakly_canonical(path);
+            fs::create_directories(path);
+            auto probe = path / wide(uuid());
+            auto handle = CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                                      FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+            require(handle != INVALID_HANDLE_VALUE, "text0216");
+            CloseHandle(handle);
+            writeJson(file, {{"path", pathText(path)}});
+        }
+        return readJson(file).value("path", pathText(project.cache));
     }
     if (name == "settings")
         return s;
@@ -374,6 +394,10 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
             query = normalizeQuery(s);
             query["rules"] = rules;
         }
+        if (name == "rules" && input.contains("processNames") && input["processNames"].is_object()) {
+            query["processNames"] = input["processNames"];
+            project.meta["processNames"] = input["processNames"];
+        }
         s.update(query);
         project.meta["query"] = std::move(query);
         project.save();
@@ -386,7 +410,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     if (name == "annotations" || name == "annotation-style" || name == "annotation-list" ||
         name == "annotation-jump" || name == "cancel-query" || name == "find-cancel" || name == "find-page") {
         auto response = engine->call(name, input.is_null() ? object : input);
-        if (name == "annotation-style" && input.is_object() && input.contains("value"))
+        if (name == "annotation-style" && input.is_object() && input.contains("value") &&
+            !flag(input, "positionOnly"))
             settings.save({{"annotationDefault", engine->call("annotation-default")}});
         if (name == "annotation-jump" && response.contains("openFile")) {
             response = openFiles(Json::array({response["openFile"]}));

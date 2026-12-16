@@ -284,7 +284,7 @@ u64 timestamp(string_view s, FILETIME mtime) {
             return unknown;
         adjust = sign * (h * 60 + m);
     }
-    if (s.empty() || string_view(" \t\r]").find(s.front()) == string_view::npos)
+    if (!s.empty() && string_view(" \t\r]").find(s.front()) == string_view::npos)
         return unknown;
     FILETIME time{};
     SYSTEMTIME utc{};
@@ -299,6 +299,7 @@ struct Source {
     string name;
     Path path;
     u64 bytes = 0, stamp = 0;
+    FILETIME modified{};
     Json identity;
 
     bool live() const { return name.empty(); }
@@ -319,6 +320,7 @@ Source inspect(const string& name) {
     if (GetFileType(f.h) != FILE_TYPE_DISK || !GetFileInformationByHandle(f.h, &i) ||
         (i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
         fail("text0149");
+    s.modified = i.ftLastWriteTime;
     s.bytes = f.size();
     char head[512];
     auto n = (u32)min<u64>(512, s.bytes);
@@ -982,7 +984,10 @@ struct Engine::Impl {
     jthread worker;
     mutex annotationMutex;
     Json notes = Json::object(), contexts = Json::object(), styles = Json::object();
-    Json defaults = {{"dotColor", "#ff0000"}, {"lineColor", "#ff0000"}, {"bubbleBorderColor", "#ff0000"}};
+    Json defaults = {{"dotColor", "#ff0000"},
+                     {"lineColor", "#ff0000"},
+                     {"bubbleBorderColor", "#ff0000"},
+                     {"textColor", "#ff0000"}};
 
     Impl(Path d, Send emit) : dir(move(d)), send(move(emit)) {
         fs::create_directories(dir);
@@ -1594,15 +1599,85 @@ struct Engine::Impl {
                 r.open(live->path);
         }
         auto n = s.count(filtered);
-        File out(destination.wstring() + L"." + to_wstring(GetCurrentProcessId()) + L"." +
-                     to_wstring(GetTickCount64()) + L".partial",
-                 GENERIC_WRITE, CREATE_NEW);
+        // 每次只写一个临时分卷。按完整行切分，重名时原子尝试下一个序号。
+        const bool automatic = j.value("autoName", false);
+        const u64 cap = automatic ? j.value("partBytes", u64{}) : 0;
+        auto bound = [](u64 ms) { return (ms + 11644473600000ULL) * 10000ULL; };
+        const u64 from = j.contains("from") ? bound(j.at("from").get<u64>()) : 0;
+        const u64 to = j.contains("to") ? bound(j.at("to").get<u64>()) : UINT64_MAX;
+        FILETIME now{};
+        GetSystemTimeAsFileTime(&now);
+        u64 written = 0, bytes = 0, parts = 0, stamp = UINT64_MAX;
+        const Source* source = nullptr;
+        unique_ptr<File> out;
         try {
             string buffer;
             buffer.reserve(chunk + lookahead);
             auto flush = [&]() {
-                out.write(buffer.data(), (u32)buffer.size());
+                if (buffer.empty())
+                    return;
+                out->write(buffer.data(), (u32)buffer.size());
+                bytes += buffer.size();
                 buffer.clear();
+            };
+            auto finish = [&]() {
+                if (!out)
+                    return;
+                flush();
+                if (!automatic)
+                    out->commit(destination);
+                else {
+                    out->close();
+                    auto stem = destination.stem().wstring();
+                    for (unsigned i = 0;; ++i) {
+                        auto target =
+                            destination.parent_path() / (stem + (i ? L"_" + to_wstring(i) : L"") + L".log");
+                        if (MoveFileW(out->path.c_str(), target.c_str()))
+                            break;
+                        auto err = GetLastError();
+                        if (err != ERROR_ALREADY_EXISTS && err != ERROR_FILE_EXISTS)
+                            io(target);
+                    }
+                }
+                out.reset();
+                bytes = 0;
+                ++parts;
+            };
+            auto beginLine = [&](const Block& b, string_view line, u64 size) {
+                if (source != b.source.get()) {
+                    source = b.source.get();
+                    stamp = UINT64_MAX;
+                }
+                bool split = cap && bytes + buffer.size() && bytes + buffer.size() + size + 2 > cap;
+                // 无时间的堆栈续行继承同一文件上条记录的时间。
+                // 无时间过滤的单文件导出只需解析首行，避免逐行调用系统时区转换。
+                if (from || to != UINT64_MAX || (automatic && (!out || cap))) {
+                    auto t = timestamp(line, s.fileMode ? source->modified : now);
+                    if (t != UINT64_MAX)
+                        stamp = t;
+                    if ((from || to != UINT64_MAX) && (stamp == UINT64_MAX || stamp < from || stamp > to))
+                        return false;
+                }
+                if (split)
+                    finish();
+                if (!out) {
+                    if (automatic) {
+                        auto time = stamp == UINT64_MAX ? ticks(now) : stamp;
+                        FILETIME ft{DWORD(time), DWORD(time >> 32)}, local{};
+                        SYSTEMTIME d{};
+                        FileTimeToLocalFileTime(&ft, &local);
+                        FileTimeToSystemTime(&local, &d);
+                        wchar_t name[80];
+                        swprintf_s(name, L"%04u-%02u-%02u_%02u-%02u-%02u-%03u.log", d.wYear, d.wMonth, d.wDay,
+                                   d.wHour, d.wMinute, d.wSecond, d.wMilliseconds);
+                        destination = destination.parent_path() / name;
+                    }
+                    out = make_unique<File>(destination.wstring() + L"." + to_wstring(GetCurrentProcessId()) +
+                                                L"." + to_wstring(GetTickCount64()) + L".partial",
+                                            GENERIC_WRITE, CREATE_NEW);
+                }
+                ++written;
+                return true;
             };
             u64 last = 0;
             s.visit(0, n, filtered, true, [&](const Block& b, u32 k, u64 rank) {
@@ -1623,6 +1698,9 @@ struct Engine::Impl {
                             --len;
                         else if (done && !len && !buffer.empty() && buffer.back() == '\r')
                             buffer.pop_back();
+                        if (off == b.pos(k) &&
+                            !beginLine(b, {p, (size_t)len}, done ? len : max<u64>(len, cap)))
+                            return false;
                         buffer.append(p, len);
                         if (!done) {
                             if (buffer.back() == '\r') {
@@ -1638,7 +1716,10 @@ struct Engine::Impl {
                     }
                 } else {
                     r.block(b);
-                    buffer.append(r.text(b, k, s.en));
+                    auto line = r.text(b, k, s.en);
+                    if (!beginLine(b, line, line.size()))
+                        return false;
+                    buffer.append(line);
                 }
                 buffer += "\r\n";
                 if (buffer.size() >= chunk)
@@ -1652,13 +1733,14 @@ struct Engine::Impl {
                 }
                 return false;
             });
-            flush();
-            out.commit(destination);
+            finish();
             send("export-progress", {{"written", n}, {"total", n}});
-            return {{"count", n}};
+            return {{"count", written}, {"parts", parts}};
         } catch (...) {
-            out.close();
-            DeleteFileW(out.path.c_str());
+            if (out) {
+                out->close();
+                DeleteFileW(out->path.c_str());
+            }
             throw;
         }
     }
@@ -1823,9 +1905,12 @@ struct Engine::Impl {
                 if (!styles.contains(key) && styles.size() >= 10000)
                     fail("text0264");
                 styles[key] = style(j.at("value"));
-                defaults = styles.at(key);
-                for (auto k : {"dx", "dy", "pointDx"})
-                    defaults.erase(k);
+                // 拖动标注只更新当前坐标，避免旧标注的外观覆盖用户最后设置的样式。
+                if (!j.value("positionOnly", false)) {
+                    defaults = styles.at(key);
+                    for (auto k : {"dx", "dy", "pointDx"})
+                        defaults.erase(k);
+                }
             }
             saveNotes();
             return styles;
@@ -1845,6 +1930,10 @@ struct Engine::Impl {
                         fail("text0266");
                     Json v = {{"line", "straight"}, {"dx", nullptr}, {"dy", nullptr}};
                     v.update(defaults);
+                    // 兼容旧版本中使用 null 表示跟随主题的颜色。
+                    for (auto field : {"dotColor", "lineColor", "bubbleBorderColor", "textColor"})
+                        if (v[field].is_null())
+                            v[field] = "#ff0000";
                     styles[key] = style(v);
                 }
                 notes[key] = body.substr(start, body.find_last_not_of(" \t\r\n") - start + 1);

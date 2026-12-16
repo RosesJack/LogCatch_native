@@ -1,49 +1,134 @@
+**English** · [简体中文](README.zh-CN.md)
+
 # LogCatch Native
 
-Windows x64 原生版，对应 [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11。推荐 Windows 10 22H2 或 Windows 11。安装版提供目录选择、快捷方式和资源管理器多文件右键入口。免安装版也会在用户目录保存数据。
+Capture Android and HarmonyOS NEXT logs on Windows or open local UTF-8 files. Keep the full log on the left and matching lines on the right. Click a match’s line number to see what happened before and after it.
 
-## 选择下载文件
+**[Download the latest release](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [Release notes](https://github.com/RosesJack/LogCatch_native/releases) · [Report an issue](https://github.com/RosesJack/LogCatch_native/issues) · [Build and test](#build-and-test)
 
-界面使用 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。已有可用运行库时，以下三种版本都会跳过补装。
+![All 600 log lines on the left and 90 timeout or retry matches on the right](docs/media/en-overview.png)
 
-| 文件 | 缺少运行库时的行为 |
-| --- | --- |
-| `LogCatchNative-版本号-win-x64.exe` | 先询问，点击「立即安装」后联网补装，完成后继续打开原来选中的文件。取消不创建项目。 |
-| `LogCatchNative-Setup-版本号.exe` | 在安装 LogCatch 之前自动从微软下载引导程序并安装运行库。 |
-| `LogCatchNative-Setup-Offline-版本号-x64.exe` | 包含微软的 x64 独立安装程序，可在无法联网的电脑上补装运行库。 |
+> The screenshots and recordings use synthetic logs in the v1.18.16 development build. Check the release notes for features available in published builds.
 
-在线引导程序的下载进度不包含后续由微软安装器管理的下载。校验或安装失败时可以重试。卸载 LogCatch 会保留系统共享的运行库。离线安装版与普通安装版使用相同的安装目录和更新渠道。无法联网时，手动复制新版安装包到目标电脑运行即可。
+## Choose a Windows x64 download
 
-## 使用
+Windows 10 22H2 or Windows 11 is recommended. Under **Assets** on the release page, choose one file. All three editions reuse the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) when available.
 
-- 打开一个或多个 UTF-8 文件，或将路径作为命令行参数传入。按首行时间排序，支持磁盘索引复用和追加扫描。打开历史项目需要保留源文件。
-- 连接 Android 或 HarmonyOS NEXT 设备，自动发现或手动选择 adb.exe、hdc.exe。也可以在更多菜单中运行演示。暂停显示时继续采集。默认每轮累计 2 小时，到限后手动开始新一轮会保留已有日志。每项目默认空间上限为 10 GiB。
-- 在进程列表中可连续勾选最多 10 个进程，收起时一次应用，按 Esc 放弃本次改动。再次展开时已选进程置顶。向上滚动浏览历史不会关闭跟随最新，新日志到达后会回到底部。
-- 支持左结合 AND/OR、多色关键词、排除、禁用、正则、全词、级别、进程、历史和收藏。可分屏、查找、定位上下文、标注、复制、导出、切换语言和自定义主题及快捷键。
-- 默认数据目录为 %APPDATA%\LogCatchNative，可用 --user-data-dir=路径 指定另一目录。与 Electron 版本隔离，旧 SQLite 缓存不自动迁移。收藏和主题可以通过 JSON 交换。
-- [下载与版本记录](https://github.com/RosesJack/LogCatch_native/releases)。应用只检查本仓库最新正式版。旧版 1.18.11 指向原版仓库，需要手动升级一次。
-- 免安装版下载 `LogCatchNative-版本号-win-x64.exe`，自行选择保存位置，保留旧程序。安装版根据当前用户的安装记录和程序路径识别，下载 `LogCatchNative-Setup-版本号.exe`，确认后运行安装向导。
-- 发布时使用 `v主版本.次版本.修订号` 标签，在同一条正式 Release 上传两个文件，文件名中的版本号不带 v。更新器只接受对应类型的文件，核对长度和 GitHub 提供的 SHA-256，不会跨类型升级。
-
-## 源码阅读指南
-
-| 想了解的功能 | 从哪里开始 | 关键约定 |
+| Use case | File | If WebView2 is missing |
 | --- | --- | --- |
-| 启动与消息传递 | `src/window.cpp`、`ui/bridge.js`、`src/dispatch.cpp` | 页面按请求 ID 接收异步结果。原生端按任务类型分队列处理。 |
-| 采集与恢复 | `src/devices.cpp`、`src/engine.cpp` 的 `ingest` 和 `restoreLive` | 管道以字节到达，解码成行后批量写入。重启时只能恢复完整记录。 |
-| 搜索与高亮 | `src/settings.cpp`、`src/query.cpp`、`ui/renderer.js` | 每条规则独立保存选项。引擎按 UTF-8 字节匹配，页面用 UTF-16 偏移高亮。 |
-| 连续滚动 | `src/engine.cpp` 的 `page`、`ui/reading.js`、`ui/renderer.js` 的 `renderView` | 页面只渲染视口附近的行。切片外用占位高度表示，切换切片时保留可见行的位置。 |
-| 项目管理 | `src/project.cpp`、`ui/cache-manager.js` | 每个窗口独占一个项目目录。打开历史项目时要等新窗口报告就绪。 |
-| 升级与安装 | `src/updates.cpp`、`scripts/installer.nsi` | 注册表中的安装目录、安装后的文件名和更新器的识别条件需保持一致。 |
-| 运行库引导 | `src/runtime.cpp`、`src/http.cpp` | 在打开项目之前检测运行库。下载和离线安装都要验证微软签名，并在安装结束后重新检测。 |
+| Run directly | `LogCatchNative-<version>-win-x64.exe` | Asks before downloading the runtime, then opens the selected files. Canceling creates no project |
+| Install for regular use | `LogCatchNative-Setup-<version>.exe` | Downloads Microsoft’s bootstrapper and installs the runtime first |
+| Install without internet access | `LogCatchNative-Setup-Offline-<version>-x64.exe` | Includes Microsoft’s standalone x64 runtime installer |
 
-## 代码格式与注释
+Both installers let you choose the destination, create shortcuts and open multiple files from File Explorer’s context menu. The portable edition also saves data in your user profile. The bootstrapper progress indicator covers the initial download only. You can retry failed setup, and uninstalling LogCatch leaves the shared runtime in place.
 
-源码使用 UTF-8 和 LF。C++ 使用仓库的 `.clang-format`，界面和 Node.js 测试使用 `.prettierrc.yaml`。新增源文件时，在文件开头说明职责。在跨线程读写、索引换算、异步取消和异常恢复等位置写清原因和约束，修改逻辑时同步更新注释。
+## Open logs or start capturing
 
-`ui/locales/zh-CN.json` 和 `ui/locales/en.json` 是严格 JSON，分别存放简体中文和英文文案。两份文件使用相同的消息键，不要添加注释字段。新增文案时同步维护两份语言包。第三方代码、生成文件和二进制资源不参与源码格式化。
+- **Try the demo.** Open the **More** menu and start the demo to practice filtering and navigating logs without a device.
+- **Open local files.** Click the folder icon and select one or more UTF-8 files. LogCatch orders files by the timestamp on each file’s first line. The status bar shows the file count. Right-click the log to hide file names or show short or full names. Reopening a project can reuse the disk index and scan appended data.
+- **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable in **More**. Pausing the display keeps capture and its timer running.
+- **Follow the live stream.** Scrolling up leaves **Follow latest** on. New lines bring you back to the bottom. To stay on an older entry, turn off following or pause the display.
 
-在仓库根目录使用 clang-format 19 和 Prettier 3 检查格式。
+You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
+
+~~~powershell
+& ".\LogCatchNative-1.18.16-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+~~~
+
+## Walkthrough: investigate a timeout and retry
+
+### 1. Filter with the top search bar
+
+Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color, then type `retry` and press **Enter** again. In this example, the match count rises from 30 to 90 while **All logs** keeps all 600 lines.
+
+![Adding timeout and retry as separate filters with different highlight colors](docs/media/en-filter.gif)
+
+- **Combine conditions.** AND and OR evaluate from left to right. For example, `timeout OR retry AND Network` means `(timeout OR retry) AND Network`. With regex enabled, try `timeout|retry|HTTP 5[0-9]{2}` to catch several failure patterns.
+- **Tune each rule.** Rules keep their own color, case sensitivity, regex and whole-word settings. Right-click a rule to change several options together, exclude it or temporarily disable it.
+- **Narrow results by process and severity.** Check up to 10 processes. Close the list to apply the selection or press **Esc** to discard changes. Selected processes appear first when you reopen the list. During capture, LogCatch periodically looks up selected names to follow restarted processes. Process and severity filters affect **Matches** only.
+- **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON.
+
+### 2. Find a line and inspect its context
+
+Focus a panel, press **Ctrl+F** and type `HTTP 503`. Find wraps within that panel without changing the filters above. If **Matches** contains only timeout and retry lines, look for the 503 response in **All logs**.
+
+![Finding HTTP 503 in All logs and moving forward and backward between occurrences](docs/media/en-find.gif)
+
+| Action | How |
+| --- | --- |
+| Find selected text | Select text in the log, then press **Ctrl+F** |
+| Next / previous occurrence | Press **Enter** / **Shift+Enter** in the find field or use the arrows |
+| Clear / close | The × inside the field clears the text and keeps the options. The outer × or **Esc** closes and clears Find |
+| Read surrounding lines | Click a line number in **Matches** |
+| Switch panels or swap their positions | Press **Alt+Q**. Choose a single panel, side-by-side or stacked layout and drag the divider to resize |
+| Hide or show the toolbar | Press **Ctrl+Shift+H**. In full screen, press **Esc** to exit |
+
+Find supports case sensitivity, regex, whole words and whole lines. Toggle wrapping for long messages or scroll horizontally with line numbers pinned on the left. Customize the theme, fonts, severity colors and shortcuts to suit your setup.
+
+### 3. Annotate a significant event
+
+Right-click a log entry and add a note such as “Check the retry delay after HTTP 503”. Drag the bubble or anchor to keep the message readable. Click the bubble to change the connector, colors, stroke width or dash pattern. Lines, borders and text start in red. New notes inherit your latest style. Open the annotations sidebar to search, edit, delete or jump to an annotated line.
+
+![An annotation pointing to HTTP 503 with its source line listed in the sidebar](docs/media/en-notes.png)
+
+### 4. Export the interval you need
+
+Export from **All logs** for full context or from **Matches** for filtered records. You can copy or export just the visible rows. For a longer interval, open the panel’s export menu and choose **Export all rows**.
+
+<img src="docs/media/en-export.png" width="420" alt="Custom time range with a 100 MB split size">
+
+- Choose all time, the last few hours or a custom start and end time. Continuation lines inherit the preceding timestamp read from the same source. A time filter skips lines whose time cannot be determined.
+- Save a single file or split the output into parts. The default is 100 MiB per part. Each line stays intact, so a single oversized line can exceed the target size.
+- Each file uses the local timestamp of its first line. Duplicate names receive a numeric suffix. An all-time export falls back to the export time if the first timestamp is unavailable.
+
+## Projects, storage and updates
+
+- Each window owns one project. Start a new project to keep the current one for later. Use the project manager to rename, reopen or clear projects. **Keep the original local files** because their indexes refer to those files.
+- Capture stops after two cumulative hours per cycle or at 10 GiB per project by default, whichever comes first. Starting another cycle after the time limit keeps earlier logs. At the storage limit, start a new project or adjust the limit in Preferences.
+- User data defaults to `%APPDATA%\LogCatchNative`. Pass `--user-data-dir="D:\LogCatchData"` to isolate a profile. Changing the project cache folder in Preferences affects new windows. Old projects stay in their original folder. Switch back and open a new window to access them, or clear the field to restore the default.
+- This project builds on [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11. Its data is separate from the Electron edition. SQLite caches do not migrate automatically. Exchange themes and favorites through JSON.
+- The updater checks this repository’s latest stable release. Portable users choose a new EXE location and keep the previous copy. Both installed editions use the standard installer update channel. For disconnected machines, transfer a new offline installer manually. Version 1.18.11 still checks the original repository and needs a one-time manual upgrade.
+- For releases, tag `vMAJOR.MINOR.PATCH` and omit the leading `v` in asset names. Publish the portable EXE and standard installer together, optionally including the offline installer. The updater selects the matching package type and verifies the file length and GitHub SHA-256 digest.
+
+## Build and test
+
+Install Visual Studio 2022 with Desktop development with C++, the Windows SDK, PowerShell 7 and NSIS 3. The first build downloads and verifies pinned versions of the WebView2 SDK and RE2. Building the application does not require Electron or Node.js.
+
+~~~powershell
+./build.ps1 -Tests -Millions 10 -Package
+./tests/startup.ps1 -Runs 2
+~~~
+
+Run `./build.ps1 -Tests -Offline` to produce all three downloads. This also fetches Microsoft’s full x64 runtime installer. The optional `./build/release/runtime-test.exe --live` checks the online bootstrapper and offline installer signature without installing the runtime.
+
+Optional differential and window tests require Node.js, Playwright and a sibling checkout of the original LogCatch project with dependencies installed. The window test uses an isolated profile and a temporary debugging port for the test process.
+
+~~~powershell
+node tests/query-diff.cjs build/release/query-test.exe
+node tests/ui.cjs
+~~~
+
+In one local Release run on a freshly written 998,600,000-byte synthetic file with 10 million lines, indexing took 133.4 ms, a case-insensitive search for `ERROR` took 111.4 ms and reopening the same query took 14.6 ms. Reading 200 rows averaged 0.92 ms. These engine measurements may benefit from the OS file cache and exclude UI transfer and rendering. Device capture, installation and upgrades also need testing on real machines.
+
+## Source guide
+
+Win32 and C++20 handle the desktop window and backend. The executable embeds the UI and serves it from memory through the system WebView2 Runtime. Rapid restarts may use an alternate WebView2 profile. RE2 links statically and Unicode processing uses system ICU. Workers scan blocks in parallel and publish results in order. Line offsets and matches use disk-backed indexes.
+
+| Area | Start here | Key detail |
+| --- | --- | --- |
+| Startup and messaging | `src/window.cpp`, `ui/bridge.js`, `src/dispatch.cpp` | Request IDs correlate asynchronous responses across task queues |
+| Capture and recovery | `src/devices.cpp`, `src/engine.cpp` | Decode pipe bytes in batches and recover complete records from `logs.bin` |
+| Search and highlighting | `src/settings.cpp`, `src/query.cpp`, `ui/renderer.js` | Match UTF-8 bytes and convert ranges to UTF-16 for highlighting |
+| Continuous scrolling | `src/engine.cpp`, `ui/reading.js`, `ui/renderer.js` | Render near the viewport and preserve the visible anchor when replacing rows |
+| Project management | `src/project.cpp`, `ui/cache-manager.js` | Each window holds an exclusive project lock and reports readiness |
+| Installation and updates | `src/updates.cpp`, `scripts/installer.nsi` | Keep registry paths, installed file names and update detection consistent |
+| Runtime setup | `src/runtime.cpp`, `src/http.cpp` | Verify Microsoft signatures and recheck the runtime after installation |
+
+### Formatting and comments
+
+Use UTF-8 and LF. Document each source file’s purpose and explain constraints around threading, indexing, cancellation and recovery. Keep the keys in `ui/locales/en.json` and `ui/locales/zh-CN.json` synchronized. Both are strict JSON. Exclude third-party code, generated files and binaries from formatting.
+
+Run clang-format 19 and Prettier 3 from the repository root.
 
 ~~~powershell
 $nativeFiles = Get-ChildItem src, tests -Recurse -File -Include *.cpp, *.h
@@ -51,26 +136,4 @@ clang-format --dry-run --Werror $nativeFiles.FullName
 prettier --check 'ui/*.js' 'ui/*.css' 'ui/*.html' 'tests/*.cjs'
 ~~~
 
-## 架构与构建
-
-Win32 和 C++20 管理窗口、设备、扫描、项目及更新。ui 包含原版渲染模块与 WebView2 消息桥。页面资源编译进 EXE，从本地内存提供。WebView2 使用系统运行时，快速重启时可能使用备用配置目录。RE2 静态链接，Unicode 处理使用系统 ICU。文件按块并行处理，按原顺序发布结果。行偏移和命中索引映射到磁盘，实时数据写入项目的 logs.bin。
-
-在 VS 2022 桌面 C++ 工作负载、Windows SDK、PowerShell 7 和 NSIS 3 环境中执行。首次构建下载并校验固定版本的 WebView2 SDK 与 RE2。构建无需 Electron 或 Node.js。
-
-~~~powershell
-./build.ps1 -Tests -Millions 10 -Package
-./tests/startup.ps1 -Runs 2
-~~~
-
-执行 `./build.ps1 -Tests -Offline` 可同时生成三种文件。构建离线包会从微软获取完整的 x64 运行库，普通构建无需下载它。随后可运行 `./build/release/runtime-test.exe --live` 联网校验引导程序并验证离线文件签名，测试不会安装运行库。
-
-可选的差分和窗口测试使用 Node.js、Playwright 和相邻的原版项目及其已安装依赖。窗口测试仅为测试进程启用临时调试端口和独立配置目录。
-
-~~~powershell
-node tests/query-diff.cjs build/release/query-test.exe
-node tests/ui.cjs
-~~~
-
-本机一次 Release 测试中，刚写入的 998,600,000 字节合成文件共 1,000 万行，建索引 133.4 ms，忽略大小写搜索 ERROR 111.4 ms，同查询重开 14.6 ms，读取 200 行平均 0.92 ms。结果受系统文件缓存影响，不包含前端传输与绘制，不代表冷盘或所有查询速度。真机采集和实际安装升级仍需实机验证。
-
-Apache-2.0，见 LICENSE、NOTICE 及 third_party 中的许可文件。
+Licensed under Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and the licenses in [third_party](third_party).
