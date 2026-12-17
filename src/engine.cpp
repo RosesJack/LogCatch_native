@@ -1448,6 +1448,8 @@ struct Engine::Impl {
                        {"size", size},   {"revision", s.rev}, {"indexing", busy}};
         if (s.fileMode)
             result["orderVersion"] = building ? 0 : 1;
+        // 命中行沿用原始行号，直接从索引取末行，避免滚动时列宽随可见行变化。
+        result["lastLineId"] = count ? s.at(count - 1, filtered) : 0;
         result["start"] = first;
         result["rows"] = move(rows);
         return result;

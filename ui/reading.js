@@ -167,111 +167,220 @@
 (() => {
   const en = document.documentElement.lang === 'en';
   const frames = {};
-  // 每个面板每帧最多测量一次。选择文本或定位期间保留当前 DOM，防止丢失选区和定位目标。
+  // 一次快速拖动共用一层模糊，在它下面交叠旧日志与新日志。正文和滚动条始终不透明。
+  const previews = new WeakMap();
+  function clearPreview(body) {
+    const state = previews.get(body);
+    if (!state) return;
+    clearTimeout(state.timer);
+    state.layer.remove();
+    previews.delete(body);
+  }
+
+  // 只复制上一屏实际可见的行，保留高亮、行长、换行和水平位置。
+  function snapshot(body, last, from, end) {
+    const height = body.clientHeight;
+    const start = Math.max(from, Math.min(body.lastLogTop ?? from, end - height));
+    const copy = body.cloneNode(false);
+    copy.removeAttribute('id');
+    copy.removeAttribute('contenteditable');
+    // 最长行可能在屏幕外，复制后仍需保留原来的横向滚动范围。
+    if (body.scrollLeft) copy.style.gridTemplateColumns = body.scrollWidth + 'px';
+    // 二分定位首行，自动换行时也按实际高度截取，避免扫描整段日志。
+    let lo = 1,
+      hi = body.children.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (body.children[mid].offsetTop <= start) lo = mid;
+      else hi = mid - 1;
+    }
+    const row = body.children[lo];
+    for (let node = row; node && node !== last.nextElementSibling; node = node.nextElementSibling) {
+      if (node.offsetTop >= start + height) break;
+      copy.append(node.cloneNode(true));
+    }
+    copy.firstElementChild.style.marginTop = row.offsetTop - start + 'px';
+    return copy;
+  }
+
+  function beginPreview(body, last, from, end) {
+    let state = previews.get(body);
+    if (state) {
+      clearTimeout(state.timer);
+      state.timer = null;
+      if (!state.revealing) return;
+    } else {
+      const layer = document.createElement('div');
+      layer.className = 'seek-preview';
+      layer.inert = true;
+      layer.setAttribute('aria-hidden', 'true');
+      const glass = document.createElement('div');
+      glass.className = 'seek-blur';
+      layer.append(glass);
+      state = { layer, glass };
+      previews.set(body, state);
+    }
+    // 淡出时反向拖动，把刚才的正文补到旧画面下方，模糊程度从当前帧继续。
+    const { layer, glass } = state;
+    const blur = state.revealing ? getComputedStyle(glass).backdropFilter : 'blur(0px)';
+    const copy = snapshot(body, last, from, end);
+    Object.assign(layer.style, {
+      left: body.offsetLeft + 'px',
+      top: body.offsetTop + 'px',
+      width: body.clientWidth + 'px',
+      height: body.clientHeight + 'px',
+    });
+    layer.prepend(copy);
+    if (!layer.isConnected) body.after(layer);
+    copy.scrollLeft = body.scrollLeft;
+    state.copy = copy;
+    state.revealing = false;
+    state.started = performance.now();
+    state.motion = ux.play(glass, [{ backdropFilter: blur }, { backdropFilter: 'blur(3px)' }], {
+      duration: 135,
+      easing: 'ease-in-out',
+    });
+  }
+
+  function revealPreview(name, body, top) {
+    body.lastLogTop = top;
+    const state = previews.get(body);
+    if (!state || state.revealing || state.timer) return;
+    if (!state.motion) return clearPreview(body);
+    // 快请求不能打断入场。等目标内容稳定几帧，连续拖动时避免反复清晰、模糊。
+    state.timer = setTimeout(
+      () => {
+        state.timer = null;
+        if (body.scrollTop !== top) return window.trackLog(name);
+        const { glass, copy } = state;
+        state.revealing = true;
+        const blur = getComputedStyle(glass).backdropFilter;
+        const fade = ux.play(copy, [{ opacity: 1 }, { opacity: 0 }], {
+          duration: 120,
+          easing: 'ease-in-out',
+          fill: 'forwards',
+        });
+        const focus = ux.play(glass, [{ backdropFilter: blur }, { backdropFilter: 'blur(0px)' }], {
+          duration: 185,
+          easing: 'cubic-bezier(.42,0,.24,1)',
+          fill: 'forwards',
+        });
+        if (!focus || !fade) return clearPreview(body);
+        const removeCopy = () => copy.remove();
+        fade.finished.then(removeCopy, removeCopy);
+        const finish = () => {
+          if (previews.get(body)?.copy === copy) clearPreview(body);
+        };
+        focus.finished.then(finish, finish);
+      },
+      Math.max(56, 125 - (performance.now() - state.started)),
+    );
+  }
+
+  // 原生 scroll 事件已随绘制帧合并，直接接住这一帧，避免先绘制空白占位。
+  // 其余来源仍合并到下一帧；滚动先到时取消重复测量。
   window.trackLog = (name) => {
     if (frames[name]) return;
     frames[name] = requestAnimationFrame(() => {
       frames[name] = 0;
-      const body = $(name + '-body'),
-        view = views[name],
-        data = view.data;
-      if (
-        view.fetching ||
-        !data?.rows.length ||
-        !body.clientHeight ||
-        selectionHeld() ||
-        locationToReveal
-      )
-        return;
-      const first = body.querySelector('.log-row'),
-        last = body.lastElementChild?.previousElementSibling;
-      if (!first || !last) return;
-      const top = body.scrollTop,
-        bottom = top + body.clientHeight;
-      const from = first.offsetTop,
-        end = last.offsetTop + last.offsetHeight;
-      const follow = $(name + '-follow');
-      if (
-        follow.checked &&
-        data.start + data.rows.length >= data.count &&
-        body.scrollHeight - bottom <= 3
-      )
-        return;
-      if (window.localFindHold?.(name) && (top < from || bottom > end)) window.releaseLocalFind?.();
-      // 靠近切片边缘时提前加载相邻行。长距离拖动越过占位区域时，用压缩比例把像素距离换算成行数。
-      const edge = Math.min(40, data.size / 4) * logRowHeight();
-      let rank;
-      if (data.start && top < from + edge) {
-        rank = top < from ? data.start - Math.ceil((from - top) / data.scale) : data.start;
-      } else if (data.start + data.rows.length < data.count && bottom > end - edge) {
-        rank = data.start + data.rows.length + Math.max(0, Math.floor((bottom - end) / data.scale));
-      } else return;
-      const target = Math.max(1, Math.min(data.pages, Math.floor(rank / data.size) + 1));
-      // 滚动只临时浏览历史。跟随开启时保留 'last' 作为下一批实时数据的请求位置，
-      // 用当前切片的页码判断滚动边界，避免滚轮事件和布局变化改写复选框。
-      if (data.page === target && top < end && bottom > from) return;
-      if (view.fetching) return;
-      const previous = view.page;
-      if (!follow.checked) view.page = target;
-      const requestedPage = view.page;
-      view.fetching = true;
-      ++sizeGeneration;
-      const seek = top >= end || bottom <= from;
-      const ratio = top / Math.max(1, body.scrollHeight - body.clientHeight);
-      // 拖动到远处时只重新分配上下占位高度，保持滚动范围不变，新数据到达前仍显示旧行。
-      let restorePadding = () => {};
-      if (seek) {
-        const pad = body.firstElementChild,
-          tail = body.lastElementChild;
-        const before = pad.style.height,
-          after = tail.style.height;
-        restorePadding = () => {
-          pad.style.height = before;
-          tail.style.height = after;
-        };
-        const total = pad.offsetHeight + tail.offsetHeight;
-        const start = Math.min(top, total);
-        pad.style.height = start + 'px';
-        tail.style.height = total - start + 'px';
-      }
-      api
-        .page({ page: target, filtered: name === 'hit', limit: paused ? data.count : undefined })
-        .then((next) => {
-          if (
-            // 拖动未停时丢弃过期位置，恢复真实占位高度供下一帧重新计算。
-            Math.abs(body.scrollTop - top) > 2 ||
-            view.page !== requestedPage ||
-            view.data !== data ||
-            revision !== next.revision ||
-            selectionHeld()
-          ) {
-            if (view.page === requestedPage && view.data === data) view.page = previous;
-            return;
-          }
-          if (seek) {
-            const position = Math.max(
-              0,
-              Math.min(next.rows.length - 1, Math.floor(rank) - next.start),
-            );
-            next.seek = { position, ratio };
-          }
-          renderView(name, next, true);
-          window.refreshFindDecorations?.();
-        })
-        .catch((e) => {
-          if (view.page === requestedPage && view.data === data) view.page = previous;
-          notice(e.message);
-        })
-        .finally(() => {
-          if (view.data === data) restorePadding();
-          view.fetching = false;
-          window.trackLog(name);
-        });
+      trackViewport(name);
     });
   };
+  function trackViewport(name) {
+    if (frames[name]) {
+      cancelAnimationFrame(frames[name]);
+      frames[name] = 0;
+    }
+    const body = $(name + '-body'),
+      view = views[name],
+      data = view.data;
+    if (!data?.rows.length || !body.clientHeight || selecting || locationToReveal) {
+      clearPreview(body);
+      return;
+    }
+    const first = body.querySelector('.log-row'),
+      last = body.lastElementChild?.previousElementSibling;
+    if (!first || !last) return;
+    const top = body.scrollTop,
+      bottom = top + body.clientHeight;
+    const from = first.offsetTop,
+      end = last.offsetTop + last.offsetHeight;
+    // 即使上一请求尚未返回，也要在越过加载范围的第一帧保留画面。
+    // 部分进入占位区也要保护画面，短文件末尾的自然留白除外。
+    const uncovered =
+      (data.start > 0 && top < from - 1) ||
+      (data.start + data.rows.length < data.count && bottom > end + 1);
+    if (uncovered) beginPreview(body, last, from, end);
+    else revealPreview(name, body, top);
+    if (view.fetching) return;
+    // 选区只阻止本窗口的预读。视口越过已加载行时必须换行，否则只剩空白占位。
+    const holdSelection = () =>
+      selecting || (top >= from && bottom <= end && selectedLogBody() === body);
+    if (holdSelection()) return;
+    const follow = $(name + '-follow');
+    if (
+      follow.checked &&
+      data.start + data.rows.length >= data.count &&
+      body.scrollHeight - bottom <= 3
+    )
+      return;
+    if (window.localFindHold?.(name) && (top < from || bottom > end)) window.releaseLocalFind?.();
+    // 靠近切片边缘时提前加载相邻行。长距离拖动越过占位区域时，用压缩比例把像素距离换算成行数。
+    const edge = Math.min(40, data.size / 4) * logRowHeight();
+    let rank;
+    if (data.start && top < from + edge) {
+      rank = top < from ? data.start - Math.ceil((from - top) / data.scale) : data.start;
+    } else if (data.start + data.rows.length < data.count && bottom > end - edge) {
+      rank = data.start + data.rows.length + Math.max(0, Math.floor((bottom - end) / data.scale));
+    } else return;
+    const target = Math.max(1, Math.min(data.pages, Math.floor(rank / data.size) + 1));
+    // 滚动只临时浏览历史。跟随开启时保留 'last' 作为下一批实时数据的请求位置，
+    // 用当前切片的页码判断滚动边界，避免滚轮事件和布局变化改写复选框。
+    if (data.page === target && top < end && bottom > from) return;
+    const previous = view.page;
+    if (!follow.checked) view.page = target;
+    const requestedPage = view.page;
+    view.fetching = true;
+    ++sizeGeneration;
+    const seek = top >= end || bottom <= from;
+    const ratio = top / Math.max(1, body.scrollHeight - body.clientHeight);
+    api
+      .page({ page: target, filtered: name === 'hit', limit: paused ? data.count : undefined })
+      .then((next) => {
+        if (
+          // 拖动未停时丢弃过期位置，下一帧直接请求最新位置。
+          Math.abs(body.scrollTop - top) > 2 ||
+          view.page !== requestedPage ||
+          view.data !== data ||
+          revision !== next.revision ||
+          holdSelection()
+        ) {
+          if (view.page === requestedPage && view.data === data) view.page = previous;
+          return;
+        }
+        if (seek) {
+          const position = Math.max(
+            0,
+            Math.min(next.rows.length - 1, Math.floor(rank) - next.start),
+          );
+          next.seek = { position, ratio };
+        }
+        renderView(name, next, true);
+        window.refreshFindDecorations?.();
+      })
+      .catch((e) => {
+        if (view.page === requestedPage && view.data === data) view.page = previous;
+        clearPreview(body);
+        notice(e.message);
+      })
+      .finally(() => {
+        view.fetching = false;
+        window.trackLog(name);
+      });
+  }
   for (const name of ['all', 'hit']) {
     const body = $(name + '-body');
-    body.addEventListener('scroll', () => window.trackLog(name), { passive: true });
+    body.addEventListener('scroll', () => trackViewport(name), { passive: true });
     new ResizeObserver(() => window.trackLog(name)).observe(body);
     $(name + '-last').title = en ? 'Follow latest' : '跟随最新';
     $(name + '-export').textContent = en ? 'Export visible rows' : '导出可见行';

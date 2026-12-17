@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.16-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.17-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -749,18 +749,60 @@ async function run() {
     body.scrollLeft = body.scrollWidth;
     if (body.scrollLeft < 1000) throw Error('Horizontal range');
     const gutter = body.querySelectorAll('.line-no')[1];
+    // 即使首屏只显示短行号，也应按末行 100000 的六位宽度居中显示。
+    const style = getComputedStyle(gutter);
+    if (style.textAlign !== 'center' || style.getPropertyValue('--line-number-width') !== '6ch')
+      throw Error('Unexpected line number alignment or width');
+    const sample = gutter.cloneNode(false);
+    sample.textContent = '100000';
+    sample.style.width = 'max-content';
+    gutter.after(sample);
+    const difference = gutter.offsetWidth - sample.offsetWidth;
+    sample.remove();
+    if (Math.abs(difference) > 1) throw Error('Line number width mismatch: ' + difference);
     if (Math.abs(gutter.getBoundingClientRect().left - body.getBoundingClientRect().left) > 12)
       throw Error('Gutter not pinned');
   });
-  await p.evaluate(async () => {
+  const pendingSeek = await p.evaluateHandle(() => {
     const body = $('all-body');
-    for (const fraction of [0.7, 0.08, 0.9, 0.5, 0.99, 0.15, 1]) {
-      body.scrollTop = body.scrollHeight * fraction;
-      await new Promise(requestAnimationFrame);
-    }
+    // 模拟选中部分正文后直接拖动滚动条，不能依赖第二次滚轮事件恢复。
+    const text = body.querySelector('.log-text').lastChild;
+    getSelection().setBaseAndExtent(text, 0, text, 3);
+    if (selectedLogBody() !== body) throw Error('Missing selection before seek');
+    // 暂停第一次远距离取数，直到连续反向拖动结束，避免依赖机器速度或动画时长。
+    const page = api.page;
+    const gate = {};
+    api.page = async (args) => {
+      if (!args.filtered && views.all.fetching) {
+        api.page = page;
+        await new Promise((resolve) => (gate.release = resolve));
+      }
+      return page(args);
+    };
+    body.scrollTop = body.scrollHeight * 0.7;
+    return gate;
   });
+  try {
+    await p.waitForFunction((gate) => !!gate.release, pendingSeek);
+    const preview = p.locator('#all-panel .seek-preview');
+    await preview.waitFor({ state: 'visible' });
+    await p.evaluate(async () => {
+      const body = $('all-body');
+      for (const fraction of [0.08, 0.9, 0.5, 0.99, 0.15, 1]) {
+        body.scrollTop = body.scrollHeight * fraction;
+        await new Promise(requestAnimationFrame);
+      }
+    });
+    assert.ok(await preview.isVisible(), 'Preview disappeared while the log request was pending');
+  } finally {
+    await pendingSeek.evaluate((gate) => gate.release?.());
+    await pendingSeek.dispose();
+  }
   await p.waitForFunction(
-    () => visibleLogs('all').at(-1)?.id === 100000 && $('all-body').scrollLeft === 0,
+    () =>
+      visibleLogs('all').at(-1)?.id === 100000 &&
+      $('all-body').scrollLeft === 0 &&
+      !document.querySelector('#all-panel .seek-preview'),
   );
   await p.evaluate(() => {
     applyDisplay({ ...displayOptions, wrap: true });

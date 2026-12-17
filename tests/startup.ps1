@@ -1,7 +1,7 @@
 # Measure until the page acknowledges ready, without a debugger or device.
 param([int]$Runs = 3)
 $ErrorActionPreference = 'Stop'
-$artifact = (Get-Item "$PSScriptRoot\..\dist\LogCatchNative-1.18.16-win-x64.exe").FullName
+$artifact = (Get-Item "$PSScriptRoot\..\dist\LogCatchNative-1.18.17-win-x64.exe").FullName
 $profile = Join-Path (Resolve-Path "$PSScriptRoot\..\build").Path ("startup-" + [guid]::NewGuid())
 # 等页面登记窗口后发送 WM_CLOSE，让测试实例走正常退出和保存流程。
 Add-Type -Name Window -Namespace NativeBench -MemberDefinition @'

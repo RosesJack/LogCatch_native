@@ -19,7 +19,7 @@ using std::string;
 using std::wstring;
 using Send = std::function<void(string, Json)>;
 
-inline constexpr char version[] = "1.18.16";
+inline constexpr char version[] = "1.18.17";
 inline constexpr wchar_t windowClass[] = L"LogCatchNative";
 inline constexpr UINT activateMessage = WM_APP + 4;
 inline const Json object = Json::object();

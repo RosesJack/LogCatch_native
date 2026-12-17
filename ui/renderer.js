@@ -435,6 +435,7 @@ function renderView(name, data, force = false) {
     previous.rows[0]?.id === data.rows[0]?.id &&
     previous.rows.at(-1)?.id === data.rows.at(-1)?.id &&
     previous.rows.length === data.rows.length &&
+    previous.lastLineId === data.lastLineId &&
     previous.count === data.count &&
     previous.scale === scale
   )
@@ -443,6 +444,9 @@ function renderView(name, data, force = false) {
     top = body.scrollTop,
     left = body.scrollLeft,
     fragment = document.createDocumentFragment();
+  // 以当前窗口完整结果集的最大行号定宽，ch 随日志字体和字号缩放。
+  const digits = String(data.lastLineId ?? data.count).length;
+  body.style.setProperty('--line-number-width', digits + 'ch');
   // 空态提示属于界面内容，不提供编辑器光标；有日志时保留跨行移动与选择。
   body.contentEditable = data.rows.length ? 'true' : 'false';
   // 记录视口内首行及其相对位置。替换相邻切片后按行 ID 恢复偏移，避免换行造成滚动跳动。

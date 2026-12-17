@@ -483,9 +483,7 @@ h1 {
   left: 0;
   display: inline-block;
   flex-shrink: 0;
-  width: 63px;
-  text-align: right;
-  padding-right: 13px;
+  text-align: center;
   background: #0e151f;
   color: #485d76;
   user-select: none;
@@ -5160,6 +5158,24 @@ body .log-body {
   pointer-events: none;
   user-select: none;
 }
+/* 同一片模糊区域覆盖交叠中的新旧日志，滚动条留在外面，不随正文失焦。 */
+.seek-preview {
+  position: absolute;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+body .seek-preview > .log-body,
+.seek-blur {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.seek-blur {
+  backdrop-filter: blur(3px);
+  z-index: 1;
+}
 body[data-filenames='hidden'] .file-source {
   display: none !important;
 }
@@ -5244,8 +5260,12 @@ body .log-body .log-row .line-no {
   white-space: nowrap !important;
   overflow-wrap: normal;
   word-break: keep-all;
-  width: max(63px, 11ch);
-  min-width: max(63px, 11ch);
+  box-sizing: content-box;
+  width: var(--line-number-width);
+  min-width: 0;
+  padding: 0 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
   flex: none;
   background: var(--log-background) !important;
 }
