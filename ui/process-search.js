@@ -38,6 +38,7 @@
     order = [];
   const label = (id) =>
     names.get(id) || (processNames[id] ? processNames[id] + ' · ' + id : 'PID ' + id);
+  window.refreshProcessSummary = summary;
   function summary() {
     const ids = draft ? [...draft] : selectedPids;
     const text =
@@ -49,7 +50,10 @@
           ? label(ids[0])
           : '';
     input.placeholder = text || L('text0128');
-    input.title = wrapper.title = ids.map(label).join('\n') || L('text0128');
+    input.title = wrapper.title =
+      ids
+        .map((id) => label(id) + (disabledPids.has(id) ? (en ? ' (paused)' : '（已暂停）') : ''))
+        .join('\n') || L('text0128');
     if (!draft) input.value = text;
   }
   function close(commit = true) {
@@ -58,6 +62,7 @@
       commit && (draft.size !== selectedPids.length || selectedPids.some((id) => !draft.has(id)));
     if (changed) {
       selectedPids = [...draft];
+      disabledPids = new Set(selectedPids.filter((id) => disabledPids.has(id)));
       processNames = Object.fromEntries(
         selectedPids
           .map((id) => [id, names.get(id)?.split(' · ')[0] || processNames[id]])
@@ -70,7 +75,10 @@
     ux.close(list);
     input.setAttribute('aria-expanded', 'false');
     summary();
-    if (changed) action(apply);
+    if (changed) {
+      renderFilterChips();
+      action(apply);
+    }
   }
   function checkRows() {
     for (const row of list.querySelectorAll('[data-pid]')) {
@@ -100,7 +108,8 @@
       row.type = 'button';
       row.dataset.pid = id;
       row.setAttribute('role', 'option');
-      row.textContent = row.title = text;
+      row.textContent = row.title =
+        text + (disabledPids.has(id) ? (en ? ' (paused)' : '（已暂停）') : '');
       row.onmousedown = (e) => e.preventDefault();
       row.onclick = () => toggle(id);
       fragment.append(row);
@@ -232,6 +241,7 @@
       )
         return;
       const next = {},
+        nextDisabled = new Set(),
         used = new Set();
       for (const id of ids) {
         const name = processNames[id];
@@ -243,11 +253,14 @@
           );
         const pid = match ? String(match.pid) : id;
         used.add(pid);
+        if (disabledPids.has(id)) nextDisabled.add(pid);
         if (match || name) next[pid] = match?.name || name;
       }
       if (ids.every((id) => used.has(id) && processNames[id] === next[id])) return;
       selectedPids = [...used];
+      disabledPids = nextDisabled;
       processNames = next;
+      renderFilterChips();
       names.clear();
       summary();
       await apply(true, true);
@@ -260,6 +273,8 @@
   $('devices').addEventListener('change', () => {
     const filtered = selectedPids.length > 0;
     selectedPids = [];
+    disabledPids.clear();
+    renderFilterChips();
     processNames = {};
     window.resetProcessOptions();
     if (filtered) action(apply);

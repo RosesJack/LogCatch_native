@@ -52,6 +52,8 @@ LangString OpenWith 1033 "Open with LogCatch Native"
 LangString OpenWith 2052 "使用 LogCatch Native 打开"
 LangString Require64 1033 "LogCatch Native requires 64-bit Windows."
 LangString Require64 2052 "LogCatch Native 需要 64 位 Windows 系统。"
+LangString AskClose 1033 "LogCatch Native is running. Close all windows of this installation and continue? Live capture and ongoing tasks will stop. Save your work first. Choose No to cancel installation."
+LangString AskClose 2052 "LogCatch Native 正在运行。是否关闭此安装目录下的所有应用窗口并继续安装？实时采集和进行中的任务将停止，请先保存工作。选择“否”将取消安装。"
 LangString CloseApp 1033 "Please close all LogCatch Native windows, then retry."
 LangString CloseApp 2052 "请先关闭所有 LogCatch Native 窗口，再重试。"
 LangString RuntimeCheck 1033 "Checking Microsoft Edge WebView2 Runtime..."
@@ -107,6 +109,25 @@ Section "LogCatch Native"
     SetErrorLevel 1
     Abort
   runtimeReady:
+  ; 两种安装包共用检查。静默安装没有用户确认，不自动关闭应用。
+  IfFileExists "$INSTDIR\LogCatchNative.exe" 0 appReady
+  checkApp:
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --install-check "$INSTDIR\LogCatchNative.exe"' $0
+    IfErrors closeFailed
+    StrCmp $0 0 appReady
+    StrCmp $0 32 0 closeFailed
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(AskClose)" /SD IDNO IDNO cancelInstall
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --install-close "$INSTDIR\LogCatchNative.exe"' $0
+    IfErrors closeFailed
+    StrCmp $0 0 checkApp
+  closeFailed:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CloseApp)" /SD IDCANCEL IDRETRY checkApp
+  cancelInstall:
+    SetErrorLevel 1602
+    Abort
+  appReady:
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File /oname=LogCatchNative.exe "${APP}"

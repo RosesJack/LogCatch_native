@@ -197,6 +197,16 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
     if (type == "save") {
         require(items.size() < 100, "text0139");
         items.insert(items.begin(), make(input, name));
+    } else if (type == "delete" && input.contains("ids")) {
+        // 先核对全部 ID，再一次写回，避免部分删除或逐条重写收藏文件。
+        const auto& ids = input.at("ids");
+        require(ids.is_array() && !ids.empty() && ids.size() <= 100, "text0141");
+        const auto selected = ids.get<std::set<string>>();
+        auto before = items.size();
+        items.erase(std::remove_if(items.begin(), items.end(),
+                                   [&](const auto& item) { return selected.contains(str(item, "id")); }),
+                    items.end());
+        require(before - items.size() == selected.size(), "text0141");
     } else {
         auto it = std::find_if(items.begin(), items.end(), [&](const auto& x) { return str(x, "id") == id; });
         require(it != items.end(), "text0141");

@@ -41,6 +41,18 @@
     const append = t('追加', 'Append'),
       replace = t('覆盖', 'Replace');
     switch (kind) {
+      case 'delete-favorites':
+        return [
+          t('删除选中收藏？', 'Delete selected favorites?'),
+          details,
+          [['yes', t('删除', 'Delete')]],
+        ];
+      case 'delete-notes':
+        return [
+          t('删除选中标注？', 'Delete selected annotations?'),
+          details,
+          [['yes', t('删除', 'Delete')]],
+        ];
       case 'nonLogPolicy':
         return [
           t('是否加载疑似非日志文件？', 'Include unrecognized files?'),
@@ -74,19 +86,12 @@
           ],
         ];
       case 'favorites':
-      case 'apply':
         return [
-          kind === 'favorites'
-            ? t('导入收藏', 'Import favorites')
-            : t('应用收藏', 'Apply favorite'),
+          t('导入收藏', 'Import favorites'),
           t(
-            '追加时按关键词去重，保留已有的颜色和匹配设置。',
-            'Append keeps existing keywords, colors and matching options.',
-          ) +
-            ' ' +
-            (kind === 'favorites'
-              ? t('覆盖会替换整个收藏库。', 'Replace overwrites your entire collection.')
-              : t('覆盖会替换当前搜索条件。', 'Replace overwrites current rules.')),
+            '追加时按关键词去重，保留已有的颜色和匹配设置。覆盖会替换整个收藏库。',
+            'Append keeps existing keywords, colors and matching options. Replace overwrites your entire collection.',
+          ),
           [
             ['append', append],
             ['replace', replace],
@@ -126,7 +131,10 @@
         const b = el('button', name);
         b.dataset.value = value;
         b.className =
-          ['current', 'replace'].includes(value) || kind === 'clear'
+          ['current', 'replace'].includes(value) ||
+          kind === 'clear' ||
+          kind === 'delete-notes' ||
+          kind === 'delete-favorites'
             ? 'danger'
             : value === buttons[0][0]
               ? 'primary'
@@ -152,7 +160,7 @@
         { opacity: 0, translate: '0 6px' },
         { opacity: 1, translate: '0 0' },
       ]);
-      (['apply', 'favorites'].includes(kind) ? actions.lastChild : cancel).focus();
+      (kind === 'favorites' ? actions.lastChild : cancel).focus();
     });
   }
   let pending = Promise.resolve();
@@ -255,15 +263,15 @@
       '#all-last|#hit-last|.panels',
       '跟随、标注与导出',
       'Follow, annotate and export',
-      '跟随最新可自动回到底部。Ctrl+A 选择整个窗口，内容过大时可按时间段导出或拆分文件。',
-      'Follow latest tracks new lines. Ctrl+A selects the entire view. Export large selections by time or split into files.',
+      '双击日志正文查看格式化 JSON。选中时间戳或字节数，右键换算并标注。跟随最新可自动回到底部。Ctrl+A 选择整个窗口，内容过大时可按时间段导出或拆分文件。',
+      'Double-click to format JSON. Select a timestamp or byte count and right-click to annotate the conversion. Follow latest tracks new lines. Ctrl+A selects the entire view. Export large selections by time or split into files.',
     ],
     [
       '#favorites-toggle|header',
       '保存常用条件',
       'Save favorites',
-      '收藏可加描述，也能导入和导出。追加时保留已有关键词，覆盖前请核对当前内容。',
-      'Describe, import or export favorites. Append keeps existing keywords. Review current content before replacing.',
+      '直接使用会替换当前条件，追加会保留已有关键词。勾选带描述的收藏，点「一键标注」可给全部日志中的匹配行添加描述，已有标注会保留。',
+      'Use now replaces your filters. Append keeps existing keywords. Select favorites with descriptions to annotate matching lines across all logs without overwriting existing notes.',
     ],
     [
       '#toolbar-more',

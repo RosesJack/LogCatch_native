@@ -183,7 +183,7 @@
   document.addEventListener(
     'keydown',
     (e) => {
-      if (e.isComposing || document.querySelector('.app-question[open]')) return;
+      if (e.isComposing || document.querySelector('.app-question[open],#json-viewer[open]')) return;
       if (!overlay.hidden) {
         if (e.key === 'Escape') {
           e.preventDefault();

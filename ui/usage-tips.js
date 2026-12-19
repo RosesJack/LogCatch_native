@@ -9,7 +9,29 @@
     L('text0476'),
     L('text0477'),
     L('text0478'),
+    L('tipFavoriteDelete'),
+    L('tipIncludeFiles'),
     ...[
+      [
+        '点击进程、级别或关键词标签可暂停和恢复筛选，点击 × 移除单项。',
+        'Click a process, level or keyword to pause or resume it. Click × to remove it.',
+      ],
+      [
+        '标注侧栏可多选删除。搜索后，全选只勾选搜索结果。',
+        'Select multiple annotations to delete. After a search, Select all covers only matching annotations.',
+      ],
+      [
+        '双击含 JSON 的日志正文，或右键选择格式化查看 JSON。',
+        'Double-click a log with JSON or right-click to open the formatted viewer.',
+      ],
+      [
+        '选中时间戳或字节数后右键，换算结果可直接标注在这一行。',
+        'Select a timestamp or byte count and right-click to annotate the conversion.',
+      ],
+      [
+        '收藏可直接使用或追加条件。勾选带描述的收藏可一键标注全部日志中的匹配行。',
+        'Use or append favorites, or select favorites with descriptions to annotate matching lines.',
+      ],
       [
         '安装版支持在资源管理器中右键打开文件夹，子文件夹也会扫描。',
         'With the installed app, right-click a folder in Explorer to scan it and its subfolders.',

@@ -127,8 +127,8 @@
   };
   api.onAnnotationsChanged(() => window.reloadAnnotations?.());
   window.editAnnotation = open;
-  window.reloadAnnotations = async () => {
-    notes = await api.annotations();
+  window.reloadAnnotations = async (updated) => {
+    notes = updated || (await api.annotations());
     if (editing && !notes[editing.noteKey]) {
       editing = null;
       ux.close(panel);

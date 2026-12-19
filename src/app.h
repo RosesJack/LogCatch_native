@@ -19,7 +19,7 @@ class Workbench {
     std::unique_ptr<Engine> engine;
     Devices devices;
     Updates updates;
-    Queue control, discovery, findAll, findHit, exports, network, dialogs;
+    Queue control, discovery, findAll, findHit, marking, exports, network, dialogs;
     ULONGLONG started = 0, checkpoint = 0;
     uint64_t baseElapsed = 0;
     string lastError;

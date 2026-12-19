@@ -22,6 +22,58 @@
     draft = '',
     active = null,
     frame = null;
+  // 勾选状态独立于虚拟列表，滚动回收卡片不会影响选区。
+  const selected = new Set(),
+    en = document.documentElement.lang === 'en';
+  const bar = document.createElement('div'),
+    all = document.createElement('input'),
+    labelAll = document.createElement('label'),
+    removeSelected = document.createElement('button');
+  bar.className = 'note-batch';
+  all.type = 'checkbox';
+  all.id = 'note-select-all';
+  labelAll.append(all, en ? 'Select all' : '全选');
+  removeSelected.id = 'note-delete-selected';
+  bar.append(labelAll, removeSelected);
+  list.before(bar);
+  function syncSelection() {
+    all.disabled = !shown.length;
+    all.checked = !!shown.length && selected.size === shown.length;
+    all.indeterminate = !!selected.size && !all.checked;
+    removeSelected.disabled = !selected.size;
+    removeSelected.textContent = (en ? 'Delete' : '删除选中') + ' (' + selected.size + ')';
+  }
+  syncSelection();
+  all.onchange = () => {
+    selected.clear();
+    if (all.checked) for (const [key] of shown) selected.add(key);
+    for (const box of list.querySelectorAll('.note-select')) box.checked = all.checked;
+    syncSelection();
+  };
+  removeSelected.onclick = () =>
+    action(async () => {
+      const keys = [...selected];
+      if (!keys.length) return;
+      const answer = await window.askLog(
+        'delete-notes',
+        en
+          ? 'Permanently delete ' + keys.length + ' annotations? Log lines will be kept.'
+          : '将永久删除 ' + keys.length + ' 条标注，原始日志会保留。此操作无法撤销。',
+      );
+      if (answer.value !== 'yes') return;
+      const count = await api['annotation-delete']({ keys });
+      if (keys.includes(pendingKey)) {
+        jumpToken++;
+        pendingKey = null;
+        $('note-jump-status').textContent = '';
+      }
+      if (keys.includes(editing)) editing = null;
+      if (keys.includes(active)) active = null;
+      selected.clear();
+      syncSelection();
+      await window.reloadAnnotations();
+      window.showLogTip(en ? 'Deleted ' + count + ' annotations' : '已删除 ' + count + ' 条标注');
+    });
   function schedule() {
     if (frame !== null) return;
     frame = requestAnimationFrame(() => {
@@ -150,10 +202,21 @@
         card = document.createElement('article');
       card.className = 'note-sidebar-card' + (active === key ? ' active' : '');
       card.dataset.key = key;
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.className = 'note-select';
+      box.checked = selected.has(key);
+      box.setAttribute('aria-label', (en ? 'Select ' : '选择标注 ') + notes[key].slice(0, 60));
+      box.onchange = () => {
+        if (box.checked) selected.add(key);
+        else selected.delete(key);
+        syncSelection();
+      };
+      card.append(box);
       card.classList.toggle('note-jump-pending', pendingKey === key);
       card.setAttribute('aria-busy', String(pendingKey === key));
       card.onclick = (event) => {
-        if (!event.target.closest('button,textarea')) action(() => jump(key));
+        if (!event.target.closest('button,textarea,input')) action(() => jump(key));
       };
       card.style.top = offsets[i] + 'px';
       const source = document.createElement('small');
@@ -232,6 +295,12 @@
         text.toLowerCase().includes(query) ||
         (contexts[key]?.file || '').toLowerCase().includes(query),
     );
+    // 搜索后只保留仍可见的勾选，避免误删隐藏项。
+    if (selected.size) {
+      const visible = new Set(shown.map(([key]) => key));
+      for (const key of selected) if (!visible.has(key)) selected.delete(key);
+    }
+    syncSelection();
     $('note-total').textContent = Object.keys(notes).length;
     if (reset) list.scrollTop = 0;
     render();
@@ -239,7 +308,7 @@
   async function load() {
     const token = ++loadToken;
     try {
-      const value = await api['annotation-list']();
+      const value = await api['annotation-list']({ compact: true });
       if (token !== loadToken) return;
       notes = value.notes;
       contexts = value.contexts;

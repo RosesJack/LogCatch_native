@@ -83,13 +83,21 @@ void Workbench::asyncDispatch(const string& id, const string& name, Json data, J
             });
             return;
         }
-        if (name == "export-all" || name == "find-global") {
+        if (name == "export-all" || name == "find-global" || name == "mark-favorites") {
+            if (name == "mark-favorites") {
+                require(engine != nullptr, lastError);
+                // 在排队前分配序号，取消操作也能阻止尚未启动的扫描。
+                data["ticket"] = engine->call("mark-ticket");
+            }
             if (name == "export-all") {
                 checkTarget(wide(files[0].get<string>()));
                 data["destination"] = files[0];
             }
             // 记录请求对应的引擎，执行时在共享锁下复核，避免把排队中的旧请求交给重建后的引擎。
-            auto& queue = name == "export-all" ? exports : str(data, "channel") == "hit" ? findHit : findAll;
+            auto& queue = name == "mark-favorites"        ? marking
+                          : name == "export-all"          ? exports
+                          : str(data, "channel") == "hit" ? findHit
+                                                          : findAll;
             queue.post([this, id, name, data = std::move(data), expected = engine.get()] {
                 try {
                     std::shared_lock lock(lifetime);

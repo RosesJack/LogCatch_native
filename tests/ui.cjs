@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.18-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.19-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -289,8 +289,7 @@ async function checkImportUi() {
     renderRules();
     return favoriteItems[0].rules.length;
   });
-  await p.locator('.favorite-actions button').first().click();
-  await p.click('.app-question [data-value="append"]');
+  await p.locator('.favorite-append').first().click();
   await p.waitForFunction(
     (n) => rules.length === n + 1 && !queryPending && $('favorites-panel').hidden,
     count,
@@ -298,8 +297,7 @@ async function checkImportUi() {
   assert.equal(await p.evaluate(() => rules[1].color), '#119922');
   await p.evaluate(() => $('favorites-toggle').click());
   await p.waitForSelector('.favorite-actions button');
-  await p.locator('.favorite-actions button').first().click();
-  await p.click('.app-question [data-value="replace"]');
+  await p.locator('.favorite-use').first().click();
   await p.waitForFunction((n) => rules.length === n && !queryPending, count);
   // 从磁盘取得真实 File，将拖放事件送入窗口，检查未知格式策略、去重与时间排序。
   const extra = path.join(root, 'early.log'),
@@ -355,6 +353,156 @@ async function checkImportUi() {
   }
   await p.evaluate(() => api.preferences({ importPolicy: 'ask', nonLogPolicy: 'ask' }));
   console.log('Import preferences, project search, selection, random colors and favorites passed');
+}
+// 真实窗口交互验证 JSON 保真、两种换算共存、勾选和批量标注。
+async function checkLogActions() {
+  const file = path.join(root, 'actions.log');
+  fs.writeFileSync(
+    file,
+    [
+      '[tag] response {"id":9007199254740993123,"items":[1,"a}b",false]}',
+      'stamp 1700000000123 size 1073741824',
+      'warn connection',
+      'warn network',
+      'skip this',
+      'large ' + JSON.stringify({ s: 'a'.repeat(18000), tail: true }),
+    ].join('\n'),
+  );
+  await open([file]);
+  await p.waitForFunction(() => views.all.data?.count === 6 && !views.all.data.indexing);
+  const rows = p.locator('#all-body .log-row .log-text');
+  await rows.first().dblclick({ position: { x: 90, y: 6 } });
+  await p.waitForSelector('#json-viewer[open]');
+  const content = await p.innerText('#json-viewer pre');
+  assert.match(content, /9007199254740993123/);
+  assert.equal(JSON.parse(content).items[1], 'a}b');
+  await p.keyboard.press('Escape');
+  await rows.last().click({ button: 'right', position: { x: 90, y: 6 } });
+  await p.click('#view-json');
+  await p.waitForSelector('#json-viewer[open]');
+  assert.equal(JSON.parse(await p.innerText('#json-viewer pre')).tail, true);
+  await p.keyboard.press('Escape');
+  for (const [value, id] of [
+    ['1700000000123', 'convert-time'],
+    ['1073741824', 'convert-size'],
+  ]) {
+    await p.evaluate((value) => {
+      const el = $('all-body').querySelectorAll('.log-row .log-text')[1];
+      const node = el.lastChild,
+        start = node.textContent.indexOf(value);
+      $('all-body').focus();
+      getSelection().setBaseAndExtent(node, start, node, start + value.length);
+      el.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 180,
+          clientY: 185,
+        }),
+      );
+    }, value);
+    await p.click('#' + id);
+    await p.waitForFunction(
+      async (v) => Object.values(await api.annotations()).some((s) => s.includes(v)),
+      value,
+    );
+  }
+  const text = await p.evaluate(async () => Object.values(await api.annotations())[0]);
+  assert.match(text, /UTC/);
+  assert.match(text, /1024 MB · 1 GB/);
+  await p.evaluate(async () => {
+    for (const [name, word, description] of [
+      ['desc', 'warn', 'Check transport'],
+      ['none', 'skip', ''],
+      ['other', 'network', 'Network issue'],
+    ]) {
+      await api.favorites({
+        type: 'save',
+        name,
+        rules: [{ text: word, color: '#cd2244' }],
+        description,
+        mode: 'any',
+      });
+    }
+    $('favorites-toggle').click();
+  });
+  await p.waitForSelector('#favorite-check-all');
+  await p.check('#favorite-check-all');
+  assert.equal(await p.locator('.favorite-mark-check:not(:checked)').count(), 0);
+  await p.click('#favorite-mark');
+  await p.waitForFunction(async () =>
+    Object.values(await api.annotations()).some((s) => s.includes('Check transport')),
+  );
+  const notes = await p.evaluate(async () => Object.values(await api.annotations()));
+  assert.equal(notes.length, 3);
+  assert.ok(notes.some((s) => s.includes('Network issue') && s.includes('Check transport')));
+  await p.waitForSelector('#favorite-mark-progress', { state: 'hidden' });
+  // 卡片内容可勾选，编辑按钮不冒泡；无描述项也能批量删除。
+  await p.uncheck('#favorite-check-all');
+  const cards = p.locator('.favorite-card');
+  const before = await cards.count();
+  await cards.first().locator('.favorite-tags').click();
+  await cards.nth(1).locator('.favorite-tags').click();
+  await cards.first().locator('.favorite-actions button').last().click();
+  assert.equal(await p.locator('.favorite-mark-check:checked').count(), 2);
+  await p.click('#favorite-delete');
+  await p.click('.question-actions button:first-child');
+  await p.click('#favorite-delete');
+  await p.click('.question-actions [data-value=yes]');
+  await p.waitForFunction(
+    async (count) => (await api.favorites({ type: 'list' })).length === count,
+    before - 2,
+  );
+  assert.equal(await p.locator('.favorite-mark-check:checked').count(), 0);
+  // 搜索后的全选仅作用于可见结果，取消确认保留勾选。
+  await p.evaluate(() => {
+    $('favorites-close').click();
+    $('note-sidebar-toggle-all').click();
+  });
+  await p.waitForFunction(() => document.querySelectorAll('.note-select').length === 3);
+  await p.locator('.note-select').first().check();
+  assert.ok(await p.locator('#note-select-all').evaluate((b) => b.indeterminate));
+  await p.fill('#note-sidebar-search', 'Network issue');
+  await p.check('#note-select-all');
+  const n = await p.locator('.note-select:checked').count();
+  assert.ok(n > 0 && n < 3);
+  await p.click('#note-delete-selected');
+  await p.click('.question-actions button:first-child');
+  await p.click('#note-delete-selected');
+  await p.click('.question-actions [data-value=yes]');
+  await p.waitForFunction(
+    async (count) => Object.keys(await api.annotations()).length === count,
+    3 - n,
+  );
+  await p.fill('#note-sidebar-search', '');
+  await p.click('#note-sidebar-toggle-all');
+  await p.selectOption('#query-level', 'W');
+  await p.waitForFunction(async () => (await api.settings()).level === 'W');
+  await p.click('.level-chip button:first-child');
+  await p.waitForFunction(async () => (await api.settings()).pausedFilters?.level === 'W');
+  await p.click('.level-chip button:first-child');
+  await p.waitForFunction(async () => (await api.settings()).level === 'W');
+  await p.evaluate(() => (window.manualSearch = true));
+  await p.click('.level-chip button:last-child');
+  assert.match(await p.innerText('.effective-summary'), /WARN\+/);
+  await p.evaluate(() => {
+    window.manualSearch = false;
+    return apply(true);
+  });
+  assert.equal(await p.locator('.level-chip,.effective-summary').count(), 0);
+  await p.evaluate(() => {
+    $('keyword').value = 'warn';
+    addKeyword(true);
+  });
+  await p.waitForFunction(() => !querySubmitting);
+  await p.click('#rules .rule-text');
+  await p.waitForFunction(async () => (await api.settings()).rules[0]?.disabled);
+  await p.click('#rules .rule-text');
+  await p.waitForFunction(async () => !(await api.settings()).rules[0]?.disabled);
+  await p.click('#reset-rules');
+  await p.waitForFunction(() => !querySubmitting);
+  console.log('Batch annotation deletion and level filter chips passed');
+  console.log('JSON, long lines, timestamp and size conversion, favorite annotation batch passed');
 }
 async function run() {
   // 构建过原生测试时，使用其工具副本覆盖真实设备枚举、启动子进程和管道读取。
@@ -710,6 +858,13 @@ async function run() {
   await p.waitForFunction(
     async () => (await api.settings()).pids.length === 2 && views.hit.data?.count === 117,
   );
+  await p.click('#process-filter');
+  await p.click('#process-filter');
+  const togglePid = '.process-chip[data-pid="1359"] button:first-child';
+  await p.click(togglePid);
+  await p.waitForFunction(async () => (await api.settings()).pids.join() === '1357');
+  await p.click(togglePid);
+  await p.waitForFunction(async () => (await api.settings()).pids.length === 2);
   await p.click('#process-filter');
   await p.waitForSelector('#process-options [data-pid="1352"]');
   assert.deepEqual(
@@ -1134,10 +1289,15 @@ async function run() {
   fs.writeFileSync(path.join(folder, 'child', 'nested.log'), 'log line\n');
   fs.writeFileSync(path.join(folder, 'readme.md'), 'not a log\n');
   await open([folder]);
+  // 外部打开等待格式确认时，保留加载提示和已检查文件数。
   await p.waitForSelector('.app-question [data-value="include"]');
   assert.ok(!(await p.evaluate(() => views.all.data?.count)));
+  assert.ok(await p.isVisible('#all-body .is-loading'));
+  assert.match(await p.innerText('#search-task-label'), /2 \/ 2/);
   await p.click('.app-question [data-value="skip"]');
   await p.waitForFunction(() => views.all.data?.count === 1);
+  await close();
+  await checkLogActions();
   console.log('100k row rapid seeking, horizontal clamping and sticky numbers passed');
   assert.deepEqual(errors, []);
   console.log(

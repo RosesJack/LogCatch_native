@@ -24,7 +24,9 @@ struct Search {
 };
 
 // 按文件夹内路径稳定排序。不要进入联接点，以免形成循环或意外越出选中的目录。
-void collect(const fs::path& root, Paths& files, size_t& skipped, const std::atomic<bool>& closing) {
+template <class Report>
+void collect(const fs::path& root, Paths& files, size_t& skipped, const std::atomic<bool>& closing,
+             Report&& report) {
     auto attrs = GetFileAttributesW(root.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         ++skipped;
@@ -51,6 +53,7 @@ void collect(const fs::path& root, Paths& files, size_t& skipped, const std::ato
                 return;
             if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L".."))
                 continue;
+            report();
             auto path = dir / entry.cFileName;
             if (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
                 ++skipped;
@@ -136,17 +139,53 @@ void Workbench::selectImport(const string& id, Json paths) {
     const bool en = english;
     Paths found;
     size_t skipped = 0, unknown = 0;
+    // 遍历时总数未知，格式识别时按实际文件数推进。限频以免大量小文件挤占界面线程。
+    const bool shell = id == "shell-import";
+    ULONGLONG nextUpdate = GetTickCount64() + 100;
+    size_t checked = 0;
+    auto report = [&](bool checking = false, bool force = false) {
+        if (!shell)
+            return;
+        const auto now = GetTickCount64();
+        if (!force && now < nextUpdate)
+            return;
+        nextUpdate = now + 100;
+        send("project-load", {{"loading", true},
+                              {"shellScan", true},
+                              {"found", found.size()},
+                              {"checked", checked},
+                              {"checking", checking}});
+    };
     for (const auto& item : paths) {
         if (closing)
             return;
-        collect(fs::path(wide(item.get_ref<const string&>())).lexically_normal(), found, skipped, closing);
+        collect(fs::path(wide(item.get_ref<const string&>())).lexically_normal(), found, skipped, closing,
+                report);
+        report();
     }
+    // 已同意一并加载时不再打开每个文件读取 4 KiB 样本。项目占用状态仍在扫描后重新取得。
+    auto policy = std::make_shared<std::packaged_task<bool()>>(
+        [this] { return str(settings.data, "nonLogPolicy") == "include"; });
+    auto ready = policy->get_future();
+    control.post([policy] { (*policy)(); });
+    const bool trusted = ready.get();
+    Json selected = array;
     std::vector<std::pair<string, Kind>> candidates;
     wstring examples;
+    if (!trusted)
+        report(true, true);
     for (const auto& path : found) {
         if (closing)
             return;
+        if (trusted) {
+            selected.push_back(utf8(path));
+            if (shell)
+                report();
+            continue;
+        }
         const auto kind = classify(path);
+        ++checked;
+        report(true);
         if (kind == Kind::unreadable) {
             ++skipped;
             continue;
@@ -159,7 +198,9 @@ void Workbench::selectImport(const string& id, Json paths) {
     }
     if (closing)
         return;
-    if (candidates.empty())
+    if (!trusted)
+        report(true, true);
+    if (candidates.empty() && selected.empty())
         throw std::runtime_error(en ? "No readable files found." : "没有找到可读取的文件。");
     if (skipped)
         send("import-notice", en ? "Skipped unreadable files or links: " + std::to_string(skipped)
@@ -217,7 +258,6 @@ void Workbench::selectImport(const string& id, Json paths) {
                     : "已按偏好设置跳过 " + n + " 个疑似非日志文件，可在偏好设置中更改。");
         }
     }
-    Json selected = array;
     for (auto& [path, kind] : candidates)
         if (kind == Kind::log || includeOthers)
             selected.push_back(std::move(path));

@@ -12,6 +12,17 @@
   task.innerHTML = L('text0424');
   $('notice').before(task);
   window.updateSearchProgress = (stats) => {
+    // 预扫描未创建引擎任务。避免空闲轮询覆盖进度，也不显示无法取消的索引按钮。
+    $('search-task-cancel').hidden = !!shellScan;
+    if (shellScan) {
+      task.hidden = false;
+      $('search-task-label').textContent = scanLabel();
+      const progress = $('search-task-progress');
+      if (shellScan.checking && shellScan.found)
+        progress.value = Math.floor((shellScan.checked * 100) / shellScan.found);
+      else progress.removeAttribute('value');
+      return;
+    }
     // IPC 尚未确认时，后台可能仍返回上一轮完成状态；保持不确定进度。
     if (querySubmitting) stats = { queryRunning: true, indexing: true };
     scanning = !!stats.scanning;
@@ -41,6 +52,7 @@
       $('search-task-label').textContent = stats.scanning ? L('text0427') : L('text0300');
     }
   };
+  if (shellScan) window.updateSearchProgress({});
   $('search-task-cancel').onclick = () =>
     action(async () => {
       const canceledLoading = scanning,

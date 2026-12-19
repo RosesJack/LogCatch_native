@@ -524,6 +524,40 @@ Launch parse(int count, wchar_t** argv) {
     return args;
 }
 
+// 安装器在临时目录调用此入口。通过进程映像路径区分安装版、便携版及其他安装目录。
+int prepareInstall(const wchar_t* target, bool closeWindows) {
+    const auto deadline = GetTickCount64() + 15000;
+    for (HWND other = nullptr; (other = FindWindowExW(nullptr, other, windowClass, nullptr));) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(other, &pid);
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+        if (!process)
+            continue;
+        wchar_t path[32768];
+        DWORD length = 32768;
+        const bool matches = QueryFullProcessImageNameW(process, 0, path, &length) && !_wcsicmp(path, target);
+        if (!matches) {
+            CloseHandle(process);
+            continue;
+        }
+        if (!closeWindows) {
+            CloseHandle(process);
+            return ERROR_SHARING_VIOLATION;
+        }
+        // 常规关闭让采集、缓存及后台任务正常收尾，超时不强杀。
+        DWORD current = 0;
+        GetWindowThreadProcessId(other, &current);
+        const auto now = GetTickCount64();
+        bool exited = now < deadline && current == pid && PostMessageW(other, WM_CLOSE, 0, 0) &&
+                      WaitForSingleObject(process, static_cast<DWORD>(deadline - now)) == WAIT_OBJECT_0;
+        CloseHandle(process);
+        if (!exited)
+            return ERROR_TIMEOUT;
+        other = nullptr;
+    }
+    return 0;
+}
+
 int run(HINSTANCE instance, const Launch& args) {
     Window window;
     WNDCLASSEXW cls{sizeof(cls)};
@@ -558,6 +592,11 @@ int run(HINSTANCE instance, const Launch& args) {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     int count = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (count == 3 && (!wcscmp(argv[1], L"--install-check") || !wcscmp(argv[1], L"--install-close"))) {
+        int result = prepareInstall(argv[2], !wcscmp(argv[1], L"--install-close"));
+        LocalFree(argv);
+        return result;
+    }
     if (count > 1 && !wcscmp(argv[1], L"--shell")) {
         LocalFree(argv);
         return shellMain();

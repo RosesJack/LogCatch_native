@@ -49,7 +49,11 @@ for (const name of [
   'cancel-query',
   'project-caches',
   'project-cache-clear',
+  'mark-favorites',
+  'mark-cancel',
+  'inspect-line',
   'annotation-list',
+  'annotation-delete',
   'annotation-jump',
   'annotations',
   'find-page',
@@ -114,6 +118,7 @@ api['theme-share'] = async (data) => {
 api.uiReady = () => invoke('ui-ready');
 for (const [method, event] of Object.entries({
   onQueryState: 'query-state',
+  onMarkProgress: 'mark-progress',
   onExportProgress: 'export-progress',
   onUpdateState: 'update-state',
   onUpdateReminder: 'update-reminder',

@@ -35,8 +35,11 @@ Workbench::Workbench(HWND hwnd, const Launch& args, std::function<void(Json)> ou
         externalPaths = args.paths;
     devices.language(english);
     settings.data.update(normalizeQuery(project.meta.value("query", object)));
+    settings.data["pausedFilters"] = project.meta.value("pausedFilters", object);
     settings.data["processNames"] = project.meta.value("processNames", object);
-    boot = bootstrap(!project.meta["files"].empty());
+    // 资源管理器入口在窗口首帧就显示加载状态，文件枚举仍在 ui-ready 之后执行。
+    boot = bootstrap(!externalPaths.empty() || !project.meta["files"].empty());
+    boot["shellScan"] = !externalPaths.empty();
     boot["capture"] = args.capture;
     control.post([this] {
         try {
@@ -67,6 +70,7 @@ Workbench::~Workbench() {
         engine->cancel("all");
     findAll.finish();
     findHit.finish();
+    marking.finish();
     exports.finish();
     discovery.finish();
     network.finish();
@@ -92,6 +96,8 @@ void Workbench::result(const string& id, Json value) {
     if (id == "shell-import") {
         if (!value.is_null())
             send("external-files-opened", value);
+        else
+            send("project-load", {{"loading", false}});
         return;
     }
     Json message = object;
@@ -102,8 +108,10 @@ void Workbench::result(const string& id, Json value) {
 
 void Workbench::failure(const string& id, const std::exception& e) {
     auto error = localize(english, e.what());
-    if (id == "shell-import")
+    if (id == "shell-import") {
+        send("project-load", {{"error", error}});
         return send("import-notice", error);
+    }
     if (!id.empty() && !closing)
         output({{"id", id}, {"error", error.empty() ? "LogCatch" : error}});
 }
@@ -186,6 +194,8 @@ void Workbench::clearCurrent() {
     try {
         project.erase(project.id);
         settings.data.update(normalizeQuery(object));
+        settings.data["pausedFilters"] = object;
+        settings.data["processNames"] = object;
         lastError.clear();
     } catch (...) {
         initEngine();
@@ -318,6 +328,10 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         copyText(hwnd, input);
         return true;
     }
+    if (name == "inspect-line" || name == "mark-cancel") {
+        require(engine != nullptr, lastError);
+        return engine->call(name, input);
+    }
     if (name == "copy-range") {
         require(engine != nullptr, lastError);
         auto value = engine->call("copy-range", input);
@@ -440,6 +454,7 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
             query["rules"] = rules;
         }
         if (name == "rules" && input.contains("processNames") && input["processNames"].is_object()) {
+            s["pausedFilters"] = project.meta["pausedFilters"] = input.value("pausedFilters", object);
             query["processNames"] = input["processNames"];
             project.meta["processNames"] = input["processNames"];
         }
@@ -453,7 +468,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         return engine->call(name, input);
     }
     if (name == "annotations" || name == "annotation-style" || name == "annotation-list" ||
-        name == "annotation-jump" || name == "cancel-query" || name == "find-cancel" || name == "find-page") {
+        name == "annotation-delete" || name == "annotation-jump" || name == "cancel-query" ||
+        name == "find-cancel" || name == "find-page") {
         auto response = engine->call(name, input.is_null() ? object : input);
         if (name == "annotation-style" && input.is_object() && input.contains("value") &&
             !flag(input, "positionOnly"))

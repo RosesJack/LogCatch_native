@@ -78,7 +78,7 @@ Both installers let you choose the destination, create shortcuts and open files 
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.18-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.19-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 ## Walkthrough: investigate a timeout and retry

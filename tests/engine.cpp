@@ -362,6 +362,45 @@ void boundaries() {
 }
 
 // 从完整索引复制。中文、跨块长行和命中结果都不能以屏幕预览代替。
+// 批量标注不覆盖手工内容，无描述不生效，同一行多条命中合并，取消不落盘。
+void testFavoriteMarks() {
+    Fixture t;
+    auto path = t.dir / L"mark.log";
+    write(path, "manual ERROR\nWARN 1\nERROR 2\nignore\n");
+    {
+        Engine e(t.project, {});
+        e.call("files", {{"paths", {utf8(path)}}});
+        auto rev = wait(e).at("revision");
+        auto rows = e.call("page").at("rows");
+        auto key = [&](int i) { return rows.at(i).at("noteKey").get<string>(); };
+        e.call("annotations", {{"key", key(0)}, {"row", rows[0]}, {"text", "manual"}});
+        auto a = rule("ERROR"), b = rule("2"), c = rule("ignore");
+        a["description"] = "error";
+        b["description"] = "second";
+        c["description"] = " ";
+        Json request = {{"items", {a, b, c, a}}, {"revision", rev}, {"ticket", e.call("mark-ticket")}};
+        e.call("mark-cancel");
+        CHECK(e.call("mark-favorites", request).at("cancelled") == true);
+        CHECK(e.call("annotations").size() == 1);
+        request["ticket"] = e.call("mark-ticket");
+        auto result = e.call("mark-favorites", request);
+        CHECK(result.at("added") == 1 && result.at("skipped") == 1);
+        auto notes = e.call("annotations");
+        CHECK(notes.at(key(0)) == "manual" && notes.at(key(2)) == "error\nsecond");
+        CHECK(notes.size() == 2);
+        CHECK(e.call("mark-favorites", request).at("added") == 0);
+        Json conversion = {{"row", rows[0]},
+                           {"key", key(0)},
+                           {"text", "1 MB"},
+                           {"appendConversion", true},
+                           {"revision", rev}};
+        e.call("annotations", conversion);
+        CHECK(e.call("annotations", conversion).at(key(0)) == "manual\n1 MB");
+    }
+    Engine restored(t.project, {});
+    CHECK(restored.call("annotations").size() == 2);
+}
+
 void testCopyRange() {
     Fixture t;
     Engine e(t.project, {});
@@ -431,6 +470,28 @@ void benchmark(int millions) {
     }
     cout << "200-row page (mean, includes JSON objects and row keys): "
          << chrono::duration<double, milli>(chrono::steady_clock::now() - before).count() / 50 << " ms\n";
+    // 标注独立扫描，在上限内批量落盘，不应影响命中窗口。
+    if (millions == 1) {
+        auto favorite = rule("ERROR");
+        favorite["description"] = "Request error";
+        auto t0 = chrono::steady_clock::now();
+        auto marked = e.call("mark-favorites", {{"revision", stats.at("revision")},
+                                                {"items", Json::array({favorite})},
+                                                {"ticket", e.call("mark-ticket")}});
+        CHECK(marked.at("added") == 10000 && !marked.at("limited").get<bool>());
+        cout << "Mark 10,000 of 1,000,000 rows, including save: "
+             << chrono::duration<double, milli>(chrono::steady_clock::now() - t0).count() << " ms\n";
+        CHECK(e.call("page", hit)["count"] == 10000);
+        const auto annotations = e.call("annotation-list", {{"compact", true}});
+        CHECK(annotations.at("contexts").size() == 10000);
+        Json keys = Json::array();
+        for (const auto& entry : annotations.at("notes").items())
+            keys.push_back(entry.key());
+        CHECK(e.call("annotation-delete", {{"keys", keys}}) == 10000);
+        CHECK(e.call("annotations").empty());
+        CHECK(e.call("annotation-list").at("contexts").empty());
+        CHECK(e.call("annotation-style").size() == 1);
+    }
     e.call("rules", rule("Network"));
     e.call("cancel-query");
     CHECK(wait(e)["total"] == millions * 1000000);
@@ -473,6 +534,7 @@ int main(int argc, char** argv) {
         fileCases();
         liveCases();
         mixedProject();
+        testFavoriteMarks();
         testCopyRange();
         concurrentLive();
         boundaries();

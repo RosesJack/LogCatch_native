@@ -5,6 +5,7 @@
 #include <bcrypt.h>
 #include <algorithm>
 #include <atomic>
+#include <set>
 #include <charconv>
 #include <condition_variable>
 #include <fstream>
@@ -1002,7 +1003,7 @@ struct Engine::Impl {
     int reuse = 0;
     string error;
     atomic<bool> stop = false, closing = false;
-    atomic<u64> cancelFind{}, cancelJump{}, cancelExport{};
+    atomic<u64> markTicket{}, cancelFind{}, cancelJump{}, cancelExport{};
     unordered_map<string, u64> channels;
     jthread worker;
     mutex annotationMutex;
@@ -1062,6 +1063,8 @@ struct Engine::Impl {
             ++cancelFind;
         if (name == "all" || name == "annotation-jump" || name == "note-resolve-cancel")
             ++cancelJump;
+        if (name == "all")
+            ++markTicket;
         if (name == "all" || name == "export-all")
             ++cancelExport;
     }
@@ -1522,13 +1525,12 @@ struct Engine::Impl {
     }
 
     // 直接遍历面板索引快照，避免虚拟窗口漏行。整行保留 UTF-8，交给剪贴板统一转换。
-    Json copyRange(const Json& j) {
+    Json copyRange(const Json& j, size_t cap = 32ull * 1024 * 1024) {
         auto s = snapshot();
         const bool filtered = j.value("filtered", false);
         const u64 first = number(j, "start"), end = number(j, "end");
         if (number(j, "revision", UINT64_MAX) != s.rev || end > s.count(filtered) || end <= first)
             fail("text0246");
-        constexpr size_t cap = 32ull * 1024 * 1024;
         if (end - first > cap / 2 + 1)
             return false;
         Reader r;
@@ -2031,8 +2033,174 @@ struct Engine::Impl {
         return {{"removed", removed}, {"revision", rev}};
     }
 
-    void saveNotes() {
-        auto bytes = Json{{"notes", notes}, {"contexts", contexts}, {"styles", styles}}.dump();
+    Json initialStyle() const {
+        Json v = {{"line", "straight"}, {"dx", nullptr}, {"dy", nullptr}};
+        v.update(defaults);
+        for (auto field : {"dotColor", "lineColor", "bubbleBorderColor", "textColor"})
+            if (v[field].is_null())
+                v[field] = "#ff0000";
+        return style(v);
+    }
+
+    // 按任务开始时的全部日志快照扫描。每组收藏沿用查询引擎的组合规则，不修改当前筛选。
+    Json markFavorites(const Json& data) {
+        const auto ticket = number(data, "ticket");
+        State s;
+        {
+            Lock lock(guard);
+            if (scanning || indexing || !complete)
+                fail(state.en ? "Wait for indexing to finish." : "请等待索引完成后再标注。");
+            if (state.rev != number(data, "revision", UINT64_MAX))
+                fail("text0246");
+            s = state;
+        }
+        auto cancelled = [&] { return closing || ticket != markTicket; };
+        const Json aborted = {{"cancelled", true}};
+        if (cancelled())
+            return aborted;
+        const auto& items = data.at("items");
+        if (!items.is_array() || items.size() > 100)
+            fail("text0135");
+
+        // 描述长度及去重编号每条收藏只算一次，避免在高命中率下反复分配字符串。
+        struct MarkRule {
+            Query query;
+            string description;
+            size_t units, group;
+        };
+
+        vector<MarkRule> queries;
+        unordered_map<string, size_t> groups;
+        for (const auto& item : items) {
+            if (cancelled())
+                return aborted;
+            auto desc = item.value("description", string{});
+            if (desc.find_first_not_of(" \t\r\n") == string::npos)
+                continue;
+            Query q(item);
+            if (q.active()) {
+                auto group = groups.emplace(desc, groups.size()).first->second;
+                auto units = MultiByteToWideChar(CP_UTF8, 0, desc.data(), (int)desc.size(), nullptr, 0);
+                queries.push_back({move(q), move(desc), (size_t)units, group});
+            }
+        }
+        if (queries.empty())
+            fail(s.en ? "Select a favorite with a description and active conditions."
+                      : "请选择带描述且条件有效的收藏。");
+        vector<u64> reported(groups.size(), UINT64_MAX);
+        unordered_set<string> existing;
+        {
+            Lock lock(annotationMutex);
+            for (auto& [key, value] : notes.items())
+                existing.insert(key);
+        }
+        // 只暂存命中行，不在每行上构造 JSON，进度通知限制在每秒约十次。
+        Reader reader;
+        Json pending = Json::object();
+        u64 scanned = 0, skipped = 0, oversized = 0, bytes = 0;
+        bool limited = false;
+        auto report = [&] {
+            send("mark-progress", {{"done", scanned}, {"total", s.total}, {"found", pending.size()}});
+        };
+        report();
+        auto last = GetTickCount64();
+        s.visit(0, s.total, false, true, [&](const Block& b, u32 k, u64 rank) {
+            if (cancelled())
+                return true;
+            if (!(rank % 128) && GetTickCount64() - last >= 100) {
+                last = GetTickCount64();
+                {
+                    Lock lock(guard);
+                    if (state.rev != s.rev)
+                        fail("text0246");
+                }
+                report();
+            }
+            reader.block(b);
+            auto text = reader.text(b, k, s.en);
+            string body;
+            size_t units = 0;
+            for (const auto& [q, desc, n, group] : queries) {
+                if (reported[group] == rank || !q.matches(text))
+                    continue;
+                reported[group] = rank;
+                if (units + n + !body.empty() > 2000) {
+                    ++oversized;
+                    break;
+                }
+                if (!body.empty()) {
+                    body += '\n';
+                    ++units;
+                }
+                body += desc;
+                units += n;
+            }
+            ++scanned;
+            if (body.empty())
+                return false;
+            auto row = s.row(reader, b, k);
+            auto key = row.at("noteKey").get<string>();
+            if (existing.contains(key) || pending.contains(key)) {
+                ++skipped;
+                return false;
+            }
+            bytes += body.size() + row.at("text").get_ref<const string&>().size();
+            if (existing.size() + pending.size() >= 10000 || bytes > 24ull * 1024 * 1024) {
+                limited = true;
+                return true;
+            }
+            row.erase("noteKey");
+            pending[key] = {{"body", move(body)}, {"row", move(row)}};
+            return false;
+        });
+        if (cancelled())
+            return aborted;
+        report();
+        // 和手工编辑串行提交。写临时文件期间不持有日志锁，提交前复核来源及取消状态。
+        size_t added = 0;
+        if (!pending.empty()) {
+            Lock lock(annotationMutex);
+            const auto initial = initialStyle();
+            Json staged = {{"notes", notes}, {"contexts", contexts}, {"styles", styles}};
+            for (auto& [key, value] : pending.items()) {
+                if (notes.contains(key)) {
+                    ++skipped;
+                    continue;
+                }
+                if (notes.size() + added >= 10000) {
+                    limited = true;
+                    break;
+                }
+                staged["notes"][key] = move(value["body"]);
+                staged["contexts"][key] = move(value["row"]);
+                staged["styles"][key] = initial;
+                ++added;
+            }
+            if (cancelled())
+                return aborted;
+            auto serialized = staged.dump();
+            File tmp(dir / L"annotations.json.part", GENERIC_WRITE, CREATE_ALWAYS);
+            tmp.write(serialized.data(), (u32)serialized.size());
+            Lock stateLock(guard);
+            if (cancelled())
+                return aborted;
+            if (state.rev != s.rev)
+                fail("text0246");
+            tmp.commit(dir / L"annotations.json");
+            notes.swap(staged["notes"]);
+            contexts.swap(staged["contexts"]);
+            styles.swap(staged["styles"]);
+        }
+        if (added)
+            send("annotations-changed", nullptr);
+        return {{"added", added},     {"skipped", skipped}, {"oversized", oversized},
+                {"limited", limited}, {"scanned", scanned}, {"total", s.total}};
+    }
+
+    void saveNotes() { persistNotes({{"notes", notes}, {"contexts", contexts}, {"styles", styles}}); }
+
+    void persistNotes(const Json& document) {
+        auto bytes = document.dump();
         File tmp(dir / L"annotations.json.part", GENERIC_WRITE, CREATE_ALWAYS);
         tmp.write(bytes.data(), (u32)bytes.size());
         tmp.commit(dir / L"annotations.json");
@@ -2083,10 +2251,50 @@ struct Engine::Impl {
 
     Json note(const string& name, const Json& j) {
         Lock lk(annotationMutex);
+        if (name == "annotation-delete") {
+            // 只复制保留项。临时文件替换成功后才更新内存，写入失败可原样重试。
+            const auto& keys = j.at("keys");
+            if (!keys.is_array() || keys.empty())
+                fail("text0263");
+            std::set<string> removed;
+            for (const auto& item : keys) {
+                auto key = item.get<string>();
+                if (!hexString(key, 64))
+                    fail("text0263");
+                removed.insert(key);
+            }
+            Json staged = Json::object();
+            auto retain = [&](const char* field, const Json& source) {
+                auto& target = staged[field] = Json::object();
+                for (const auto& [key, value] : source.items())
+                    if (!removed.contains(key))
+                        target[key] = value;
+            };
+            retain("notes", notes);
+            retain("contexts", contexts);
+            retain("styles", styles);
+            auto count = notes.size() - staged["notes"].size();
+            persistNotes(staged);
+            notes.swap(staged["notes"]);
+            contexts.swap(staged["contexts"]);
+            styles.swap(staged["styles"]);
+            return count;
+        }
         if (name == "annotation-default") {
             if (!j.empty())
                 defaults = j;
             return defaults;
+        }
+        if (name == "annotation-list" && j.value("compact", false)) {
+            // 侧栏只需来源和行号，完整原文留在原生端供跳转核对。
+            Json locations = Json::object();
+            for (auto& [key, row] : contexts.items()) {
+                auto& location = locations[key];
+                for (auto field : {"file", "id"})
+                    if (row.contains(field))
+                        location[field] = row.at(field);
+            }
+            return {{"notes", notes}, {"contexts", move(locations)}};
         }
         if (name == "annotation-list")
             return {{"notes", notes}, {"contexts", contexts}};
@@ -2119,6 +2327,17 @@ struct Engine::Impl {
         }
         if (name == "annotations") {
             auto body = j.at("text").get<string>();
+            if (j.value("appendConversion", false)) {
+                Lock stateLock(guard);
+                if (state.rev != number(j, "revision", UINT64_MAX) || rowKey(j.at("row")) != key)
+                    fail("text0246");
+                if (notes.contains(key)) {
+                    const auto& prior = notes.at(key).get_ref<const string&>();
+                    if (("\n" + prior + "\n").find("\n" + body + "\n") != string::npos)
+                        return notes;
+                    body = prior + "\n" + body;
+                }
+            }
             if (MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0) > 2000)
                 fail("text0265");
             auto start = body.find_first_not_of(" \t\r\n");
@@ -2130,13 +2349,7 @@ struct Engine::Impl {
                 if (!notes.contains(key)) {
                     if (notes.size() >= 10000)
                         fail("text0266");
-                    Json v = {{"line", "straight"}, {"dx", nullptr}, {"dy", nullptr}};
-                    v.update(defaults);
-                    // 兼容旧版本中使用 null 表示跟随主题的颜色。
-                    for (auto field : {"dotColor", "lineColor", "bubbleBorderColor", "textColor"})
-                        if (v[field].is_null())
-                            v[field] = "#ff0000";
-                    styles[key] = style(v);
+                    styles[key] = initialStyle();
                 }
                 notes[key] = body.substr(start, body.find_last_not_of(" \t\r\n") - start + 1);
                 if (j.contains("row") && j.at("row").is_object()) {
@@ -2200,6 +2413,15 @@ struct Engine::Impl {
             return stats();
         if (name == "page")
             return page(data);
+        if (name == "inspect-line") {
+            if (number(data, "end") != number(data, "start") + 1)
+                fail("text0246");
+            return copyRange(data, 2 * 1024 * 1024);
+        }
+        if (name == "mark-ticket" || name == "mark-cancel")
+            return ++markTicket;
+        if (name == "mark-favorites")
+            return markFavorites(data);
         if (name == "copy-range")
             return copyRange(data);
         if (name == "locate")

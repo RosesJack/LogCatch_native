@@ -1,5 +1,14 @@
 // 日志界面状态和事件：条件搜索、连续滚动渲染、选择复制、上下文菜单及面板切换动画。
 // ruleGeneration 标记查询条件版本，sizeGeneration 标记取数范围的版本。异步返回时两者都须匹配。
+// 外部打开在进入索引前还有枚举、检查和可能的格式确认阶段。
+let shellScan = window.logcatch.initialTheme.shellScan ? {} : null;
+function scanLabel() {
+  if (!shellScan) return L('fileLoadingHint');
+  const { found = 0, checked = 0, checking } = shellScan;
+  return checking
+    ? L('checkingFiles') + checked.toLocaleString() + ' / ' + found.toLocaleString()
+    : L('scanningFiles') + (found ? ' ' + found.toLocaleString() : '');
+}
 let projectLoading = !!window.logcatch.initialTheme.loadingFiles;
 const $ = (id) => document.getElementById(id),
   api = window.logcatch;
@@ -109,8 +118,19 @@ document.querySelector('header').append(headerActions);
 let sizeGeneration = 0;
 const views = { all: { page: 'last', data: null }, hit: { page: 'last', data: null } };
 api.onProjectLoad((state) => {
+  if (state.shellScan) {
+    shellScan = state;
+    const hint = $('all-body').querySelector('[data-loading-hint]');
+    if (hint) hint.textContent = scanLabel();
+    window.updateSearchProgress?.({});
+    return;
+  }
+  if (shellScan) {
+    shellScan = null;
+    window.updateSearchProgress?.({ scanning: !!state.loading });
+  }
   projectLoading = !!state.loading;
-  notice(state.error || L('text0294'));
+  notice(state.error || (state.loading ? L('text0294') : ''));
   // 加载事件可早于首批索引，空面板立即反馈，避免出现“等待日志流入”。
   if (!views.all.data?.rows.length)
     renderView('all', views.all.data || { rows: [], count: 0, pages: 1, page: 1, revision }, true);
@@ -191,6 +211,109 @@ function syncRuleOptions(chip, rule) {
   }
 }
 const shownRules = new WeakSet();
+// 暂停的进程仍占用原来的选择位，只有生效的 PID 会交给检索引擎。
+let disabledPids = new Set(),
+  pausedLevel = '',
+  committedSummary = '';
+const filterEn = document.documentElement.lang === 'en';
+const activePids = () => selectedPids.filter((id) => !disabledPids.has(id));
+const levelLabels = { V: 'VERBOSE+', D: 'DEBUG+', I: 'INFO+', W: 'WARN+', E: 'ERROR+', F: 'FATAL' };
+function processLabel(id) {
+  return (filterEn ? 'Process: ' : '进程：') + (processNames[id] || 'PID ' + id);
+}
+function levelLabel(level) {
+  return (filterEn ? 'Level: ' : '级别：') + levelLabels[level];
+}
+function filterSummary() {
+  const parts = activePids().map(processLabel);
+  const level = $('query-level').value;
+  if (level) parts.push(levelLabel(level));
+  rules
+    .filter((r) => !r.disabled)
+    .forEach((r, i) => {
+      const flags = [r.sensitive ? 'Aa' : '', r.regex ? '.*' : '', r.wholeWord ? 'W' : ''].filter(
+        Boolean,
+      );
+      parts.push(
+        (i ? ((r.join || $('mode').value) === 'all' ? 'AND ' : 'OR ') : '') +
+          (r.negate ? '! ' : '') +
+          r.text +
+          (flags.length ? ' [' + flags.join(' ') + ']' : ''),
+      );
+    });
+  return parts.join('  ·  ') || (filterEn ? 'None' : '无');
+}
+// 单独更新结构化条件，不打断关键词的行内编辑和颜色选择。
+function renderFilterChips() {
+  const root = $('rules');
+  for (const item of root.querySelectorAll('.scope-filter,.scope-divider,.effective-summary'))
+    item.remove();
+  const row = document.createDocumentFragment();
+  if (dirtyRules) {
+    const summary = document.createElement('div');
+    summary.className = 'effective-summary';
+    summary.textContent =
+      (filterEn ? 'Active: ' : '生效中：') +
+      committedSummary +
+      (filterEn ? '   ·   Pending changes' : '   ·   修改待应用');
+    row.append(summary);
+  }
+  function add(type, name, disabled, change, id) {
+    const chip = document.createElement('span'),
+      toggle = document.createElement('button'),
+      remove = document.createElement('button');
+    chip.className = 'scope-filter ' + type + (disabled ? ' suspended' : '');
+    if (id) chip.dataset.pid = id;
+    toggle.textContent = name;
+    toggle.setAttribute('aria-pressed', String(!disabled));
+    toggle.title =
+      name +
+      (id ? ' (PID ' + id + ')' : '') +
+      ' · ' +
+      (disabled ? (filterEn ? 'Resume' : '点击恢复') : filterEn ? 'Pause' : '点击暂停');
+    remove.textContent = '×';
+    remove.title = L('text0296');
+    remove.setAttribute('aria-label', remove.title + ' ' + name);
+    function update(drop) {
+      change(drop);
+      window.refreshProcessSummary?.();
+      window.fitQuerySelects?.();
+      renderFilterChips();
+      action(apply);
+    }
+    toggle.onclick = () => update(false);
+    remove.onclick = () => update(true);
+    chip.append(toggle, remove);
+    row.append(chip);
+  }
+  for (const id of selectedPids) {
+    add(
+      'process-chip',
+      processLabel(id),
+      disabledPids.has(id),
+      (drop) => {
+        if (drop) {
+          selectedPids = selectedPids.filter((pid) => pid !== id);
+          disabledPids.delete(id);
+          delete processNames[id];
+        } else if (!disabledPids.delete(id)) disabledPids.add(id);
+      },
+      id,
+    );
+  }
+  const level = $('query-level').value || pausedLevel;
+  if (level)
+    add('level-chip', levelLabel(level), !!pausedLevel, (drop) => {
+      $('query-level').value = drop ? '' : pausedLevel;
+      pausedLevel = drop || pausedLevel ? '' : level;
+    });
+  if ((selectedPids.length || level) && rules.length) {
+    const line = document.createElement('span');
+    line.className = 'scope-divider';
+    row.append(line);
+  }
+  root.prepend(row);
+}
 function renderRules() {
   window.refreshRuleColor?.();
   window.fitQuerySelects?.();
@@ -212,7 +335,27 @@ function renderRules() {
     const text = document.createElement('span');
     text.textContent = (r.negate ? '! ' : '') + r.text;
     text.className = 'rule-text';
-    text.title = r.text;
+    // 与进程、级别保持相同的点击行为，编辑时不切换状态。
+    text.title =
+      r.text +
+      ' · ' +
+      (r.disabled ? (filterEn ? 'Resume' : '点击恢复') : filterEn ? 'Pause' : '点击暂停');
+    text.tabIndex = 0;
+    text.setAttribute('role', 'button');
+    text.setAttribute('aria-pressed', String(!r.disabled));
+    text.onclick = () => {
+      if (text.isContentEditable) return;
+      r.disabled = !r.disabled;
+      renderRules();
+      action(apply);
+    };
+    text.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        text.click();
+      }
+    };
     chip.classList.toggle('rule-disabled', !!r.disabled);
     const remove = document.createElement('button');
     remove.textContent = '×';
@@ -259,17 +402,19 @@ function renderRules() {
     }
     shownRules.add(r);
   });
+  renderFilterChips();
 }
 async function apply(explicitSearch = false, refreshPid = false) {
   if (window.manualSearch && explicitSearch !== true) {
     dirtyRules = true;
+    renderFilterChips();
     return;
   }
   window.searchStartedAt = performance.now();
   queryAutoSwitch = false;
   const hasConditions = !!(
     rules.some((r) => !r.disabled) ||
-    selectedPids.length ||
+    selectedPids.length > disabledPids.size ||
     $('query-level').value
   );
   if (!hasConditions && !explicitSearch) {
@@ -294,9 +439,14 @@ async function apply(explicitSearch = false, refreshPid = false) {
   renderView('hit', { rows: [], count: 0, pages: 1, page: 1, revision, indexing: hasConditions });
   const snapshot = rules.map((r) => ({ ...r }));
   const sensitive = $('sensitive').checked;
+  const summary = filterSummary();
   const r = await api
     .rules({
-      pids: [...selectedPids],
+      pids: activePids(),
+      pausedFilters: {
+        pids: selectedPids.filter((id) => disabledPids.has(id)),
+        level: pausedLevel,
+      },
       processNames,
       rules: snapshot,
       mode: $('mode').value,
@@ -308,6 +458,8 @@ async function apply(explicitSearch = false, refreshPid = false) {
     .catch((error) => {
       if (generation === ruleGeneration) {
         querySubmitting = false;
+        dirtyRules = true;
+        renderFilterChips();
         queryPending = false;
         queryCompletedRevision = revision;
         showQueryState(false);
@@ -321,7 +473,9 @@ async function apply(explicitSearch = false, refreshPid = false) {
   renderView('hit', { rows: [], count: 0, pages: 1, page: 1, revision, indexing: hasConditions });
   appliedRules = snapshot.filter((r) => !r.disabled && !r.negate);
   appliedSensitive = sensitive;
-  dirtyRules = false;
+  committedSummary = summary;
+  dirtyRules = filterSummary() !== summary;
+  renderFilterChips();
   paused = false;
   window.updateDeviceIcons?.();
   views.hit.page = $('hit-follow').checked ? 'last' : 1;
@@ -359,6 +513,12 @@ $('mode').onchange = () => {
 };
 
 $('reset-rules').onclick = () => {
+  selectedPids = [];
+  processNames = {};
+  disabledPids.clear();
+  pausedLevel = '';
+  $('query-level').value = '';
+  window.refreshProcessSummary?.();
   rules = [];
   $('keyword').value = '';
   renderRules();
@@ -489,7 +649,7 @@ function renderView(name, data, force = false) {
           : L('text0301');
     const small = document.createElement('small');
     small.textContent = data.loadingFiles
-      ? L('fileLoadingHint')
+      ? scanLabel()
       : name === 'all'
         ? L('text0302')
         : data.indexing
@@ -662,7 +822,7 @@ async function tick() {
     window.updateSearchProgress?.(stats);
     showQueryState(
       (stats.queryRunning ?? stats.indexing) &&
-        !!(rules.length || selectedPids.length || $('query-level').value),
+        !!(rules.length || selectedPids.length > disabledPids.size || $('query-level').value),
     );
     const wasFileMode = document.body.classList.contains('file-mode');
     document.body.classList.toggle('file-mode', !!stats.fileMode);
@@ -766,7 +926,8 @@ async function tick() {
         views.all.data = views.hit.data = null;
       }
       showQueryState(
-        hit.indexing && !!(rules.length || selectedPids.length || $('query-level').value),
+        hit.indexing &&
+          !!(rules.length || selectedPids.length > disabledPids.size || $('query-level').value),
       );
       if (!views.all.fetching && !selectionHeld()) renderView('all', all);
       if (!views.hit.fetching && !findHoldsRows('hit', hit)) presentResults(hit);
@@ -933,6 +1094,16 @@ window.initialLayoutReady = (async () => {
   const settings = await api.settings();
   processNames = settings.processNames || {};
   selectedPids = settings.pids ?? (settings.pid ? [String(settings.pid)] : []);
+  disabledPids = new Set(
+    (settings.pausedFilters?.pids || [])
+      .filter((id) => !selectedPids.includes(id))
+      .slice(0, 10 - selectedPids.length),
+  );
+  selectedPids.push(...disabledPids);
+  pausedLevel =
+    !settings.level && levelLabels[settings.pausedFilters?.level]
+      ? settings.pausedFilters.level
+      : '';
   applyDisplay({ ...{ wrap: true }, ...settings.display, layout: 'all' });
 
   rules = settings.rules.map((r) => ({
@@ -948,6 +1119,7 @@ window.initialLayoutReady = (async () => {
   $('query-word').checked = !!settings.wholeWord;
   $('query-regex').checked = !!settings.regex;
   $('query-level').value = settings.level || '';
+  committedSummary = filterSummary();
   $('sensitive').checked = settings.sensitive;
   renderRules();
   if (projectLoading) renderView('all', { rows: [], count: 0, pages: 1, page: 1, revision }, true);
@@ -1385,11 +1557,11 @@ for (const name of ['all', 'hit']) {
       };
       copyMenu.append(item);
     }
-    window.appendSelectionSearch?.(copyMenu, selectionText());
-    window.appendAnnotationAction?.(
-      copyMenu,
-      views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id),
-    );
+    const selected = selectedLogBody() === body ? actions[0][1] : '';
+    const target = views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id);
+    window.appendInspectActions(copyMenu, name, target, selected);
+    window.appendSelectionSearch?.(copyMenu, selected);
+    window.appendAnnotationAction?.(copyMenu, target);
     if (document.body.classList.contains('file-mode')) window.appendFilenameMenu(copyMenu);
     else if (views[name].data?.count) {
       // 实时窗口仅删除该窗口当前的记录，不删除项目，也不停止后台采集。
@@ -1575,6 +1747,7 @@ function renderFavorites() {
       .toLowerCase()
       .includes(query),
   );
+  window.favoriteMarks?.sync(shown);
   if (!shown.length) {
     const empty = document.createElement('p');
     empty.className = 'favorite-empty';
@@ -1634,14 +1807,21 @@ function renderFavorites() {
     actions.className = 'favorite-actions';
     const english = document.documentElement.lang === 'en';
     const use = document.createElement('button');
-    use.textContent = L('text0362');
-    use.onclick = () =>
+    const add = document.createElement('button');
+    add.className = 'favorite-append';
+    add.textContent = english ? 'Append' : '追加条件';
+    add.title = english
+      ? 'Keep existing keywords and append new ones'
+      : '保留已有关键词，只追加新条件';
+    use.className = 'favorite-use';
+    use.textContent = english ? 'Use now' : '直接使用';
+    use.title = english ? 'Replace current rules and search' : '替换当前条件并搜索';
+    use.onclick = () => applyFavorite(false);
+    add.onclick = () => applyFavorite(true);
+    const applyFavorite = (append) =>
       action(async () => {
         getSelection().removeAllRanges();
         selecting = false;
-        const { value } = await window.askLog('apply');
-        if (!value) return;
-        const append = value === 'append';
         const existing = append ? rules : [];
         const seen = new Set(existing.map((r) => r.text));
         const unique = append
@@ -1666,12 +1846,16 @@ function renderFavorites() {
           $('mode').value = item.mode;
           $('query-word').checked = !!item.wholeWord;
           $('query-regex').checked = !!item.regex;
+          pausedLevel = '';
           $('query-level').value = item.level || '';
           $('sensitive').checked = item.sensitive;
-        } else if (item.level && !$('query-level').value) $('query-level').value = item.level;
+        } else if (item.level && !$('query-level').value) {
+          pausedLevel = '';
+          $('query-level').value = item.level;
+        }
         renderRules();
         ux.close($('favorites-panel'));
-        await apply();
+        await apply(!append);
         notice(L('text0363') + item.name + L('text0364'));
       });
     const rename = document.createElement('button');
@@ -1693,14 +1877,6 @@ function renderFavorites() {
     name.onkeydown = (event) => {
       if (event.key === 'Enter' && !name.readOnly) rename.click();
     };
-    const remove = document.createElement('button');
-    remove.textContent = L('text0057');
-    remove.onclick = () =>
-      favoriteAction(async () => {
-        favoriteItems = await api.favorites({ type: 'delete', id: item.id });
-        renderFavorites();
-        $('favorite-status').textContent = L('text0368');
-      });
     const editDescription = document.createElement('button');
     editDescription.textContent = L('text0369');
     editDescription.onclick = () =>
@@ -1720,7 +1896,7 @@ function renderFavorites() {
         renderFavorites();
         $('favorite-status').textContent = L('text0371');
       });
-    actions.append(use, rename, editDescription, remove);
+    actions.append(add, use, rename, editDescription);
     const more = document.createElement('button');
     more.className = 'favorite-more';
     function expand(on) {
@@ -1738,7 +1914,14 @@ function renderFavorites() {
         duration: 190,
       });
     };
-    card.append(tags, more, name, description, meta, actions);
+    // 只读描述和标签属于选区，编辑控件及操作按钮保留各自的点击行为。
+    const check = window.favoriteMarks.checkbox(item);
+    card.onclick = (event) => {
+      if (event.target.closest('button,input,textarea:not([readonly]),a,[contenteditable=true]'))
+        return;
+      check.click();
+    };
+    card.append(check, tags, more, name, description, meta, actions);
     new ResizeObserver(() => {
       if (!tags.classList.contains('expanded') && !tags.getAnimations().length)
         more.hidden = tags.scrollHeight <= tags.clientHeight + 1;
@@ -1977,7 +2160,11 @@ $('reading-layout').onchange = () =>
 $('reading-wrap').onchange = () =>
   action(() => changeDisplay({ ...displayOptions, wrap: $('reading-wrap').checked }));
 
-$('query-level').onchange = () => action(apply);
+$('query-level').onchange = () => {
+  pausedLevel = '';
+  renderFilterChips();
+  action(apply);
+};
 
 for (const name of ['all', 'hit']) {
   const button = document.createElement('button');
@@ -2226,8 +2413,10 @@ document.addEventListener(
     if (
       !panel.hidden &&
       !panel.contains(event.target) &&
-      // 导入确认框位于顶层，点击其中的选项仍属于收藏面板内部操作。
-      !event.target.closest('.app-question[data-kind="favorites"]') &&
+      // 导入和删除确认框位于顶层，点击其中的选项仍属于收藏面板内部操作。
+      !event.target.closest(
+        '.app-question:is([data-kind="favorites"],[data-kind="delete-favorites"])',
+      ) &&
       !$('favorites-toggle').contains(event.target)
     )
       ux.close(panel);
@@ -2245,6 +2434,9 @@ document.addEventListener('keydown', (event) => {
 api.onExternalFiles((result) => {
   if (result.cleared) {
     selectedPids = [];
+    disabledPids.clear();
+    pausedLevel = '';
+    committedSummary = filterEn ? 'None' : '无';
     processNames = {};
     window.resetProcessOptions?.();
     rules = [];
@@ -2461,6 +2653,8 @@ function showRuleMenu(event, rule) {
     const text = chip.querySelector('.rule-text');
     const original = rule.text;
     text.textContent = original;
+    text.removeAttribute('role');
+    text.removeAttribute('aria-pressed');
     text.contentEditable = 'plaintext-only';
     text.classList.add('rule-editing');
     let finished = false;

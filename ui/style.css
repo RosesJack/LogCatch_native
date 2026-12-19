@@ -5909,3 +5909,238 @@ body.motion-off .tour-shade::before {
   height: 1.2rem;
   border-radius: 4px;
 }
+
+/* JSON 查看器单独滚动，长文本只创建一个文本节点。 */
+#json-viewer {
+  box-sizing: border-box;
+  width: min(860px, 92vw);
+  height: auto;
+  max-height: min(680px, 82vh);
+  min-height: min(240px, 65vh);
+  padding: 0;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  box-shadow: 0 16px 60px #0005;
+}
+#json-viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+#json-viewer::backdrop {
+  background: #08142077;
+}
+#json-viewer > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ui-border);
+}
+#json-viewer strong {
+  flex: 1;
+}
+#json-viewer button:last-child {
+  font-size: 1.4rem;
+  width: 32px;
+  padding: 0;
+}
+#json-viewer pre {
+  flex: 1;
+  overflow: auto;
+  margin: 0;
+  padding: 18px;
+  user-select: text;
+  cursor: text;
+  font:
+    1rem/1.65 Consolas,
+    monospace;
+  white-space: pre;
+  outline: none;
+  background: var(--ui-input);
+  color: var(--ui-ink);
+}
+/* 全选和进度始终位于收藏列表外，滚动时仍可取消。 */
+#favorite-mark-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#favorite-mark-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+#favorite-mark-tools span {
+  flex: 1;
+  color: var(--ui-muted);
+  font-size: 0.85rem;
+}
+#favorite-mark-progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--ui-accent);
+}
+#favorite-mark-status {
+  color: var(--ui-ink);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#favorite-mark-status:empty {
+  display: none;
+}
+#favorite-list .favorite-card {
+  position: relative;
+  padding-left: 33px;
+}
+.favorite-mark-check {
+  position: absolute;
+  top: 12px;
+  left: 9px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+#favorite-list .favorite-card:has(.favorite-mark-check:checked) {
+  border-color: var(--ui-accent);
+}
+#favorite-list .favorite-actions button {
+  color: var(--ui-ink);
+}
+#favorite-list .favorite-actions .favorite-use {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent);
+}
+#favorite-list .favorite-actions button:first-child {
+  border-color: var(--ui-border);
+}
+
+/* 与工作台的亮、暗主题共用前景色。 */
+#json-viewer pre::highlight(json-key) {
+  color: var(--ui-accent);
+}
+#json-viewer pre::highlight(json-value) {
+  color: #f6c879;
+}
+#json-viewer pre::highlight(json-literal) {
+  color: #a8caff;
+}
+body[data-theme='light'] #json-viewer pre::highlight(json-value) {
+  color: #914409;
+}
+body[data-theme='light'] #json-viewer pre::highlight(json-literal) {
+  color: #205fad;
+}
+
+/* 标注批量操作固定在列表上方，勾选框不挤压行号和编辑按钮。 */
+.note-batch,
+.note-batch label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.note-batch {
+  justify-content: space-between;
+  margin: 4px 0 6px;
+  font-size: 12px;
+}
+.note-batch button {
+  font-size: 12px;
+  height: 25px;
+  padding: 0 7px;
+}
+.note-batch button:enabled {
+  color: color-mix(in srgb, #ee4545 80%, var(--ui-ink));
+}
+#annotation-sidebar .note-sidebar-card {
+  padding-left: 26px;
+}
+#annotation-sidebar input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+  cursor: pointer;
+}
+.note-select {
+  position: absolute;
+  left: 5px;
+  top: 6px;
+}
+.note-sidebar-card:has(.note-select:checked) {
+  border-color: var(--ui-accent);
+}
+/* 进程与级别使用独立主题色。条件很多时限制高度，保留日志阅读空间。 */
+body #rules.rule-strip {
+  align-items: center;
+  max-height: 22vh;
+  overflow: auto;
+}
+.scope-filter {
+  --scope: #3988ec;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--scope) 15%, var(--ui-surface));
+  color: color-mix(in srgb, var(--scope) 66%, var(--ui-ink));
+}
+.scope-filter.level-chip {
+  --scope: #be7a12;
+}
+body #rules .scope-filter button {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  height: 24px;
+  min-width: 0;
+  padding: 0 6px;
+}
+body #rules .scope-filter button:first-child {
+  max-width: 34ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+body #rules .scope-filter button:last-child {
+  font-size: 16px;
+}
+body #rules .scope-filter button:hover {
+  background: color-mix(in srgb, var(--scope) 17%, transparent);
+}
+.scope-filter.suspended {
+  opacity: 0.6;
+}
+.scope-filter.suspended button:first-child {
+  text-decoration: line-through;
+}
+.scope-divider {
+  height: 17px;
+  width: 1px;
+  background: var(--ui-border);
+  margin: 0 4px;
+}
+.effective-summary {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  color: var(--ui-ink);
+  font-size: 12px;
+}
+
+body #rules .rule-text:not(.rule-editing) {
+  cursor: pointer;
+}
+
+/* 只读内容可直接勾选收藏。 */
+#favorite-list .favorite-card,
+#favorite-list .favorite-item-description:read-only {
+  cursor: pointer;
+}
+#favorite-delete:enabled {
+  color: color-mix(in srgb, #ee4545 80%, var(--ui-ink));
+}
