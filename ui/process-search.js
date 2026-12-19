@@ -151,7 +151,7 @@
       order = [...new Set([...selectedPids, '', ...names.keys()])];
       render();
     } catch (error) {
-      if (token === request) notice(L('text0129') + error.message);
+      if (token === request) feedback(L('text0129') + error.message);
     }
   }
   input.onfocus = input.onclick = () => open();

@@ -38,7 +38,7 @@ class Workbench {
     void clearCurrent();
     void stop();
     string limitReason() const;
-    Json openFiles(const Json& paths, bool append = false, bool includeLive = false);
+    Json openFiles(const Json& paths, bool append = false, bool includeLive = false, Json failed = array);
     void selectImport(const string& id, Json paths);
     void updateTitle();
     Json bootstrap(bool loading);

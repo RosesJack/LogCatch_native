@@ -11,7 +11,12 @@ void Workbench::select(const string& id, const string& name, Json data) {
             files = pickOpen(hwnd, name, data, english);
         if (files.empty())
             return result(id, nullptr);
-        return selectImport(id, std::move(files));
+        try {
+            return selectImport(id, std::move(files));
+        } catch (...) {
+            send("project-load", {{"scanEnded", true}});
+            throw;
+        }
     }
     if (name == "choose-cache") {
         files = pickOpen(hwnd, name, data, english);

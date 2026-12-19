@@ -184,7 +184,10 @@ void Project::launch(const Json& paths, const Json& capture) const {
         // 与资源管理器复用同一份清单协议，避免大量路径超出 Windows 命令行长度。
         manifest = fs::temp_directory_path() / (L"logcatch-native-files-" + wide(uuid()) + L".json");
         writeJson(manifest, capture.empty() ? paths : Json{{"capture", capture}});
-        args += L" --approved-files --files-list=\"" + manifest.wstring() + L"\"";
+        // 只有采集参数已经确认。原始文件或目录清单必须走标准导入流程。
+        if (!capture.empty())
+            args += L" --approved-files";
+        args += L" --files-list=\"" + manifest.wstring() + L"\"";
     }
     if (INT_PTR(ShellExecuteW(nullptr, L"open", executable().c_str(), args.c_str(), nullptr,
                               SW_SHOWNORMAL)) <= 32) {

@@ -16,6 +16,10 @@ public:
     // 新项目保存 PID 列表，旧项目和历史查询仍可能只有一个 pid。
     static std::vector<std::string> processIds(const Json& data);
     bool active() const;
+    // 来源可以按块排除，只有内容条件需要读取每行。
+    bool hasContentFilter() const;
+    bool hasSourceFilter() const;
+    bool acceptsSource(const std::string& path) const;
     bool matches(std::string_view utf8) const;
     // 普通关键词由页面着色。此时返回 null，区别于需要高亮但未命中的空数组。
     Json ranges(std::string_view utf8, int limit = 1000) const;

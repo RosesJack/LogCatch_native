@@ -118,8 +118,30 @@ document.querySelector('header').append(headerActions);
 let sizeGeneration = 0;
 const views = { all: { page: 'last', data: null }, hit: { page: 'last', data: null } };
 api.onProjectLoad((state) => {
+  // 扫描取消时只撤销预扫描提示，保留原日志与正在运行的查询。
+  if (state.scanEnded) {
+    if (shellScan) {
+      shellScan = null;
+      window.updateSearchProgress?.({});
+      if (!views.all.data?.rows.length)
+        renderView(
+          'all',
+          views.all.data || { rows: [], count: 0, pages: 1, page: 1, revision },
+          true,
+        );
+      scheduleRefresh();
+    }
+    return;
+  }
   if (state.shellScan) {
+    const starting = !shellScan;
     shellScan = state;
+    if (starting && !views.all.data?.rows.length)
+      renderView(
+        'all',
+        views.all.data || { rows: [], count: 0, pages: 1, page: 1, revision },
+        true,
+      );
     const hint = $('all-body').querySelector('[data-loading-hint]');
     if (hint) hint.textContent = scanLabel();
     window.updateSearchProgress?.({});
@@ -152,6 +174,12 @@ function notice(text, animate = true) {
     { duration: 140 },
   );
 }
+// 用户操作失败同时在状态栏与浮层提示，后台轮询不重复弹出。
+let lastScanError = '';
+function feedback(message) {
+  notice(message);
+  window.showLogTip?.(message);
+}
 async function action(fn) {
   const id = operationOrigin;
   const node = id ? $(id) : null;
@@ -169,7 +197,7 @@ async function action(fn) {
         { duration: 240 },
       );
   } catch (e) {
-    notice(e.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
+    feedback(e.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
     if (node)
       ux.play(
         node,
@@ -212,6 +240,14 @@ function syncRuleOptions(chip, rule) {
 }
 const shownRules = new WeakSet();
 // 暂停的进程仍占用原来的选择位，只有生效的 PID 会交给检索引擎。
+// Map 按点击顺序显示，完整路径为键，值表示是否暂停。文件之间永远取并集。
+const sourceFilters = new Map();
+const sourcePaths = (paused = false) =>
+  Array.from(sourceFilters.keys()).filter((path) => sourceFilters.get(path) === paused);
+const hasSources = () => {
+  for (const paused of sourceFilters.values()) if (!paused) return true;
+  return false;
+};
 let disabledPids = new Set(),
   pausedLevel = '',
   committedSummary = '';
@@ -226,6 +262,7 @@ function levelLabel(level) {
 }
 function filterSummary() {
   const parts = activePids().map(processLabel);
+  if (hasSources()) parts.unshift(sourcePaths().join(' OR '));
   const level = $('query-level').value;
   if (level) parts.push(levelLabel(level));
   rules
@@ -286,6 +323,34 @@ function renderFilterChips() {
     chip.append(toggle, remove);
     row.append(chip);
   }
+  let firstFile = true;
+  for (const [path, paused] of sourceFilters) {
+    add(
+      'source-chip',
+      (filterEn ? 'File: ' : '文件：') + path.split(/[\\/]/).at(-1),
+      paused,
+      (drop) => {
+        if (drop) sourceFilters.delete(path);
+        else sourceFilters.set(path, !paused);
+      },
+    );
+    const chip = row.lastChild;
+    const button = chip.firstElementChild;
+    chip.oncontextmenu = (event) => {
+      event.preventDefault();
+      copyMenu.replaceChildren(...sourceMenuItems(path));
+      positionCopyMenu(event);
+    };
+    button.title = path + ' · ' + button.title;
+    if (!firstFile) {
+      const join = document.createElement('span');
+      join.className = 'source-or';
+      join.textContent = 'OR';
+      join.title = filterEn ? 'Any selected file' : '匹配任一选中文件，固定为 OR';
+      chip.prepend(join);
+    }
+    firstFile = false;
+  }
   for (const id of selectedPids) {
     add(
       'process-chip',
@@ -307,12 +372,57 @@ function renderFilterChips() {
       $('query-level').value = drop ? '' : pausedLevel;
       pausedLevel = drop || pausedLevel ? '' : level;
     });
-  if ((selectedPids.length || level) && rules.length) {
+  if ((sourceFilters.size || selectedPids.length || level) && rules.length) {
     const line = document.createElement('span');
     line.className = 'scope-divider';
     row.append(line);
   }
   root.prepend(row);
+}
+// 仅在释放时更新条件，连接符留在原位置，避免首项移动时丢失 AND/OR。
+let draggingRule = null;
+function clearRuleDrag() {
+  draggingRule = null;
+  for (const chip of $('rules').querySelectorAll('.drag-before,.drag-after,.dragging-rule'))
+    chip.classList.remove('drag-before', 'drag-after', 'dragging-rule');
+}
+function enableRuleDrag(chip, rule) {
+  chip.draggable = true;
+  chip.ondragstart = (e) => {
+    if (chip.querySelector('.rule-editing')) {
+      e.preventDefault();
+      return;
+    }
+    draggingRule = rule;
+    e.dataTransfer.setData('application/x-logcatch-rule', 'move');
+    e.dataTransfer.effectAllowed = 'move';
+    chip.classList.add('dragging-rule');
+  };
+  chip.ondragover = (e) => {
+    if (!draggingRule || draggingRule === rule) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    chip.classList.add(
+      rules.indexOf(draggingRule) < rules.indexOf(rule) ? 'drag-after' : 'drag-before',
+    );
+  };
+  chip.ondragleave = (e) => {
+    if (!chip.contains(e.relatedTarget)) chip.classList.remove('drag-before', 'drag-after');
+  };
+  chip.ondragend = clearRuleDrag;
+  chip.ondrop = (e) => {
+    if (!draggingRule) return;
+    e.preventDefault();
+    const from = rules.indexOf(draggingRule),
+      to = rules.indexOf(rule);
+    clearRuleDrag();
+    if (from < 0 || to < 0 || from === to) return;
+    const joins = rules.map((r) => r.join);
+    rules.splice(to, 0, rules.splice(from, 1)[0]);
+    rules.forEach((r, i) => (r.join = joins[i]));
+    renderRules();
+    action(apply);
+  };
 }
 function renderRules() {
   window.refreshRuleColor?.();
@@ -322,6 +432,7 @@ function renderRules() {
   rules.forEach((r, i) => {
     const chip = document.createElement('span');
     chip.className = 'chip';
+    if (rules.length > 1) enableRuleDrag(chip, r);
     chip.style.setProperty('--color', r.color);
     const color = document.createElement('input');
     color.type = 'color';
@@ -413,6 +524,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
   window.searchStartedAt = performance.now();
   queryAutoSwitch = false;
   const hasConditions = !!(
+    hasSources() ||
     rules.some((r) => !r.disabled) ||
     selectedPids.length > disabledPids.size ||
     $('query-level').value
@@ -442,9 +554,11 @@ async function apply(explicitSearch = false, refreshPid = false) {
   const summary = filterSummary();
   const r = await api
     .rules({
+      sourceFiles: sourcePaths(),
       pids: activePids(),
       pausedFilters: {
         pids: selectedPids.filter((id) => disabledPids.has(id)),
+        sourceFiles: sourcePaths(true),
         level: pausedLevel,
       },
       processNames,
@@ -492,7 +606,7 @@ function addKeyword(replace, submit = true) {
       .then(window.updateSearchHistory)
       .catch(() => {});
     if (!replace && rules.length >= 30) {
-      notice(L('text0123'));
+      feedback(L('text0123'));
       return;
     }
     const rule = { ...matchFlags(), text, color: $('color').value, join: $('mode').value };
@@ -513,6 +627,7 @@ $('mode').onchange = () => {
 };
 
 $('reset-rules').onclick = () => {
+  sourceFilters.clear();
   selectedPids = [];
   processNames = {};
   disabledPids.clear();
@@ -584,7 +699,7 @@ function renderView(name, data, force = false) {
   // 浏览器可滚动的像素高度有限。长日志只压缩未渲染区域的占位高度，可见行保持实际字体和行高。
   const scale = Math.min(logRowHeight(), 12000000 / Math.max(1, data.count));
   data = { ...data, scale, start: data.start || 0 };
-  data = { ...data, loadingFiles: name === 'all' && projectLoading };
+  data = { ...data, loadingFiles: name === 'all' && (projectLoading || !!shellScan) };
   const view = views[name],
     previous = view.data;
   view.data = data;
@@ -822,7 +937,12 @@ async function tick() {
     window.updateSearchProgress?.(stats);
     showQueryState(
       (stats.queryRunning ?? stats.indexing) &&
-        !!(rules.length || selectedPids.length > disabledPids.size || $('query-level').value),
+        !!(
+          hasSources() ||
+          rules.length ||
+          selectedPids.length > disabledPids.size ||
+          $('query-level').value
+        ),
     );
     const wasFileMode = document.body.classList.contains('file-mode');
     document.body.classList.toggle('file-mode', !!stats.fileMode);
@@ -879,8 +999,10 @@ async function tick() {
     }
     if (stats.error) {
       showQueryState(false);
-      notice(stats.error);
+      if (lastScanError !== stats.error) feedback(stats.error);
+      else notice(stats.error);
     }
+    lastScanError = stats.error || '';
     // 本地文件查询期间选中原文，只保护原文所在的面板，仍让另一侧显示新命中。
     const holdingAll = () => stats.fileMode && !selecting && selectedLogBody() === $('all-body');
     if (!paused && !querySubmitting && (!selectionHeld() || holdingAll())) {
@@ -927,7 +1049,12 @@ async function tick() {
       }
       showQueryState(
         hit.indexing &&
-          !!(rules.length || selectedPids.length > disabledPids.size || $('query-level').value),
+          !!(
+            hasSources() ||
+            rules.length ||
+            selectedPids.length > disabledPids.size ||
+            $('query-level').value
+          ),
       );
       if (!views.all.fetching && !selectionHeld()) renderView('all', all);
       if (!views.hit.fetching && !findHoldsRows('hit', hit)) presentResults(hit);
@@ -1014,7 +1141,8 @@ async function refresh(silent = false) {
       $('devices').value = String(Math.max(0, index));
     }
     window.updateDeviceConnection?.();
-    if (!silent)
+    if (!silent && !devices.length) feedback([L('text0329'), ...result.errors].join(' · '));
+    else if (!silent)
       notice(
         result.errors.length
           ? L('text0330') + result.errors.join('；')
@@ -1048,6 +1176,11 @@ async function beginCapture(device) {
       : [L('captureUnavailableProject'), result.reason].filter(Boolean).join('\n\n');
     if ((await window.askLog('project', prompt)).value) await api['project-new']();
     return;
+  }
+  if (sourceFilters.size) {
+    sourceFilters.clear();
+    renderFilterChips();
+    committedSummary = filterSummary();
   }
   // 切回实时源时解除此前的暂停和定位，避免采集已启动而界面仍停在历史文件。
   paused = false;
@@ -1092,6 +1225,10 @@ for (const kind of ['adb', 'hdc'])
     });
 window.initialLayoutReady = (async () => {
   const settings = await api.settings();
+  for (const path of settings.sourceFiles || []) sourceFilters.set(path, false);
+  const pausedSources = settings.pausedFilters?.sourceFiles || [settings.pausedFilters?.sourceFile];
+  for (const path of pausedSources)
+    if (path && !sourceFilters.has(path)) sourceFilters.set(path, true);
   processNames = settings.processNames || {};
   selectedPids = settings.pids ?? (settings.pid ? [String(settings.pid)] : []);
   disabledPids = new Set(
@@ -1168,13 +1305,13 @@ async function showOpenedLogs(result) {
   selecting = false;
   fullPageSelection = null;
   if (selectedLogBody()) getSelection().removeAllRanges();
-  projectLoading = true;
+  projectLoading = !result.lastSource;
   for (const name of ['all', 'hit']) {
     views[name].page = 1;
     $(name + '-follow').checked = false;
     renderView(name, { rows: [], count: 0, pages: 1, page: 1, revision, indexing: true }, true);
   }
-  notice(L('text0340'));
+  if (!result.lastSource) notice(L('text0340'));
   await tick();
 }
 $('open-files').onclick = () =>
@@ -1408,7 +1545,7 @@ function selectionText() {
 }
 async function copyText(text) {
   if (!text) {
-    notice(L('text0343'));
+    feedback(L('text0343'));
     return;
   }
   await api['copy-text'](text);
@@ -1480,6 +1617,61 @@ copyMenu.className = 'copy-menu';
 copyMenu.setAttribute('role', 'menu');
 copyMenu.hidden = true;
 document.body.append(copyMenu);
+// 来源标签与日志行共用相同的移除确认流程。
+function sourceMenuItems(path) {
+  const reveal = document.createElement('button');
+  reveal.textContent = filterEn ? 'Open containing folder' : '打开所在目录';
+  reveal.className = 'open-source-folder';
+  reveal.setAttribute('role', 'menuitem');
+  reveal.onclick = () => {
+    closeCopyMenu();
+    action(() => api['show-source-folder']({ path }));
+  };
+  const detach = document.createElement('button');
+  detach.className = 'detach-source';
+  detach.textContent = filterEn ? 'Remove this file from project…' : '从当前项目移除此文件…';
+  detach.setAttribute('role', 'menuitem');
+  detach.onclick = () => {
+    closeCopyMenu();
+    action(async () => {
+      const answer = await window.askLog(
+        'detach-source',
+        path +
+          '\n\n' +
+          (filterEn
+            ? 'Remove its lines and file filter from this project? The file on disk will be kept.'
+            : '移除该文件在当前项目中的日志及对应文件筛选条件，磁盘上的原文件会保留。'),
+      );
+      if (answer.value !== 'yes') return;
+      const result = await api['detach-source']({ path });
+      sourceFilters.delete(path);
+      if (result.lastSource) sourceFilters.clear();
+      if (!dirtyRules) committedSummary = filterSummary();
+      renderFilterChips();
+      if (
+        result.lastSource ||
+        (!hasSources() &&
+          !rules.some((r) => !r.disabled) &&
+          !activePids().length &&
+          !$('query-level').value)
+      )
+        applyDisplay({ ...displayOptions, layout: 'all' });
+      await showOpenedLogs(result);
+      window.showLogTip(
+        (filterEn ? 'Removed from project: ' : '已从项目移除：') + path.split(/[\\/]/).at(-1),
+      );
+    });
+  };
+
+  return [reveal, detach];
+}
+function positionCopyMenu(event) {
+  ux.open(copyMenu);
+  copyMenu.style.left =
+    Math.max(0, Math.min(event.clientX, innerWidth - copyMenu.offsetWidth - 8)) + 'px';
+  copyMenu.style.top =
+    Math.max(0, Math.min(event.clientY, innerHeight - copyMenu.offsetHeight - 8)) + 'px';
+}
 function closeCopyMenu() {
   window.closeSelectionColors?.();
   ux.close(copyMenu);
@@ -1509,7 +1701,11 @@ for (const name of ['all', 'hit']) {
       virtualSelection = null;
     }
     // 原生滚动条也可能触发 pointerdown，只有按住日志正文才锁定选区。
-    if (event.button === 0 && event.target.closest('.log-row')) {
+    if (
+      event.button === 0 &&
+      !event.target.closest('.file-source') &&
+      event.target.closest('.log-row')
+    ) {
       selecting = true;
       startLogDrag(name, event);
       cancelResultAnimations();
@@ -1531,6 +1727,15 @@ for (const name of ['all', 'hit']) {
     const a = logDrag.anchor;
     getSelection().collapse(a.node, a.offset);
     logDrag.manual = true;
+  });
+  // 委托到窗口，虚拟列表每次滚动无需为每个文件名绑定事件。
+  body.addEventListener('click', (event) => {
+    const source = event.target.closest('.file-source');
+    if (!source) return;
+    // Ctrl 连选时保持全部日志可见，最后一次普通点击切到命中窗口。
+    sourceFilters.set(source.title, false);
+    renderFilterChips();
+    action(() => apply(true, event.ctrlKey));
   });
   body.addEventListener('contextmenu', (event) => {
     event.preventDefault();
@@ -1559,6 +1764,11 @@ for (const name of ['all', 'hit']) {
     }
     const selected = selectedLogBody() === body ? actions[0][1] : '';
     const target = views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id);
+    if (target?.file) {
+      const [reveal, detach] = sourceMenuItems(target.file);
+      if (event.target.closest('.file-source')) copyMenu.prepend(reveal, detach);
+      else copyMenu.append(reveal, detach);
+    }
     window.appendInspectActions(copyMenu, name, target, selected);
     window.appendSelectionSearch?.(copyMenu, selected);
     window.appendAnnotationAction?.(copyMenu, target);
@@ -1585,11 +1795,7 @@ for (const name of ['all', 'hit']) {
       };
       copyMenu.append(clearLog);
     }
-    ux.open(copyMenu);
-    copyMenu.style.left =
-      Math.max(0, Math.min(event.clientX, innerWidth - copyMenu.offsetWidth - 8)) + 'px';
-    copyMenu.style.top =
-      Math.max(0, Math.min(event.clientY, innerHeight - copyMenu.offsetHeight - 8)) + 'px';
+    positionCopyMenu(event);
   });
 }
 function endLogDrag() {
@@ -1934,6 +2140,7 @@ async function favoriteAction(fn) {
     await fn();
   } catch (error) {
     $('favorite-status').textContent = error.message;
+    window.showLogTip(error.message);
   }
 }
 $('favorite-save').onclick = () =>
@@ -2433,6 +2640,7 @@ document.addEventListener('keydown', (event) => {
 
 api.onExternalFiles((result) => {
   if (result.cleared) {
+    sourceFilters.clear();
     selectedPids = [];
     disabledPids.clear();
     pausedLevel = '';

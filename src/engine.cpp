@@ -729,7 +729,11 @@ void Writer::trim(State& state, mutex& guard, bool lines, bool final) {
 void build(Block& b, Reader& r, const Query& q, bool en, const atomic<bool>& stop) {
     if (b.lines && (b.hits != emptyIndex || !q.active()))
         return;
-    auto bytes = r.block(b);
+    // 按完整路径匹配，排除其他文件及混合项目中的实时记录。复用行索引时无需打开原文件。
+    const bool accepted = !q.hasSourceFilter() || (!b.liveFirst && q.acceptsSource(b.source->name));
+    if (b.lines && !accepted)
+        return;
+    auto bytes = b.lines && !q.hasContentFilter() ? nullptr : r.block(b);
     if (!b.lines) {
         b.lines = make_shared<Index>();
         auto& lines = b.lines->data;
@@ -747,11 +751,17 @@ void build(Block& b, Reader& r, const Query& q, bool en, const atomic<bool>& sto
                 return;
         }
     }
-    if (!q.active())
+    if (!q.active() || !accepted)
         return;
     b.hits = make_shared<Index>();
     auto& hits = b.hits->data;
     const auto count = (u32)b.count();
+    if (!q.hasContentFilter()) {
+        hits.reserve(count);
+        for (u32 i = 0; i < count; ++i)
+            hits.push_back(i);
+        return;
+    }
     for (u32 i = 0; i < count; ++i) {
         if (!(i & 255) && stop)
             return;
@@ -963,7 +973,8 @@ Json style(Json v) {
 
 Json queryFields(const Json& data) {
     Json fields = Json::object();
-    for (auto key : {"rules", "mode", "sensitive", "regex", "wholeWord", "level", "pid", "pids"})
+    for (auto key : {"rules", "mode", "sensitive", "regex", "wholeWord", "level", "pid", "pids", "sourceFile",
+                     "sourceFiles"})
         if (data.contains(key))
             fields[key] = data.at(key);
     if (!fields.contains("rules"))
@@ -1107,7 +1118,7 @@ struct Engine::Impl {
             }
             auto available = state.matched;
             for (auto& s : lines) {
-                bool match = state.query->matches(s);
+                bool match = !state.query->hasSourceFilter() && state.query->matches(s);
                 pushLive(state, live, liveSize, state.latest + 1, s, match,
                          indexing && sealed == state.blocks.size());
                 if (match && hits) {
@@ -1162,7 +1173,7 @@ struct Engine::Impl {
 
     // 校验已知源文件的标识和首尾摘要。新增文件只索引自身，已有文件增长时重扫原末行所在块。
     void prepare(Blocks& jobs, Json& meta, bool& writeLines, bool& writeHits, const Json& qkey,
-                 size_t& insertAt) {
+                 size_t& insertAt, Json& failed) {
         vector<shared_ptr<Source>> src;
         vector<string> paths;
         {
@@ -1172,7 +1183,12 @@ struct Engine::Impl {
         for (auto& p : paths) {
             if (stop)
                 return;
-            src.push_back(make_shared<Source>(inspect(p)));
+            // 文件可能在枚举后被删除或锁定。只隔离单个来源的打开/读取错误。
+            try {
+                src.push_back(make_shared<Source>(inspect(p)));
+            } catch (const runtime_error&) {
+                failed.push_back(p);
+            }
         }
         stable_sort(src.begin(), src.end(), [](const auto& a, const auto& b) { return a->stamp < b->stamp; });
         u64 bytes = captured.bytes;
@@ -1284,13 +1300,13 @@ struct Engine::Impl {
     }
 
     void run(bool fresh, Blocks jobs, Json meta, shared_ptr<const Query> q, bool en, u64 rev, bool fileMode,
-             Json qkey) {
+             Json qkey, Json failed) {
         string message;
         try {
             bool writeLines = fresh, writeHits = fileMode;
             if (fresh) {
                 size_t insertAt = 0;
-                prepare(jobs, meta, writeLines, writeHits, qkey, insertAt);
+                prepare(jobs, meta, writeLines, writeHits, qkey, insertAt, failed);
                 if (!stop && captured.total) {
                     jobs.insert(jobs.begin() + insertAt, captured.blocks.begin(), captured.blocks.end());
                     for (size_t i = insertAt; i < insertAt + captured.blocks.size(); ++i)
@@ -1380,6 +1396,8 @@ struct Engine::Impl {
             indexing = scanning = false;
             error = message;
         }
+        if (!stop && !failed.empty())
+            send("import-failures", failed);
         event(rev);
     }
 
@@ -1394,6 +1412,10 @@ struct Engine::Impl {
             next = queryFields(data);
         if (name == "files" && data.contains("query"))
             next = queryFields(data.at("query"));
+        if (name == "live") {
+            next.erase("sourceFile");
+            next.erase("sourceFiles");
+        }
         if (name == "cancel-query")
             next = {{"rules", Json::array()}};
         auto q = make_shared<Query>(next);
@@ -1465,7 +1487,7 @@ struct Engine::Impl {
                 auto fingerprint = matchKey(query);
                 fingerprint["language"] = state.en ? "en" : "zh-CN";
                 worker = jthread(&Impl::run, this, fresh, state.blocks, identity, q, state.en, rev,
-                                 state.fileMode, move(fingerprint));
+                                 state.fileMode, move(fingerprint), data.value("failed", Json::array()));
             }
         }
         if (!background)

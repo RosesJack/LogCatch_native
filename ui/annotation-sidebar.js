@@ -148,7 +148,7 @@
       notice(L('text0049') + result.row.id);
       active = key;
     } catch (error) {
-      if (token === jumpToken) notice(error.message);
+      if (token === jumpToken) feedback(error.message);
     } finally {
       if (token === jumpToken) {
         pendingKey = null;

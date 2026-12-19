@@ -77,6 +77,6 @@
       views.hit.page = 1;
       lastFetchKey = '';
       renderView('hit', { rows: [], count: 0, pages: 1, page: 1, revision });
-      notice(canceledLoading ? L('loadingCanceled') : L('text0428'));
+      feedback(canceledLoading ? L('loadingCanceled') : L('text0428'));
     });
 })();

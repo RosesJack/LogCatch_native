@@ -78,7 +78,8 @@ Kind classify(const fs::path& path) {
         return Kind::unreadable;
     std::array<char, 4096> buffer;
     DWORD n = 0;
-    const bool ok = ReadFile(h, buffer.data(), DWORD(buffer.size()), &n, nullptr) != FALSE;
+    const bool ok = GetFileType(h) == FILE_TYPE_DISK &&
+                    ReadFile(h, buffer.data(), DWORD(buffer.size()), &n, nullptr) != FALSE;
     CloseHandle(h);
     if (!ok)
         return Kind::unreadable;
@@ -137,75 +138,6 @@ Json mergePaths(const Json& current, const Json& added) {
 
 void Workbench::selectImport(const string& id, Json paths) {
     const bool en = english;
-    Paths found;
-    size_t skipped = 0, unknown = 0;
-    // 遍历时总数未知，格式识别时按实际文件数推进。限频以免大量小文件挤占界面线程。
-    const bool shell = id == "shell-import";
-    ULONGLONG nextUpdate = GetTickCount64() + 100;
-    size_t checked = 0;
-    auto report = [&](bool checking = false, bool force = false) {
-        if (!shell)
-            return;
-        const auto now = GetTickCount64();
-        if (!force && now < nextUpdate)
-            return;
-        nextUpdate = now + 100;
-        send("project-load", {{"loading", true},
-                              {"shellScan", true},
-                              {"found", found.size()},
-                              {"checked", checked},
-                              {"checking", checking}});
-    };
-    for (const auto& item : paths) {
-        if (closing)
-            return;
-        collect(fs::path(wide(item.get_ref<const string&>())).lexically_normal(), found, skipped, closing,
-                report);
-        report();
-    }
-    // 已同意一并加载时不再打开每个文件读取 4 KiB 样本。项目占用状态仍在扫描后重新取得。
-    auto policy = std::make_shared<std::packaged_task<bool()>>(
-        [this] { return str(settings.data, "nonLogPolicy") == "include"; });
-    auto ready = policy->get_future();
-    control.post([policy] { (*policy)(); });
-    const bool trusted = ready.get();
-    Json selected = array;
-    std::vector<std::pair<string, Kind>> candidates;
-    wstring examples;
-    if (!trusted)
-        report(true, true);
-    for (const auto& path : found) {
-        if (closing)
-            return;
-        if (trusted) {
-            selected.push_back(utf8(path));
-            if (shell)
-                report();
-            continue;
-        }
-        const auto kind = classify(path);
-        ++checked;
-        report(true);
-        if (kind == Kind::unreadable) {
-            ++skipped;
-            continue;
-        }
-        if (kind == Kind::other && ++unknown <= 5) {
-            auto file = fs::path(path).filename().wstring();
-            examples += L"\n• " + (file.size() > 72 ? file.substr(0, 69) + L"…" : file);
-        }
-        candidates.emplace_back(utf8(path), kind);
-    }
-    if (closing)
-        return;
-    if (!trusted)
-        report(true, true);
-    if (candidates.empty() && selected.empty())
-        throw std::runtime_error(en ? "No readable files found." : "没有找到可读取的文件。");
-    if (skipped)
-        send("import-notice", en ? "Skipped unreadable files or links: " + std::to_string(skipped)
-                                 : "已跳过 " + std::to_string(skipped) + " 个不可读文件或链接。");
-
     // 从控制队列取得最新设置和来源，无需在用户思考期间占用队列或持有引擎锁。
     auto snapshot = std::make_shared<std::packaged_task<Json()>>([this] {
         Json prefs = settings.handle("preferences", object);
@@ -241,29 +173,6 @@ void Workbench::selectImport(const string& id, Json paths) {
         return value;
     };
 
-    bool includeOthers = false;
-    if (unknown) {
-        auto count = std::to_wstring(unknown);
-        auto details = en ? count + L" files have an unrecognized format or may contain binary data."
-                          : L"有 " + count + L" 个文件格式未知或可能含有二进制数据。";
-        auto answer = choose("nonLogPolicy", details + examples + (unknown > 5 ? L"\n…" : L""));
-        if (answer.empty())
-            return result(id, nullptr);
-        includeOthers = answer == "include";
-        // 沿用已保存的跳过策略时不会弹窗，即使所有文件都被跳过也要给出反馈。
-        if (!includeOthers && str(context, "nonLogPolicy") == "skip") {
-            auto n = std::to_string(unknown);
-            send("import-notice",
-                 en ? "Skipped " + n + " suspected non-log file(s). Change this in Preferences."
-                    : "已按偏好设置跳过 " + n + " 个疑似非日志文件，可在偏好设置中更改。");
-        }
-    }
-    for (auto& [path, kind] : candidates)
-        if (kind == Kind::log || includeOthers)
-            selected.push_back(std::move(path));
-    if (selected.empty())
-        return result(id, nullptr);
-
     string action;
     if (flag(context, "occupied")) {
         auto details = flag(context, "running")
@@ -276,17 +185,125 @@ void Workbench::selectImport(const string& id, Json paths) {
         if (action.empty())
             return result(id, nullptr);
     }
-    control.post([this, id, action, selected = std::move(selected)]() mutable {
+
+    // 新项目接收原始路径，在自己的窗口完成遍历、格式确认和索引。
+    if (action == "new") {
+        control.post([this, id, paths = std::move(paths)] {
+            if (closing)
+                return;
+            try {
+                project.launch(paths);
+                result(id, nullptr);
+            } catch (const std::exception& e) {
+                failure(id, e);
+            }
+        });
+        return;
+    }
+    Paths found;
+    size_t skipped = 0, unknown = 0;
+    // 遍历时总数未知，格式识别时按实际文件数推进。限频以免大量小文件挤占界面线程。
+    ULONGLONG nextUpdate = GetTickCount64() + 100;
+    size_t checked = 0;
+    auto report = [&](bool checking = false, bool force = false) {
+        const auto now = GetTickCount64();
+        if (!force && now < nextUpdate)
+            return;
+        nextUpdate = now + 100;
+        send("project-load", {{"loading", true},
+                              {"shellScan", true},
+                              {"found", found.size()},
+                              {"checked", checked},
+                              {"checking", checking}});
+    };
+    report(false, true);
+    for (const auto& item : paths) {
+        if (closing)
+            return;
+        collect(fs::path(wide(item.get_ref<const string&>())).lexically_normal(), found, skipped, closing,
+                report);
+        report();
+    }
+    // 已同意一并加载时跳过文件样本读取。
+    const bool trusted = str(context, "nonLogPolicy") == "include";
+    Json selected = array, failed = array;
+    std::vector<std::pair<string, Kind>> candidates;
+    wstring examples;
+    if (!trusted)
+        report(true, true);
+    for (const auto& path : found) {
+        if (closing)
+            return;
+        if (trusted) {
+            selected.push_back(utf8(path));
+            report();
+            continue;
+        }
+        const auto kind = classify(path);
+        ++checked;
+        report(true);
+        if (kind == Kind::unreadable) {
+            failed.push_back(utf8(path));
+            continue;
+        }
+        if (kind == Kind::other && ++unknown <= 5) {
+            auto file = fs::path(path).filename().wstring();
+            examples += L"\n• " + (file.size() > 72 ? file.substr(0, 69) + L"…" : file);
+        }
+        candidates.emplace_back(utf8(path), kind);
+    }
+    if (closing)
+        return;
+    if (!trusted)
+        report(true, true);
+    if (candidates.empty() && selected.empty() && failed.empty())
+        throw std::runtime_error(en ? "No files found. Check the folder and read permissions."
+                                    : "没有找到可读取的文件，请检查文件夹是否为空或缺少读取权限。");
+    if (skipped)
+        send("import-notice", en ? "Skipped unreadable files or links: " + std::to_string(skipped)
+                                 : "已跳过 " + std::to_string(skipped) + " 个不可读文件或链接。");
+
+    bool includeOthers = false;
+    if (unknown) {
+        auto count = std::to_wstring(unknown);
+        auto details = en ? count + L" files have an unrecognized format or may contain binary data."
+                          : L"有 " + count + L" 个文件格式未知或可能含有二进制数据。";
+        auto answer = choose("nonLogPolicy", details + examples + (unknown > 5 ? L"\n…" : L""));
+        if (answer.empty()) {
+            send("project-load", {{"scanEnded", true}});
+            return result(id, nullptr);
+        }
+        includeOthers = answer == "include";
+        // 沿用已保存的跳过策略时不会弹窗，即使所有文件都被跳过也要给出反馈。
+        if (!includeOthers && str(context, "nonLogPolicy") == "skip") {
+            auto n = std::to_string(unknown);
+            send("import-notice",
+                 en ? "Skipped " + n + " suspected non-log file(s). Change this in Preferences."
+                    : "已按偏好设置跳过 " + n + " 个疑似非日志文件，可在偏好设置中更改。");
+        }
+    }
+    for (auto& [path, kind] : candidates)
+        if (kind == Kind::log || includeOthers)
+            selected.push_back(std::move(path));
+    if (selected.empty()) {
+        send("project-load", {{"scanEnded", true}});
+        if (!failed.empty())
+            send("import-failures", failed);
+        return result(id, nullptr);
+    }
+
+    control.post([this, id, action, failed = std::move(failed), selected = std::move(selected)]() mutable {
         if (closing)
             return;
         try {
-            if (action == "new") {
-                project.launch(selected);
-                return result(id, nullptr);
-            }
             require(engine != nullptr, lastError);
-            result(id, openFiles(selected, action == "append"));
+            // 等待扫描时若用户开始了采集，也不能覆盖新到达的日志。
+            if (action.empty() && (devices.running() || !project.meta["files"].empty() ||
+                                   engine->call("stats").value("total", uint64_t{}) != 0))
+                action = "append";
+            result(id, openFiles(selected, action == "append", false, std::move(failed)));
         } catch (const std::exception& e) {
+            send("project-load", {{"scanEnded", true}});
             failure(id, e);
         }
     });

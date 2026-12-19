@@ -75,6 +75,10 @@ void fileCases() {
     Json row;
     {
         Engine e(t.project, {});
+        // 无法打开的设备路径和丢失文件不影响其余来源。
+        e.call("files", {{"paths", Json::array({utf8(t.dir / L"NUL"), utf8(a), utf8(t.dir / L"gone.log")})}});
+        CHECK(wait(e)["total"] == 3);
+        CHECK(e.call("stats").at("files").size() == 1);
         e.call("rules", rule("error"));
         e.call("files", paths);
         CHECK(wait(e)["total"] == 6);
@@ -83,6 +87,20 @@ void fileCases() {
         CHECK(rows[2]["text"] == "2026-12-04 12:00:03.000 I/Tag: ERROR 三");
         CHECK(rows[3]["text"] == "");
         CHECK(rows[5]["file"] == utf8(c));
+        // 文件筛选按完整路径生效，内容条件在选中文件内继续匹配。
+        e.call("rules", {{"sourceFile", utf8(a)}});
+        wait(e);
+        CHECK(e.call("page", hit)["count"] == 3);
+        e.call("rules", {{"sourceFiles", Json::array({utf8(a), utf8(b), utf8(b)})}});
+        wait(e);
+        CHECK(e.call("page", hit)["count"] == 5);
+        auto scoped = rule("error");
+        scoped["sourceFile"] = utf8(b);
+        e.call("rules", scoped);
+        wait(e);
+        CHECK(e.call("page", hit)["count"] == 1);
+        e.call("rules", rule("error"));
+        wait(e);
         CHECK(e.call("page", hit)["count"] == 2);
         CHECK(e.call("locate", {{"direction", "next"}, {"line", 1}})["id"] == 2);
         CHECK(e.call("locate", {{"direction", "prev"}, {"line", 5}})["id"] == 3);

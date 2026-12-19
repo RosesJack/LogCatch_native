@@ -9,6 +9,7 @@
 #include <emmintrin.h>
 #include <string>
 #include <vector>
+#include <unordered_set>
 #pragma comment(lib, "icuuc.lib")
 
 namespace {
@@ -443,6 +444,7 @@ std::vector<string> Query::processIds(const Json& data) {
 
 struct Query::Impl {
     std::vector<Rule> rules;
+    std::unordered_set<string> sources;
     std::vector<string> pids;
     int level = -1;
     Scope scope = Scope::Contains;
@@ -483,6 +485,13 @@ struct Query::Impl {
             if (l.size() == 1)
                 level = int(levels.find(l.front()));
         }
+        // 文件集合内部固定取并集，不参与关键词的 AND/OR 表达式。
+        if (data.contains("sourceFiles")) {
+            for (const auto& path : data.at("sourceFiles"))
+                if (path.is_string() && !path.get_ref<const string&>().empty())
+                    sources.insert(path.get<string>());
+        } else if (auto single = data.value("sourceFile", string{}); !single.empty())
+            sources.insert(single);
         pids = Query::processIds(data);
         if (!data.contains("rules"))
             return;
@@ -652,7 +661,19 @@ struct Query::Impl {
 Query::Query(const Json& data) : impl_(std::make_shared<Impl>(data)) {
 }
 
+bool Query::hasSourceFilter() const {
+    return !impl_->sources.empty();
+}
+
+bool Query::acceptsSource(const std::string& path) const {
+    return impl_->sources.contains(path);
+}
+
 bool Query::active() const {
+    return hasSourceFilter() || hasContentFilter();
+}
+
+bool Query::hasContentFilter() const {
     return !impl_->rules.empty() || !impl_->pids.empty() || impl_->level >= 0;
 }
 
@@ -663,7 +684,7 @@ bool Query::matches(View text) const {
     if (q.level >= 0 && severity(text) < q.level)
         return false;
     if (q.rules.empty())
-        return q.level >= 0 || !q.pids.empty();
+        return q.level >= 0 || !q.pids.empty() || !q.sources.empty();
     string scratch;
     auto input = q.source(text, scratch);
     // 严格左结合。短路只跳过当前条件，后续 OR 可以令 false 变为 true。

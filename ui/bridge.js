@@ -52,6 +52,8 @@ for (const name of [
   'mark-favorites',
   'mark-cancel',
   'inspect-line',
+  'show-source-folder',
+  'detach-source',
   'annotation-list',
   'annotation-delete',
   'annotation-jump',
@@ -130,6 +132,7 @@ for (const [method, event] of Object.entries({
   onProjectLoad: 'project-load',
   onQuestion: 'question',
   onImportNotice: 'import-notice',
+  onImportFailures: 'import-failures',
 }))
   api[method] = (fn) => {
     if (!events.has(event)) events.set(event, new Set());

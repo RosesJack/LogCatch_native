@@ -6101,7 +6101,7 @@ body #rules .scope-filter button {
   min-width: 0;
   padding: 0 6px;
 }
-body #rules .scope-filter button:first-child {
+body #rules .scope-filter button:first-of-type {
   max-width: 34ch;
   overflow: hidden;
   white-space: nowrap;
@@ -6116,7 +6116,7 @@ body #rules .scope-filter button:hover {
 .scope-filter.suspended {
   opacity: 0.6;
 }
-.scope-filter.suspended button:first-child {
+.scope-filter.suspended button:first-of-type {
   text-decoration: line-through;
 }
 .scope-divider {
@@ -6143,4 +6143,42 @@ body #rules .rule-text:not(.rule-editing) {
 }
 #favorite-delete:enabled {
   color: color-mix(in srgb, #ee4545 80%, var(--ui-ink));
+}
+
+/* 失败文件清单允许复制完整路径。 */
+.app-question[data-kind='import-failures'] p {
+  user-select: text;
+  cursor: text;
+}
+
+/* 文件来源与可拖动条件保留原有尺寸，拖放提示不触发布局变化。 */
+.scope-filter.source-chip {
+  --scope: #9b65de;
+}
+.file-source {
+  cursor: pointer;
+}
+.file-source:hover {
+  text-decoration: underline;
+  color: var(--ui-accent);
+}
+#rules .chip[draggable='true'] {
+  cursor: grab;
+}
+#rules .chip.dragging-rule {
+  opacity: 0.45;
+}
+#rules .chip.drag-before {
+  box-shadow: -3px 0 var(--ui-accent);
+}
+#rules .chip.drag-after {
+  box-shadow: 3px 0 var(--ui-accent);
+}
+
+/* 文件间的 OR 仅作说明，不提供切换入口。 */
+.source-or {
+  font-size: 11px;
+  font-weight: 700;
+  padding-left: 6px;
+  user-select: none;
 }

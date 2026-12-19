@@ -9,8 +9,11 @@
     L('text0476'),
     L('text0477'),
     L('text0478'),
+    L('tipFileFilter'),
+    L('tipDragRules'),
     L('tipFavoriteDelete'),
     L('tipIncludeFiles'),
+    L('tipSkippedFiles'),
     ...[
       [
         '点击进程、级别或关键词标签可暂停和恢复筛选，点击 × 移除单项。',

@@ -71,6 +71,10 @@ Json normalizeQuery(const Json& input) {
             rule["join"] = join;
         rules.push_back(std::move(rule));
     }
+    // 兼容旧项目保存的单文件筛选。
+    Json sources = input.value("sourceFiles", Json::array());
+    if (!input.contains("sourceFiles") && !str(input, "sourceFile").empty())
+        sources.push_back(str(input, "sourceFile"));
     auto pids = Query::processIds(input);
     auto level = str(input, "level");
     if (level.size() != 1 || level.find_first_not_of("VDIWEF") != string::npos)
@@ -78,6 +82,7 @@ Json normalizeQuery(const Json& input) {
     return {{"rules", std::move(rules)},
             {"mode", str(input, "mode") == "all" ? "all" : "any"},
             {"level", level},
+            {"sourceFiles", std::move(sources)},
             {"pid", pids.size() == 1 ? pids.front() : ""},
             {"pids", std::move(pids)},
             {"regex", flag(input, "regex")},

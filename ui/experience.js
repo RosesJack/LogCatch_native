@@ -37,10 +37,27 @@
     );
   };
   api.onImportNotice(window.showLogTip);
+  // 使用现有主题对话框，长路径清单仅在加载完成后展示一次。
+  api.onImportFailures((paths) => {
+    const failed = [...new Set(paths)];
+    window.askLog(
+      'import-failures',
+      t(
+        '以下 ' + failed.length + ' 个文件无法打开，已跳过：',
+        failed.length + ' files could not be opened and were skipped:',
+      ) +
+        '\n\n' +
+        failed.join('\n'),
+    );
+  });
   function options(kind, details) {
     const append = t('追加', 'Append'),
       replace = t('覆盖', 'Replace');
     switch (kind) {
+      case 'import-failures':
+        return [t('文件打开失败', 'Files skipped'), details, []];
+      case 'detach-source':
+        return [t('移除文件？', 'Remove file?'), details, [['yes', t('移除', 'Remove')]]];
       case 'delete-favorites':
         return [
           t('删除选中收藏？', 'Delete selected favorites?'),
@@ -124,7 +141,10 @@
         box.append(label);
       }
       const actions = el('div', '', 'question-actions');
-      const cancel = el('button', t('取消', 'Cancel'));
+      const cancel = el(
+        'button',
+        kind === 'import-failures' ? t('知道了', 'OK') : t('取消', 'Cancel'),
+      );
       cancel.onclick = () => box.close();
       actions.append(cancel);
       for (const [value, name] of buttons.slice().reverse()) {

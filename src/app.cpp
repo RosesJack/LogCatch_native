@@ -151,25 +151,36 @@ void Workbench::timer() {
     });
 }
 
-Json Workbench::openFiles(const Json& paths, bool append, bool includeLive) {
+Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json failed) {
     send("project-load", {{"loading", true}});
     try {
         require(paths.is_array() && !paths.empty(), "text0216");
-        for (auto& path : paths)
-            require(path.is_string() && fs::is_regular_file(wide(path.get<string>())),
-                    localize(english, "text0143") + " " + dump(path));
+        // 单个路径失效不应中断整批导入。全部失效时保留正在采集的会话。
+        Json sources = array;
+        for (const auto& path : paths) {
+            std::error_code ec;
+            if (fs::is_regular_file(wide(path.get<string>()), ec))
+                sources.push_back(path);
+            else
+                failed.push_back(path);
+        }
+        if (sources.empty()) {
+            send("import-failures", failed);
+            send("project-load", {{"loading", false}});
+            return nullptr;
+        }
         stop();
         lastError.clear();
-        Json sources = paths;
         if (append) {
             // stop 已等待设备尾批入库。此时再快照，避免实时采集第一批恰在确认期间到达。
             auto stats = engine->call("stats");
             includeLive = flag(stats, "includeLive") || flag(project.meta, "includeLive");
-            sources = mergePaths(stats.at("files"), paths);
+            sources = mergePaths(stats.at("files"), sources);
         }
-        auto response = engine->call(
-            "files",
-            {{"paths", sources}, {"includeLive", includeLive}, {"query", normalizeQuery(settings.data)}});
+        auto response = engine->call("files", {{"paths", sources},
+                                               {"failed", std::move(failed)},
+                                               {"includeLive", includeLive},
+                                               {"query", normalizeQuery(settings.data)}});
         project.meta["files"] = std::move(sources);
         project.meta["includeLive"] = includeLive;
         project.meta["source"] = localize(english, "text0167");
@@ -249,7 +260,9 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
             else if (engine && !project.meta["files"].empty()) {
                 auto paths = project.meta["files"];
                 try {
-                    send("external-files-opened", openFiles(paths, false, flag(project.meta, "includeLive")));
+                    auto opened = openFiles(paths, false, flag(project.meta, "includeLive"));
+                    if (!opened.is_null())
+                        send("external-files-opened", opened);
                 } catch (...) {
                 }
             }
@@ -308,6 +321,50 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
             writeJson(file, {{"path", pathText(path)}});
         }
         return readJson(file).value("path", pathText(project.cache));
+    }
+    if (name == "detach-source") {
+        // 仅修改当前项目的来源清单。按原有导入逻辑重建行号和命中索引，不写原文件。
+        const auto path = str(input, "path");
+        Json remaining = project.meta.at("files");
+        auto removePath = [&](Json& list) {
+            list.erase(std::remove(list.begin(), list.end(), path), list.end());
+        };
+        removePath(remaining);
+        require(remaining.size() < project.meta.at("files").size(), "text0143");
+        Json query = normalizeQuery(s), paused = s.at("pausedFilters");
+        removePath(query["sourceFiles"]);
+        if (paused.contains("sourceFiles"))
+            removePath(paused["sourceFiles"]);
+        if (str(paused, "sourceFile") == path)
+            paused.erase("sourceFile");
+        const bool last = remaining.empty();
+        Json result = last ? engine->call("live")
+                           : engine->call("files", {{"paths", remaining},
+                                                    {"includeLive", flag(project.meta, "includeLive")},
+                                                    {"query", query}});
+        s["sourceFiles"] = query["sourceFiles"];
+        project.meta["query"] = std::move(query);
+        s["pausedFilters"] = project.meta["pausedFilters"] = std::move(paused);
+        project.meta["files"] = std::move(remaining);
+        if (last) {
+            project.meta.erase("includeLive");
+            project.meta["source"] = "";
+        }
+        project.save();
+        updateTitle();
+        result["lastSource"] = last;
+        return result;
+    }
+    if (name == "show-source-folder") {
+        // 仅允许打开当前项目已加载文件的父目录，不能执行任意路径。
+        const auto path = str(input, "path");
+        const auto& sources = project.meta.at("files");
+        require(std::find(sources.begin(), sources.end(), path) != sources.end(), "text0143");
+        auto folder = fs::path(wide(path)).parent_path();
+        require(fs::is_directory(folder) && INT_PTR(ShellExecuteW(hwnd, L"open", folder.c_str(), nullptr,
+                                                                  nullptr, SW_SHOWNORMAL)) > 32,
+                english ? "Cannot open the containing folder." : "无法打开文件所在目录。");
+        return true;
     }
     if (name == "settings")
         return s;
@@ -410,6 +467,14 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         if (!reason.empty())
             return {{"storageFull", true}};
         engine->call("live");
+        s["sourceFiles"] = array;
+        for (auto key : {"query", "pausedFilters"})
+            if (project.meta.contains(key) && project.meta[key].is_object()) {
+                project.meta[key].erase("sourceFile");
+                project.meta[key].erase("sourceFiles");
+            }
+        s["pausedFilters"].erase("sourceFile");
+        s["pausedFilters"].erase("sourceFiles");
         lastError.clear();
         devices.call(name, input, s);
         project.meta["captureElapsed"] = baseElapsed;

@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.19-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.20-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -335,7 +335,11 @@ async function checkImportUi() {
       );
     }, policy);
     if (policy === 'skip') {
-      for (const value of ['skip', 'append']) {
+      for (const value of ['append', 'skip']) {
+        await p.waitForSelector('.app-question [data-value="' + value + '"]');
+        // 必须先决定项目，遍历完成后才询问文件格式。
+        assert.equal(await p.evaluate(() => !!shellScan), value === 'skip');
+        if (value === 'skip') assert.match(await p.innerText('#search-task-label'), /2 \/ 2/);
         await p.click('.app-question input[type=checkbox]');
         await p.click('.app-question [data-value="' + value + '"]');
       }
@@ -503,6 +507,90 @@ async function checkLogActions() {
   await p.waitForFunction(() => !querySubmitting);
   console.log('Batch annotation deletion and level filter chips passed');
   console.log('JSON, long lines, timestamp and size conversion, favorite annotation batch passed');
+}
+async function checkMultiSources() {
+  const originals = files.slice(0, 3).map((path) => fs.readFileSync(path));
+  await open(files.slice(0, 3));
+  await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+  const names = p.locator('#all-body .file-source');
+  await names.first().click({ modifiers: ['Control'] });
+  await p.waitForFunction(() => !querySubmitting && displayOptions.layout === 'all');
+  await names.nth(2).click();
+  await p.waitForFunction(() => views.hit.data?.count === 4);
+  assert.equal(await p.locator('.source-chip').count(), 2);
+  assert.equal(await p.innerText('.source-or'), 'OR');
+  const detach = async (selector, confirm) => {
+    await p
+      .locator(selector + ' .file-source')
+      .first()
+      .click({ button: 'right' });
+    await p.click('.detach-source');
+    await p.click(
+      confirm
+        ? '.app-question [data-value=yes]'
+        : '.app-question .question-actions button:first-child',
+    );
+  };
+  await p.locator('.source-chip').first().click({ button: 'right' });
+  await p.click('.detach-source');
+  await p.click('.app-question .question-actions button:first-child');
+  assert.equal(await p.locator('.source-chip').count(), 2);
+  await detach('#hit-body', true);
+  await p.waitForFunction(
+    () => views.hit.data?.count === 2 && sourceFilters.size === 1 && !projectLoading,
+  );
+  await detach('#hit-body', true);
+  await p.waitForFunction(
+    () => views.all.data?.count === 2 && sourceFilters.size === 0 && !projectLoading,
+  );
+  await detach('#all-body', true);
+  await p.waitForFunction(() => views.all.data?.count === 0 && !projectLoading);
+  for (let i = 0; i < 3; i++) assert.deepEqual(fs.readFileSync(files[i]), originals[i]);
+  console.log('Multi-file OR, cancel, remove through last source and originals passed');
+}
+async function checkSourceAndDrag() {
+  await open(files.slice(0, 3));
+  await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+  const file = p.locator('#all-body .file-source').first();
+  await file.click({ button: 'right' });
+  await p.waitForSelector('.open-source-folder');
+  await p.keyboard.press('Escape');
+  await file.click();
+  await p.waitForFunction(() => views.hit.data?.count === 2);
+  assert.equal(await p.locator('.source-chip').count(), 1);
+  await p.evaluate(() => {
+    $('keyword').value = 'needle';
+    addKeyword(true);
+  });
+  await p.waitForFunction(() => views.hit.data?.count === 1);
+  await p.click('.source-chip button:last-child');
+  await p.waitForFunction(() => views.hit.data?.count === 3);
+  await p.evaluate(() => {
+    $('keyword').value = 'ActivityManager';
+    addKeyword(false);
+  });
+  await p.waitForFunction(() => !querySubmitting);
+  const chips = p.locator('#rules .chip');
+  await chips.first().dragTo(chips.last());
+  await p.waitForFunction(async () => (await api.settings()).rules[0].text === 'ActivityManager');
+  await p.evaluate(async () => {
+    const original = api.devices;
+    api.devices = async () => ({ devices: [], errors: [] });
+    try {
+      await action(() => beginCapture(null));
+    } finally {
+      api.devices = original;
+    }
+  });
+  await p.waitForSelector('.import-tip:visible');
+  assert.equal(await p.innerText('.import-tip'), await p.evaluate(() => L('text0333')));
+  await close();
+  const empty = path.join(root, 'empty-folder');
+  fs.mkdirSync(empty);
+  await open([empty]);
+  await p.waitForSelector('.import-tip:visible');
+  assert.match(await p.innerText('.import-tip'), /没有找到可读取的文件|No files found/);
+  console.log('File filter, context menu, drag order and toast passed');
 }
 async function run() {
   // 构建过原生测试时，使用其工具副本覆盖真实设备枚举、启动子进程和管道读取。
@@ -1288,14 +1376,23 @@ async function run() {
   fs.mkdirSync(path.join(folder, 'child'), { recursive: true });
   fs.writeFileSync(path.join(folder, 'child', 'nested.log'), 'log line\n');
   fs.writeFileSync(path.join(folder, 'readme.md'), 'not a log\n');
+  // 使用扩展路径创建真实的 Windows 保留文件名，常规路径无法打开它。
+  fs.writeFileSync(path.toNamespacedPath(path.join(folder, 'NUL')), 'bad');
   await open([folder]);
   // 外部打开等待格式确认时，保留加载提示和已检查文件数。
   await p.waitForSelector('.app-question [data-value="include"]');
   assert.ok(!(await p.evaluate(() => views.all.data?.count)));
   assert.ok(await p.isVisible('#all-body .is-loading'));
-  assert.match(await p.innerText('#search-task-label'), /2 \/ 2/);
+  assert.match(await p.innerText('#search-task-label'), /3 \/ 3/);
   await p.click('.app-question [data-value="skip"]');
+  await p.waitForSelector('.app-question[data-kind="import-failures"]');
+  assert.ok((await p.innerText('.app-question p')).includes(path.join(folder, 'NUL')));
+  await p.click('.app-question button');
   await p.waitForFunction(() => views.all.data?.count === 1);
+  await close();
+  await checkMultiSources();
+  await close();
+  await checkSourceAndDrag();
   await close();
   await checkLogActions();
   console.log('100k row rapid seeking, horizontal clamping and sticky numbers passed');
