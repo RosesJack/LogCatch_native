@@ -34,177 +34,219 @@
       : bytes < 1073741824
         ? (bytes / 1048576).toFixed(1) + ' MiB'
         : (bytes / 1073741824).toFixed(2) + ' GiB';
-  async function load() {
-    rows = await api['project-caches']();
-    const list = $('project-cache-list');
+  // 所有操作共用勾选结果。切换搜索时取消隐藏项目的勾选，避免误删。
+  const list = $('project-cache-list'),
+    status = $('project-cache-state');
+  const tools = document.createElement('div');
+  tools.className = 'project-cache-actions batch-projects';
+  tools.innerHTML = `<label><input type="checkbox" id="project-select-all">${en ? 'Select all' : '全选'}</label>
+    <input type="search" id="project-search" placeholder="${en ? 'Search project, file or device' : '搜索项目名称、文件或设备'}">
+    <span id="project-selection"></span>`;
+  list.before(tools);
+  const search = $('project-search'),
+    all = $('project-select-all'),
+    clear = $('project-cache-selected');
+  const open = document.createElement('button'),
+    rename = document.createElement('button');
+  $('project-cache-all').remove();
+  clear.before(open, rename);
+  const field = document.createElement('input');
+  field.maxLength = 100;
+  field.placeholder = en ? 'Project name' : '项目名称';
+  field.hidden = true;
+  rename.before(field);
+  let editing = null,
+    visible = [],
+    selected = new Set();
+  const chosen = () => visible.filter((row) => selected.has(row.id));
+  const canClear = (row) => !row.active || row.current;
+  function resetEdit() {
+    editing = null;
+    field.hidden = true;
+    pending = [];
+    $('project-cache-confirm').hidden = true;
+  }
+  function update() {
+    const items = chosen();
+    all.checked = !!visible.length && items.length === visible.length;
+    all.indeterminate = !!items.length && !all.checked;
+    all.disabled = !visible.length;
+    $('project-selection').textContent = en
+      ? `${items.length} of ${visible.length} selected`
+      : `已选 ${items.length} / ${visible.length}`;
+    open.textContent = items.length === 1 && items[0].active ? L('text0073') : L('text0074');
+    open.disabled = !items.some((row) => !row.current && row.id !== 'legacy') || !!editing;
+    rename.textContent = editing ? (en ? 'Save' : '保存') : en ? 'Rename' : '重命名';
+    rename.disabled = items.length !== 1 || items[0].id === 'legacy';
+    const count = items.filter(canClear).length;
+    clear.disabled = !count || !!editing;
+    clear.textContent =
+      (en ? 'Clear selected' : '清理所选项目') + (count ? ' (' + count + ')' : '');
+  }
+  function render() {
+    resetEdit();
+    const query = search.value.trim().toLowerCase();
+    visible = rows.filter((r) =>
+      [r.name, r.source, ...r.files].some((v) => v?.toLowerCase().includes(query)),
+    );
+    selected = new Set(chosen().map((r) => r.id));
     list.replaceChildren();
-    $('project-cache-total').textContent =
-      rows.length + L('text0064') + size(rows.reduce((n, r) => n + r.bytes, 0));
-    for (const row of rows) {
+    if (!visible.length) list.textContent = en ? 'No projects found' : '没有匹配的项目';
+    for (const row of visible) {
       const card = document.createElement('article'),
         heading = document.createElement('label'),
-        check = document.createElement('input');
+        check = document.createElement('input'),
+        title = document.createElement('strong'),
+        info = document.createElement('span');
       check.type = 'checkbox';
       check.value = row.id;
-      check.disabled = row.active && !row.current;
-      const title = document.createElement('strong');
-      title.textContent =
-        (row.createdAt ? new Date(row.createdAt).toLocaleString() + ' · ' : '') +
-        (row.files.length
-          ? row.files
-              .map((f) => f.split(/[\\/]/).at(-1))
-              .slice(0, 2)
-              .join('、') +
-            (row.files.length > 2 ? L('text0065') + row.files.length + L('text0066') : '')
-          : row.source);
-      if (row.name) title.textContent = row.name + ' · ' + title.textContent;
-      heading.append(check, title);
-      const rename = document.createElement('button');
-      rename.textContent = en ? 'Rename' : '重命名';
-      rename.className = 'rename-project';
-      rename.onclick = () => {
-        const field = document.createElement('input');
-        field.maxLength = 100;
-        field.value = row.name || '';
-        field.placeholder = en ? 'Project name' : '项目名称';
-        title.replaceWith(field);
-        field.focus();
-        field.select();
-        rename.textContent = en ? 'Save' : '保存';
-        field.onkeydown = (e) => {
-          if (e.key === 'Enter') rename.click();
-          if (e.key === 'Escape') load();
-        };
-        rename.onclick = async () => {
-          if (!field.value.trim()) return field.focus();
-          try {
-            await api['project-rename']({ id: row.id, name: field.value.trim() });
-            await load();
-          } catch (e) {
-            $('project-cache-state').textContent = e.message;
-          }
-        };
+      check.checked = selected.has(row.id);
+      check.onchange = () => {
+        resetEdit();
+        if (check.checked) selected.add(row.id);
+        else selected.delete(row.id);
+        update();
       };
-      const info = document.createElement('div');
+      const files = row.files
+        .slice(0, 2)
+        .map((f) => f.split(/[\\/]/).at(-1))
+        .join('、');
+      title.textContent = [row.name, files || row.source].filter(Boolean).join(' · ') || row.id;
+      title.title = title.textContent;
       info.textContent =
+        (row.createdAt ? new Date(row.createdAt).toLocaleString() + ' · ' : '') +
         size(row.bytes) +
         (row.current ? L('text0067') : row.active ? L('text0068') : L('text0069'));
+      heading.append(check, title, info);
       const details = document.createElement('details'),
         summary = document.createElement('summary');
       summary.textContent = L('text0070');
-      const text = document.createElement('pre');
-      text.textContent =
-        [...row.files, ...row.breakdown.map((f) => f.name + '  ' + size(f.bytes))].join('\n') ||
-        L('text0071');
-      details.append(summary, text);
-      const open = document.createElement('button');
-      open.textContent = row.current ? L('text0072') : row.active ? L('text0073') : L('text0074');
-      open.disabled = row.current || row.id === 'legacy';
-      open.dataset.open = 'true';
-      open.onclick = async () => {
-        open.disabled = true;
-        open.textContent = L('text0075');
-        try {
-          let result = await api['project-open']({ id: row.id });
-          // 原生端创建窗口后还要载入项目。用本次打开请求的令牌等待就绪，避免把启动误判为完成。
-          const requestId = result.requestId;
-          $('project-cache-state').textContent =
-            result.state === 'current' ? L('text0076') : L('text0077');
-          while (result.state === 'opening') {
-            await new Promise((resolve) => setTimeout(resolve, 150));
-            result = await api['project-window-state']({
-              requestId: result.requestId || requestId,
-            });
-            if (result.state === 'failed') throw Error(result.message);
-          }
-          $('project-cache-state').textContent =
-            result.state === 'current' ? L('text0076') : L('text0078');
-          await load();
-        } catch (e) {
-          $('project-cache-state').textContent = e.message;
-          open.disabled = false;
-          open.textContent = row.active ? L('text0073') : L('text0074');
-        }
+      details.append(summary);
+      details.ontoggle = () => {
+        if (!details.open || details.children.length > 1) return;
+        const text = document.createElement('pre');
+        text.textContent =
+          [...row.files, ...row.breakdown.map((f) => f.name + '  ' + size(f.bytes))].join('\n') ||
+          L('text0071');
+        details.append(text);
       };
-      const clear = document.createElement('button');
-      clear.textContent = L('text0079');
-      clear.disabled = check.disabled;
-      clear.onclick = () => confirm([row.id]);
-      card.append(heading, info, details, rename, open, clear);
+      card.append(heading, details);
       list.append(card);
     }
+    update();
   }
-  function confirm(ids) {
+  async function load() {
+    rows = await api['project-caches']();
+    $('project-cache-total').textContent =
+      rows.length + L('text0064') + size(rows.reduce((n, r) => n + r.bytes, 0));
+    selected.clear();
+    render();
+  }
+  // 多窗口操作串行等待宿主确认，避免窗口请求令牌相互覆盖。
+  async function run(task) {
     if (busy) return;
-    pending = ids;
-    if (!ids.length) {
-      $('project-cache-state').textContent = L('text0080');
+    busy = true;
+    overlay.querySelector('section').inert = true;
+    status.textContent = '';
+    try {
+      await task();
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      busy = false;
+      overlay.querySelector('section').inert = false;
+      update();
+    }
+  }
+  search.oninput = render;
+  all.onchange = () => {
+    selected = new Set(all.checked ? visible.map((r) => r.id) : []);
+    render();
+  };
+  open.onclick = () =>
+    run(async () => {
+      for (const row of chosen()) {
+        if (row.current || row.id === 'legacy') continue;
+        status.textContent = L('text0077');
+        let result = await api['project-open']({ id: row.id });
+        const requestId = result.requestId;
+        while (result.state === 'opening') {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          result = await api['project-window-state']({ requestId: result.requestId || requestId });
+        }
+        if (result.state === 'failed') throw Error(result.message);
+      }
+      await load();
+      status.textContent = L('text0078');
+    });
+  rename.onclick = () => {
+    if (!editing) {
+      resetEdit();
+      editing = chosen()[0];
+      field.hidden = false;
+      field.value = editing.name || '';
+      update();
+      field.focus();
+      field.select();
       return;
     }
-    $('project-cache-warning').textContent =
-      L('text0081') +
-      ids.length +
-      L('text0082') +
-      (ids.some((id) => rows.find((r) => r.id === id)?.current) ? L('text0083') : '') +
-      L('text0084');
-    $('project-cache-confirm').hidden = false;
-    $('project-cache-accept').focus();
-    $('project-cache-confirm').scrollIntoView({ block: 'nearest' });
-  }
+    if (!field.value.trim()) return field.focus();
+    run(async () => {
+      await api['project-rename']({ id: editing.id, name: field.value.trim() });
+      await load();
+    });
+  };
+  field.onkeydown = (e) => {
+    if (e.key === 'Enter') rename.click();
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      resetEdit();
+      update();
+    }
+  };
   const close = () => {
-    if (busy) return;
-    overlay.hidden = true;
-    $('toolbar-more').focus();
+    if (!busy) {
+      overlay.hidden = true;
+      $('toolbar-more').focus();
+    }
   };
   button.onclick = async () => {
     $('toolbar-more').click();
     overlay.hidden = false;
-    $('project-cache-state').textContent = L('text0085');
-    try {
-      await load();
-      $('project-cache-state').textContent = '';
-    } catch (e) {
-      $('project-cache-state').textContent = e.message;
-    }
+    search.value = '';
+    await run(load);
+    search.focus();
   };
   $('project-cache-close').onclick = close;
-  $('project-cache-refresh').onclick = () =>
-    load().catch((e) => ($('project-cache-state').textContent = e.message));
-  $('project-cache-cancel').onclick = () => {
-    $('project-cache-confirm').hidden = true;
-    pending = [];
+  $('project-cache-refresh').onclick = () => run(load);
+  $('project-cache-cancel').onclick = resetEdit;
+  clear.onclick = () => {
+    const items = chosen().filter(canClear);
+    pending = items.map((r) => r.id);
+    if (!pending.length) return;
+    $('project-cache-warning').textContent =
+      L('text0081') +
+      items.length +
+      L('text0082') +
+      (items.some((r) => r.current) ? L('text0083') : '') +
+      L('text0084') +
+      (items.length < selected.size
+        ? en
+          ? ' Other active windows will be skipped.'
+          : ' 跳过其他窗口使用中的项目。'
+        : '');
+    $('project-cache-confirm').hidden = false;
+    $('project-cache-cancel').focus();
   };
-  $('project-cache-selected').onclick = () =>
-    confirm([...overlay.querySelectorAll('input:checked')].map((n) => n.value));
-  $('project-cache-all').onclick = () =>
-    confirm(rows.filter((r) => !r.active || r.current).map((r) => r.id));
-  $('project-cache-accept').onclick = async () => {
-    if (busy) return;
-    busy = true;
-    $('project-cache-state').textContent = L('text0086');
-    overlay.querySelectorAll('button').forEach((b) => (b.disabled = true));
-    try {
+  $('project-cache-accept').onclick = () =>
+    run(async () => {
+      if (!pending.length) return;
+      status.textContent = L('text0086');
       await api['project-cache-clear']({ ids: pending, confirmed: true });
       await window.reloadAnnotations?.();
-      $('project-cache-confirm').hidden = true;
       await load();
-      $('project-cache-state').textContent = L('text0087');
-    } catch (e) {
-      $('project-cache-state').textContent = e.message;
-    } finally {
-      busy = false;
-      overlay.querySelectorAll('button').forEach((b) => (b.disabled = false));
-      for (const card of $('project-cache-list').children) {
-        const id = card.querySelector('input')?.value;
-        const row = rows.find((r) => r.id === id);
-        card
-          .querySelector('[data-open]')
-          ?.toggleAttribute('disabled', !!row?.active || id === 'legacy');
-        if (card.querySelector('input')?.disabled)
-          card.querySelectorAll('button:not([data-open])').forEach((b) => (b.disabled = true));
-      }
-    }
-  };
+      status.textContent = L('text0087');
+    });
   overlay.addEventListener('pointerdown', (e) => {
     if (e.target === overlay) close();
   });

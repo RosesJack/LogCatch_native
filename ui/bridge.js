@@ -21,12 +21,14 @@ chrome.webview.addEventListener('message', ({ data }) => {
   if (data.error) promise.reject(Error(data.error));
   else promise.resolve(data.value);
 });
-function invoke(name, data = null) {
+function invoke(name, data = null, files = null) {
   return new Promise((resolve, reject) => {
     const id = session + '-' + ++counter;
     calls.set(id, { resolve, reject });
     try {
-      chrome.webview.postMessage({ id, name, data });
+      // 传递 WebView2 提供的文件对象，宿主只信任系统提供的原始路径。
+      if (files) chrome.webview.postMessageWithAdditionalObjects({ id, name, data }, files);
+      else chrome.webview.postMessage({ id, name, data });
     } catch (e) {
       calls.delete(id);
       reject(e);
@@ -34,6 +36,7 @@ function invoke(name, data = null) {
   });
 }
 for (const name of [
+  'answer',
   'feedback',
   'processes',
   'shortcuts',
@@ -71,6 +74,7 @@ for (const name of [
   'page-size',
   'favorites',
   'copy-text',
+  'copy-range',
   'tool-path',
   'devices',
   'start',
@@ -86,6 +90,7 @@ for (const name of [
   api[name] = (data) => invoke(name, data);
 // page 只用于请求内部切片。开启连续模式后，原生端同时返回切片前后的缓冲行。
 api.page = (data) => invoke('page', { ...data, continuous: true });
+api['drop-files'] = (files) => invoke('drop-files', null, Array.from(files));
 api.settings = async () => {
   const value = await invoke('settings');
   value.theme = themeWithColors(value.theme);
@@ -118,6 +123,8 @@ for (const [method, event] of Object.entries({
   onFullscreen: 'fullscreen',
   onHits: 'hits',
   onProjectLoad: 'project-load',
+  onQuestion: 'question',
+  onImportNotice: 'import-notice',
 }))
   api[method] = (fn) => {
     if (!events.has(event)) events.set(event, new Set());

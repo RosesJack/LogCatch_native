@@ -39,7 +39,11 @@ Json pickOpen(HWND hwnd, const string& name, const Json& input, bool en) {
             "FileOpenDialog");
     DWORD opts = FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;
     wstring title, label, all = t("text0215"), pattern;
-    if (name == "export-all" || name == "choose-cache") {
+    if (name == "open-files" && flag(input, "directory")) {
+        opts = FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+               FOS_NOCHANGEDIR;
+        title = en ? L"Open log folders (including subfolders)" : L"打开日志文件夹（包含子文件夹）";
+    } else if (name == "export-all" || name == "choose-cache") {
         opts = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
         if (name == "choose-cache")
             title = en ? L"Choose project cache folder" : L"选择项目缓存目录";
@@ -108,7 +112,7 @@ void copyText(HWND hwnd, const Json& value) {
     throw std::runtime_error("Clipboard busy");
 }
 
-bool confirmRange(HWND hwnd, const Json& input, bool en) {
+string rangeMessage(const Json& input, bool en) {
     auto t = [en](string key) { return wide(localize(en, key)); };
     auto scope = str(input, "scope");
     auto body = t("text0202") + t(flag(input, "filtered") ? "text0203" : "text0204") + t("text0205");
@@ -117,6 +121,5 @@ bool confirmRange(HWND hwnd, const Json& input, bool en) {
             t("text0206") + wide(dump(input.at("from"))) + L"–" + wide(dump(input.at("to"))) + t("text0207");
     else
         body += t(scope == "current" ? "text0208" : "text0209");
-    return MessageBoxW(hwnd, (body + t("text0210")).c_str(), t("text0201").c_str(),
-                       MB_ICONWARNING | MB_OKCANCEL | MB_DEFBUTTON2) == IDOK;
+    return utf8(body + t("text0210"));
 }

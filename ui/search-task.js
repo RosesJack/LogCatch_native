@@ -43,9 +43,16 @@
   };
   $('search-task-cancel').onclick = () =>
     action(async () => {
-      const canceledLoading = scanning;
-      if (canceledLoading) await api.stop();
+      const canceledLoading = scanning,
+        generation = ruleGeneration,
+        sourceRevision = revision;
+      if (canceledLoading) {
+        await api.stop();
+        // 停止加载和清空查询是两次请求。中途已换文件或提交新条件时保留新任务。
+        if (generation !== ruleGeneration || revision !== sourceRevision) return;
+      }
       const result = await api['cancel-query']();
+      if (generation !== ruleGeneration || result.revision < revision) return;
       ruleGeneration++;
       querySubmitting = false;
       queryPending = false;

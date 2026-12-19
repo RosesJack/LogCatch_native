@@ -100,18 +100,24 @@
           swatch.onclick = () => execute(color);
           colorMenu.append(swatch);
         }
+        const random = document.createElement('button');
+        random.className = 'color-chip spectrum';
+        const next = window.randomRuleColor();
+        random.style.setProperty('--chip', next);
+        random.title = document.documentElement.lang === 'en' ? 'Random color' : '随机颜色';
+        random.setAttribute('aria-label', random.title);
+        random.onclick = () => execute(next);
         const custom = document.createElement('input');
         custom.type = 'color';
         custom.value = $('color').value;
-        custom.setAttribute('aria-label', L('text0500'));
-        const customLabel = document.createElement('label');
-        customLabel.textContent = L('text0501');
-        customLabel.append(custom);
-        colorMenu.append(customLabel);
-        const use = document.createElement('button');
-        use.textContent = L('text0502');
-        use.onclick = () => execute(custom.value);
-        colorMenu.append(use);
+        custom.hidden = true;
+        custom.onchange = () => execute(custom.value);
+        const picker = document.createElement('button');
+        picker.className = 'color-chip picker';
+        picker.title = L('text0500');
+        picker.setAttribute('aria-label', picker.title);
+        picker.onclick = () => custom.showPicker();
+        colorMenu.append(random, picker, custom);
         colorMenu.hidden = false;
         const bounds = button.getBoundingClientRect(),
           parent = menu.getBoundingClientRect(),

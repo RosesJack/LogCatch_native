@@ -341,8 +341,7 @@ bool Updates::launch(bool en) {
         (installer ? localize(en, "text0184")
                    : (en ? "Capture will stop and this window will exit. The previous file will be kept."
                          : "将停止采集并退出当前窗口，保留旧版文件。"));
-    if (MessageBoxW(window, wide(question).c_str(), L"LogCatch Native",
-                    MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+    if (!confirm || !confirm(question))
         return false;
     if (installer) {
         auto dir = cacheDir(root);

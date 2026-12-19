@@ -105,7 +105,7 @@ public:
                 PWSTR name = nullptr;
                 if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &name))) {
                     DWORD attributes = GetFileAttributesW(name);
-                    if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                    if (attributes != INVALID_FILE_ATTRIBUTES) {
                         if (json.size() > 1)
                             json += ',';
                         json += jsonString(name);

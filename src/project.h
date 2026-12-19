@@ -2,11 +2,13 @@
 #pragma once
 #include "common.h"
 
+inline constexpr UINT projectNameMessage = WM_APP + 5;
+
 struct Launch {
     fs::path root, reopenCache;
     string reopen;
-    Json paths = array;
-    bool fresh = false;
+    Json paths = array, capture = object;
+    bool fresh = false, approved = false;
 };
 
 class Project {
@@ -24,6 +26,9 @@ public:
     ~Project();
     void save();
     void ready(HWND hwnd);
+    string title() const;
+    void rename(const string& key, const string& name);
+    void launch(const Json& paths = array, const Json& capture = object) const;
     Json list() const;
     uint64_t bytes() const;
     Json open(const string& key);

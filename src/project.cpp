@@ -109,7 +109,7 @@ Project::Project(const Launch& args) : root(args.root) {
     }
     meta["pid"] = GetCurrentProcessId();
     meta["window"] = 0;
-    if (!args.paths.empty())
+    if (args.approved && !args.paths.empty())
         meta["files"] = args.paths;
     save();
 }
@@ -140,6 +140,58 @@ void Project::ready(HWND hwnd) {
     meta["window"] = reinterpret_cast<uintptr_t>(hwnd);
     meta["readyAt"] = isoTime();
     save();
+}
+
+string Project::title() const {
+    const auto& paths = meta.at("files");
+    if (paths.empty())
+        return {};
+    auto name = str(readJson(root / "project-names.json"), id.c_str());
+    if (!name.empty())
+        return name;
+    // 未命名项目沿用项目列表的文件名，避免暴露整个磁盘路径。
+    for (size_t i = 0; i < std::min<size_t>(2, paths.size()); ++i) {
+        if (!paths[i].is_string())
+            continue;
+        if (!name.empty())
+            name += ", ";
+        name += pathText(fs::path(wide(paths[i].get_ref<const string&>())).filename());
+    }
+    if (paths.size() > 2)
+        name += " +" + std::to_string(paths.size() - 2);
+    return name;
+}
+
+void Project::rename(const string& key, const string& name) {
+    auto info = readJson(directory(key) / "project.json");
+    require(str(info, "id") == key && !flag(info, "cleared"), "text0232");
+    {
+        SettingsLock guard;
+        auto file = root / "project-names.json";
+        auto names = readJson(file);
+        names[key] = name;
+        writeJson(file, names);
+    }
+    if (key != id)
+        if (auto target = visible(key))
+            PostMessageW(target, projectNameMessage, 0, 0);
+}
+
+void Project::launch(const Json& paths, const Json& capture) const {
+    wstring args = L"--new-project --user-data-dir=\"" + root.wstring() + L"\"";
+    fs::path manifest;
+    if (!paths.empty() || !capture.empty()) {
+        // 与资源管理器复用同一份清单协议，避免大量路径超出 Windows 命令行长度。
+        manifest = fs::temp_directory_path() / (L"logcatch-native-files-" + wide(uuid()) + L".json");
+        writeJson(manifest, capture.empty() ? paths : Json{{"capture", capture}});
+        args += L" --approved-files --files-list=\"" + manifest.wstring() + L"\"";
+    }
+    if (INT_PTR(ShellExecuteW(nullptr, L"open", executable().c_str(), args.c_str(), nullptr,
+                              SW_SHOWNORMAL)) <= 32) {
+        if (!manifest.empty())
+            DeleteFileW(manifest.c_str());
+        throw std::runtime_error("text0233");
+    }
 }
 
 uint64_t Project::bytes() const {
@@ -228,6 +280,7 @@ void Project::erase(const string& key) {
         meta["cleared"] = true;
         meta["captureElapsed"] = 0;
         meta["files"] = array;
+        meta.erase("includeLive");
         meta.erase("query");
         save();
         return;

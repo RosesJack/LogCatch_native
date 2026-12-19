@@ -4,22 +4,37 @@
 
 void Workbench::select(const string& id, const string& name, Json data) {
     Json files = array;
+    if (name == "drop-files" || name == "open-files") {
+        if (name == "drop-files")
+            files = std::move(data);
+        else
+            files = pickOpen(hwnd, name, data, english);
+        if (files.empty())
+            return result(id, nullptr);
+        return selectImport(id, std::move(files));
+    }
     if (name == "choose-cache") {
         files = pickOpen(hwnd, name, data, english);
         return result(id, files.empty() ? Json(nullptr) : files[0]);
     }
     if (name == "clear-range") {
-        if (!confirmRange(hwnd, data, english))
+        if (str(askUser({{"kind", "clear"}, {"details", rangeMessage(data, english)}}), "value") != "yes")
             return result(id, nullptr);
     } else if (name == "export-all" && flag(data, "autoName")) {
         files = pickOpen(hwnd, name, data, english);
         if (files.empty())
             return result(id, nullptr);
         files[0] = pathText(fs::path(wide(files[0].get<string>())) / L"logcatch-export.log");
-    } else if (name == "open-files" || name == "tool-path" || str(data, "type") == "import") {
+    } else if (name == "tool-path" || str(data, "type") == "import") {
         files = pickOpen(hwnd, name, data, english);
         if (files.empty())
             return result(id, nullptr);
+        if (name == "favorites-share") {
+            auto mode = str(askUser({{"kind", "favorites"}}), "value");
+            if (mode != "append" && mode != "replace")
+                return result(id, nullptr);
+            data["replace"] = mode == "replace";
+        }
     } else {
         auto filename = name == "export"            ? L"logcatch-page.log"
                         : name == "favorites-share" ? L"logcatch-favorites.json"
@@ -97,6 +112,15 @@ void Workbench::asyncDispatch(const string& id, const string& name, Json data, J
 void Workbench::request(string id, string name, Json data) {
     if (closing)
         return;
+    if (name == "answer") {
+        std::lock_guard lock(promptLock);
+        auto item = prompts.find(str(data, "token"));
+        if (item != prompts.end()) {
+            item->second.set_value(data);
+            prompts.erase(item);
+        }
+        return result(id, true);
+    }
     if (name == "update-cancel") {
         updates.cancel();
         return result(id, true);
@@ -111,7 +135,7 @@ void Workbench::request(string id, string name, Json data) {
                 failure(id, e);
             }
         });
-    } else if (name == "open-files" || name == "tool-path" || name == "theme-share" ||
+    } else if (name == "open-files" || name == "drop-files" || name == "tool-path" || name == "theme-share" ||
                name == "favorites-share" || name == "export" || name == "export-all" ||
                name == "choose-cache" || name == "clear-range") {
         dialogs.post([this, id, name, data = std::move(data)]() mutable {

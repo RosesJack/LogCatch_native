@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.17-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.18-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -69,6 +69,20 @@ async function open(args) {
   await p.waitForFunction(
     () => typeof views !== 'undefined' && !document.documentElement.hasAttribute('data-starting'),
   );
+  if (await p.locator('.tour-card').count()) {
+    await p.click('.tour-card .primary');
+    await p.waitForFunction(() =>
+      document.querySelector('.tour-card small')?.textContent.includes('2 /'),
+    );
+    // 首次使用没有现成条件，两个示例也要能前进、后退并正确切换。
+    for (let step = 3; step <= 8; step++) await p.keyboard.press('ArrowRight');
+    await p.waitForSelector('.tour-context[data-kind="rule"]:visible');
+    await p.keyboard.press('ArrowRight');
+    await p.waitForSelector('.tour-context[data-kind="log"] i:visible');
+    await p.keyboard.press('ArrowLeft');
+    await p.waitForSelector('.tour-context[data-kind="rule"]:visible');
+    await p.keyboard.press('Escape');
+  }
   console.log('First usable window detected after', Math.round(performance.now() - before), 'ms');
 }
 // 只向测试进程在隔离项目中登记的窗口发出关闭请求，避免影响用户已经打开的日志窗口。
@@ -120,6 +134,228 @@ async function mockDevice() {
   });
 }
 
+// 同窗导入时沿用已提交的条件。取消任务后，不能因高亮仍在就认定命中索引也已恢复。
+async function checkMultiFileQuery() {
+  await p.evaluate(async () => {
+    const input = document.createElement('input');
+    input.id = 'reopen-multiple';
+    input.type = 'file';
+    input.multiple = input.hidden = true;
+    document.body.append(input);
+    await api.preferences({ importPolicy: 'append', nonLogPolicy: 'include' });
+    rules.push(
+      ...Array.from({ length: 28 }, (_, i) => ({
+        ...rules[0],
+        join: 'any',
+        text: 'absent-' + i,
+      })),
+      { ...rules[0], join: 'all', text: 'needle' },
+    );
+    renderRules();
+    const pending = apply(true);
+    // 选中原文期间仍需接收另一侧的最终命中，原选区也不能被轮询刷新破坏。
+    const text = $('all-body').querySelector('.log-text').lastChild;
+    getSelection().setBaseAndExtent(text, 0, text, 3);
+    await pending;
+  });
+  await p.waitForFunction(() => !queryPending && views.hit.data?.count === 117);
+  assert.equal(await p.evaluate(() => selectedLogBody() === $('all-body')), true);
+  // WebView2 附加对象只接受真实磁盘文件，不能使用 Playwright 的内存文件。
+  const session = await p.context().newCDPSession(p);
+  const { root } = await session.send('DOM.getDocument');
+  const { nodeId } = await session.send('DOM.querySelector', {
+    nodeId: root.nodeId,
+    selector: '#reopen-multiple',
+  });
+  await session.send('DOM.setFileInputFiles', { nodeId, files: [files[0], files[349]] });
+  await session.detach();
+  await p.evaluate(async () => {
+    window.updateSearchProgress({ queryRunning: true });
+    await $('search-task-cancel').onclick();
+    if (views.hit.data?.count !== 0) throw Error('Expected empty hits after cancellation');
+    window.manualSearch = true;
+    rules[0].text = 'unsubmitted-draft';
+    renderRules();
+    await apply();
+    const input = $('reopen-multiple');
+    await window.importDroppedLogs(input.files);
+    input.remove();
+  });
+  await p.waitForFunction(
+    () =>
+      views.all.data?.count === 700 &&
+      views.hit.data?.count === 117 &&
+      !views.hit.data.indexing &&
+      $('all-body').querySelector('mark') &&
+      $('hit-body').querySelector('.log-row'),
+  );
+  await p.evaluate(async () => {
+    if (!dirtyRules || rules[0].text !== 'unsubmitted-draft') throw Error('Lost manual draft');
+    const settings = await api.settings();
+    if (settings.rules.length !== 30 || settings.rules[0].text !== 'error')
+      throw Error('Wrong submitted query after importing files');
+    await api.preferences({ importPolicy: 'ask', nonLogPolicy: 'ask' });
+    window.manualSearch = false;
+    rules = settings.rules.slice(0, 1);
+    renderRules();
+    // 等待停止旧加载时又提交了新条件，停止响应迟到不能再发取消请求清空新命中。
+    const stop = api.stop;
+    let finish;
+    api.stop = () => new Promise((resolve) => (finish = resolve));
+    window.updateSearchProgress({ scanning: true });
+    const cancel = $('search-task-cancel').onclick();
+    api.stop = stop;
+    const submit = apply(true);
+    finish();
+    await Promise.all([cancel, submit]);
+  });
+  await p.waitForFunction(() => !queryPending && views.hit.data?.count === 117);
+}
+
+async function checkImportUi() {
+  await p.evaluate(() => {
+    $('toolbar-open').click();
+  });
+  await p.waitForSelector('[data-target="open-directory"]');
+  await p.keyboard.press('Escape');
+  await p.evaluate(() => {
+    $('toolbar-more').click();
+    $('preferences-open').click();
+  });
+  await p.waitForSelector('#preferences-dialog[open]');
+  assert.equal(await p.inputValue('#non-log-policy'), 'ask');
+  assert.equal(await p.inputValue('#import-policy'), 'ask');
+  await p.evaluate(() => $('preferences-dialog').close());
+  await p.evaluate(() => {
+    $('toolbar-more').click();
+    $('project-cache-manager').click();
+  });
+  await p.waitForSelector('#project-cache-list article');
+  assert.ok(
+    await p.evaluate(
+      () =>
+        Math.abs(
+          $('project-select-all').getBoundingClientRect().left -
+            $('project-cache-list').querySelector('input').getBoundingClientRect().left,
+        ) < 1,
+    ),
+  );
+  await p.fill('#project-search', 'wide.log');
+  await p.check('#project-select-all');
+  assert.ok((await p.locator('#project-cache-list input:checked').count()) > 0);
+  await p.fill('#project-search', 'does-not-exist-xyz');
+  assert.equal(await p.locator('#project-cache-list input:checked').count(), 0);
+  assert.equal(await p.isDisabled('#project-cache-selected'), true);
+  await p.click('#project-cache-close');
+  await p.click('#color');
+  await p.click('.rule-color-menu button:first-child');
+  await p.evaluate(async () => {
+    const saved = rules;
+    rules = [];
+    for (let i = 0; i < 30; i++) {
+      const color = randomRuleColor();
+      if (rules.some((r) => r.color === color)) throw Error('duplicate random color');
+      rules.push({ color });
+    }
+    rules = saved;
+    $('favorites-toggle').click();
+  });
+  await p.waitForSelector('.favorite-actions button');
+  // 模拟系统选完收藏文件后的返回值，点击真实确认框，检查筛选与面板状态。
+  await p.fill('#favorite-search', 'hidden-before-import');
+  await p.evaluate(() => {
+    window.originalShare = api['favorites-share'];
+    api['favorites-share'] = async () => {
+      await window.askLog('favorites');
+      return {
+        items: [...favoriteItems, { ...favoriteItems[0], id: 'test-import', name: 'Imported' }],
+        count: 1,
+      };
+    };
+  });
+  await p.click('#favorite-import');
+  await p.click('.app-question [data-value="append"]');
+  await p.waitForSelector('[data-favorite-id="test-import"]');
+  assert.equal(await p.inputValue('#favorite-search'), '');
+  assert.equal(await p.evaluate(() => $('favorites-panel').dataset.uxClosing), undefined);
+  await p.evaluate(() => {
+    api['favorites-share'] = window.originalShare;
+  });
+  const count = await p.evaluate(() => {
+    rules = [
+      { text: 'absent', color: '#cc2200', join: 'any' },
+      { text: favoriteItems[0].rules[0].text, color: '#119922', join: 'any' },
+    ];
+    renderRules();
+    return favoriteItems[0].rules.length;
+  });
+  await p.locator('.favorite-actions button').first().click();
+  await p.click('.app-question [data-value="append"]');
+  await p.waitForFunction(
+    (n) => rules.length === n + 1 && !queryPending && $('favorites-panel').hidden,
+    count,
+  );
+  assert.equal(await p.evaluate(() => rules[1].color), '#119922');
+  await p.evaluate(() => $('favorites-toggle').click());
+  await p.waitForSelector('.favorite-actions button');
+  await p.locator('.favorite-actions button').first().click();
+  await p.click('.app-question [data-value="replace"]');
+  await p.waitForFunction((n) => rules.length === n && !queryPending, count);
+  // 从磁盘取得真实 File，将拖放事件送入窗口，检查未知格式策略、去重与时间排序。
+  const extra = path.join(root, 'early.log'),
+    other = path.join(root, 'other.md');
+  fs.writeFileSync(extra, '2020-01-01 10:00:01.000 ERROR earlier\n');
+  fs.writeFileSync(other, 'readme contents\n');
+  const session = await p.context().newCDPSession(p);
+  await p.evaluate(() => {
+    const input = document.createElement('input');
+    input.id = 'drop-test';
+    input.type = 'file';
+    input.multiple = input.hidden = true;
+    document.body.append(input);
+  });
+  const doc = await session.send('DOM.getDocument');
+  const { nodeId } = await session.send('DOM.querySelector', {
+    nodeId: doc.root.nodeId,
+    selector: '#drop-test',
+  });
+  await session.send('DOM.setFileInputFiles', { nodeId, files: [extra, other] });
+  await session.detach();
+  for (const [policy, total] of [
+    ['skip', 100001],
+    ['include', 100002],
+  ]) {
+    await p.evaluate(async (nonLogPolicy) => {
+      await api.preferences({
+        importPolicy: nonLogPolicy === 'skip' ? 'ask' : 'append',
+        nonLogPolicy: nonLogPolicy === 'skip' ? 'ask' : nonLogPolicy,
+      });
+      const dataTransfer = new DataTransfer();
+      for (const file of $('drop-test').files) dataTransfer.items.add(file);
+      $('hit-body').dispatchEvent(
+        new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }),
+      );
+    }, policy);
+    if (policy === 'skip') {
+      for (const value of ['skip', 'append']) {
+        await p.click('.app-question input[type=checkbox]');
+        await p.click('.app-question [data-value="' + value + '"]');
+      }
+      await p.waitForSelector('.import-tip:not([hidden])');
+      await p.waitForFunction(async () => (await api.preferences()).importPolicy === 'append');
+      await p.waitForFunction(() => views.all.data?.count === 100001 && !views.all.data.indexing);
+      await p.evaluate(() => api['drop-files']([$('drop-test').files[1]]));
+      await p.waitForFunction(() =>
+        /Skipped 1|跳过 1/.test(document.querySelector('.import-tip').textContent),
+      );
+      assert.equal(await p.evaluate(() => views.all.data.count), 100001);
+    }
+    await p.waitForFunction((n) => views.all.data?.count === n && !views.all.data.indexing, total);
+    assert.match(await p.evaluate(() => views.all.data.rows[0].text), /earlier/);
+  }
+  await p.evaluate(() => api.preferences({ importPolicy: 'ask', nonLogPolicy: 'ask' }));
+  console.log('Import preferences, project search, selection, random colors and favorites passed');
+}
 async function run() {
   // 构建过原生测试时，使用其工具副本覆盖真实设备枚举、启动子进程和管道读取。
   const tool = path.resolve(__dirname, '../build/release/devices-test.exe');
@@ -339,6 +575,7 @@ async function run() {
   );
   assert.ok((await p.locator('#hit-body mark').count()) > 0);
   await p.evaluate(() => changeDisplay({ ...displayOptions, layout: 'split' }));
+  await checkMultiFileQuery();
   for (const layout of ['stacked', 'split']) {
     await p.evaluate((layout) => {
       applyDisplay({ ...displayOptions, layout });
@@ -610,6 +847,7 @@ async function run() {
     if (!paused) $('pause').click();
   });
   await p.click('#start');
+  await p.click('.app-question [data-value="current"]');
   await p.waitForFunction(
     async () =>
       !paused &&
@@ -627,6 +865,22 @@ async function run() {
   for (let i = 0; i < 3; i++) {
     await p.evaluate(() => api.clear({ confirmed: true }));
     await p.waitForFunction(() => views.all.data?.count === 0);
+    if (i === 0) {
+      // 空窗口应显示已经本地化的技巧，且能按时切换下一条。
+      const tip = p.locator('#all-body .empty small:not([data-loading-hint])');
+      await tip.waitFor({ state: 'visible' });
+      const first = await tip.innerText();
+      assert.ok(first && !/^text\d+$/.test(first));
+      await p.waitForFunction(
+        (text) => {
+          const next = document.querySelector('#all-body .empty small')?.textContent;
+          return next && next !== text && !/^text\d+$/.test(next);
+        },
+        first,
+        { timeout: 11000 },
+      );
+      console.log('Usage tip rotation passed');
+    }
     await p.evaluate(() => $('demo').click());
     await p.waitForFunction(() => views.all.data?.count >= 300);
     if (i === 0) {
@@ -711,15 +965,10 @@ async function run() {
   fs.writeFileSync(padding, Buffer.alloc(11 * 1024 * 1024));
   await p.evaluate(() => api['capture-limits']({ hours: 2, gib: 0.01 }));
   async function checkRecovery(message) {
-    await p.evaluate(() => {
-      window.confirm = (prompt) => {
-        window.recoveryMessage = prompt;
-        return false;
-      };
-      $('demo').click();
-    });
-    await p.waitForFunction(() => !!window.recoveryMessage);
-    assert.match(await p.evaluate(() => window.recoveryMessage), message);
+    await p.evaluate(() => $('demo').click());
+    await p.waitForSelector('.app-question[open]');
+    assert.match(await p.locator('.app-question p').innerText(), message);
+    await p.click('.app-question button:first-child');
   }
   await checkRecovery(/storage limit/);
   assert.equal(await p.evaluate(async () => (await api.stats()).running), false);
@@ -744,6 +993,67 @@ async function run() {
     body.scrollTop = 0;
   });
   await p.waitForFunction(() => visibleLogs('all')[0]?.id === 1);
+  // 仅拦截剪贴板写入，原生内容由引擎测试验证，避免覆盖用户剪贴板。
+  await p.evaluate(() => {
+    window.originalCopy = api['copy-range'];
+    api['copy-range'] = async (value) => {
+      window.copiedRange = value;
+      return true;
+    };
+    $('all-body').focus();
+  });
+  await p.keyboard.press('Control+a');
+  await p.keyboard.press('Control+c');
+  await p.waitForFunction(() => window.copiedRange?.end === 100000);
+  // 选择保持时跨越虚拟切片，再点按钮也应复制所有行。
+  await p.evaluate(() => {
+    window.copiedRange = null;
+    $('all-body').scrollTop = 500000;
+  });
+  await p.waitForFunction(() => visibleLogs('all')[0]?.id > 10000);
+  await p.evaluate(() => $('all-copy').click());
+  await p.waitForFunction(() => window.copiedRange?.end === 100000);
+  await p.evaluate(() => {
+    $('all-body').scrollTop = 0;
+  });
+  await p.waitForFunction(() => visibleLogs('all')[0]?.id === 1);
+  await p.keyboard.press('Escape');
+  // 按住鼠标拖选时跨越多个预读区，检查正文和原始选区起点。
+  const startBox = await p.locator('#all-body .log-row').nth(1).boundingBox();
+  await p.mouse.move(startBox.x + 145, startBox.y + 9);
+  await p.mouse.down();
+  await p.mouse.move(startBox.x + 190, startBox.y + 115, { steps: 4 });
+  // 每帧滚动同时按住鼠标，验证不会因连续丢弃响应而一直停留在占位区。
+  await p.evaluate(async () => {
+    const body = $('all-body');
+    for (let i = 0; i < 90; i++) {
+      body.scrollTop += 520;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await p.waitForFunction(
+    () => visibleLogs('all')[0]?.id > 1000 && !document.querySelector('.seek-preview'),
+  );
+  await p.mouse.move(startBox.x + 160, startBox.y + 166, { steps: 5 });
+  await p.evaluate(() => {
+    const body = $('all-body');
+    body.scrollTop = body.scrollHeight * 0.48;
+  });
+  await p.waitForFunction(
+    () => visibleLogs('all')[0]?.id > 40000 && !document.querySelector('.seek-preview'),
+  );
+  await p.mouse.move(startBox.x + 150, startBox.y + 145);
+  await p.mouse.up();
+  await p.keyboard.press('Control+c');
+  await p.waitForFunction(() => window.copiedRange?.start === 1 && window.copiedRange?.end > 40000);
+  await p.keyboard.press('Escape');
+  await p.evaluate(() => {
+    api['copy-range'] = window.originalCopy;
+    $('all-body').scrollTop = 0;
+  });
+  await p.waitForFunction(
+    () => visibleLogs('all')[0]?.id === 1 && !document.querySelector('.seek-preview'),
+  );
   await p.evaluate(() => {
     const body = $('all-body');
     body.scrollLeft = body.scrollWidth;
@@ -816,6 +1126,18 @@ async function run() {
       .evaluate((n) => getComputedStyle(n).whiteSpace),
     'nowrap',
   );
+  await checkImportUi();
+  await close();
+  // 外部目录入口与安装版资源管理器回退命令相同，必须递归检测并等待用户同意。
+  const folder = path.join(root, 'shell-test');
+  fs.mkdirSync(path.join(folder, 'child'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'child', 'nested.log'), 'log line\n');
+  fs.writeFileSync(path.join(folder, 'readme.md'), 'not a log\n');
+  await open([folder]);
+  await p.waitForSelector('.app-question [data-value="include"]');
+  assert.ok(!(await p.evaluate(() => views.all.data?.count)));
+  await p.click('.app-question [data-value="skip"]');
+  await p.waitForFunction(() => views.all.data?.count === 1);
   console.log('100k row rapid seeking, horizontal clamping and sticky numbers passed');
   assert.deepEqual(errors, []);
   console.log(

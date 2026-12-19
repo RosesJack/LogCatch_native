@@ -192,6 +192,7 @@ function syncRuleOptions(chip, rule) {
 }
 const shownRules = new WeakSet();
 function renderRules() {
+  window.refreshRuleColor?.();
   window.fitQuerySelects?.();
   const root = $('rules');
   root.replaceChildren();
@@ -287,6 +288,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
   cancelResultAnimations();
   const generation = ++ruleGeneration;
   querySubmitting = true;
+  lastFetchKey = '';
   // 提交即展示等待进度，不等待后台清理旧命中或第一次 stats 响应。
   window.updateSearchProgress?.({ queryRunning: true, indexing: true });
   renderView('hit', { rows: [], count: 0, pages: 1, page: 1, revision, indexing: hasConditions });
@@ -412,8 +414,13 @@ function logRowHeight() {
     25
   );
 }
+function findHoldsRows(name, data) {
+  const shown = views[name].data;
+  // 查找只需固定已有的定位结果。空面板和旧数据源都不能挡住新任务的首批行。
+  return window.localFindHold?.(name) && shown?.revision === data.revision && shown.rows.length;
+}
 function renderView(name, data, force = false) {
-  if (!force && window.localFindHold?.(name)) return;
+  if (!force && findHoldsRows(name, data)) return;
   // 浏览器可滚动的像素高度有限。长日志只压缩未渲染区域的占位高度，可见行保持实际字体和行高。
   const scale = Math.min(logRowHeight(), 12000000 / Math.max(1, data.count));
   data = { ...data, scale, start: data.start || 0 };
@@ -553,6 +560,13 @@ function renderView(name, data, force = false) {
     body.scrollTop = ratio >= 0.999999 ? body.scrollHeight : ratio === 0 ? 0 : row?.offsetTop || 0;
     delete data.seek;
   }
+  if (fullPageSelection === body.id && data.rows.length) getSelection().selectAllChildren(body);
+  if (selecting && logDrag?.name === name && data.rows.length) {
+    logDrag.replaced = true;
+    logDrag.crossed = true;
+    restoreLogSelection(name);
+    if (!logDrag.frame) logDrag.frame = requestAnimationFrame(extendLogDrag);
+  }
   window.trackLog?.(name);
 }
 const resultAnimations = new Set();
@@ -636,11 +650,12 @@ async function tick() {
     return;
   }
   ticking = true;
-  const requestedGeneration = ruleGeneration;
+  const requestedGeneration = ruleGeneration,
+    requestedRevision = revision;
   try {
     const stats = await api.stats();
-    // 条件变化前发出的旧轮询不能覆盖新任务的准备状态。
-    if (requestedGeneration !== ruleGeneration) return;
+    // 换文件不一定改变条件版本。两者都要核对，旧轮询不能覆盖新任务的准备状态。
+    if (requestedGeneration !== ruleGeneration || requestedRevision !== revision) return;
     if (stats.scanning) projectLoading = true;
     else if (!stats.fileMode && stats.running) projectLoading = false;
     pollDelay = stats.indexing ? 100 : 1000;
@@ -698,7 +713,7 @@ async function tick() {
           : L('text0323') + stats.total.toLocaleString() + L('text0324'),
       );
     }
-    if (!stats.indexing) {
+    if (!stats.indexing && !querySubmitting) {
       queryCompletedRevision = stats.revision;
       showQueryState(false);
     }
@@ -706,16 +721,26 @@ async function tick() {
       showQueryState(false);
       notice(stats.error);
     }
-    if (!paused && !selectionHeld()) {
+    // 本地文件查询期间选中原文，只保护原文所在的面板，仍让另一侧显示新命中。
+    const holdingAll = () => stats.fileMode && !selecting && selectedLogBody() === $('all-body');
+    if (!paused && !querySubmitting && (!selectionHeld() || holdingAll())) {
       const fetchKey = JSON.stringify([
         stats.total,
+        stats.matched,
         stats.latestId,
         stats.revision,
         stats.indexing,
         views.all.page,
         views.hit.page,
       ]);
-      if (!stats.indexing && fetchKey === lastFetchKey && views.all.data && views.hit.data) return;
+      if (
+        !stats.indexing &&
+        !queryPending &&
+        fetchKey === lastFetchKey &&
+        views.all.data &&
+        views.hit.data?.count === stats.matched
+      )
+        return;
       // 两个面板并行取数。等待期间用户可能换了条件或跳到了另一行，旧结果不能重置新的视口。
       const renderGeneration = ruleGeneration,
         layoutGeneration = sizeGeneration;
@@ -726,29 +751,40 @@ async function tick() {
       if (
         layoutGeneration !== sizeGeneration ||
         renderGeneration !== ruleGeneration ||
-        selectionHeld() ||
+        requestedRevision !== revision ||
+        (selectionHeld() && !holdingAll()) ||
         paused
       )
         return;
-      if (all.revision !== revision && all.revision === hit.revision) {
+      // 条件或数据源在 stats 与任一切片之间切换时，整批丢弃，不能用旧状态缓存新页。
+      if (all.revision !== stats.revision || hit.revision !== stats.revision) {
+        refreshRequested = true;
+        return;
+      }
+      if (all.revision !== revision) {
         revision = all.revision;
         views.all.data = views.hit.data = null;
       }
-      if (all.revision === revision && hit.revision === revision) {
-        showQueryState(
-          hit.indexing && !!(rules.length || selectedPids.length || $('query-level').value),
-        );
-        if (!views.all.fetching) renderView('all', all);
-        if (!views.hit.fetching && !querySubmitting) presentResults(hit);
-        revealLocatedLine();
-        window.refreshFindDecorations?.();
-        if (queryPending && !hit.indexing) {
-          queryPending = false;
-          notice(L('text0325') + hit.count.toLocaleString() + L('text0326'));
-        }
-        // 滚动请求还在飞行时，这一批可能没有渲染到界面，下次轮询必须重新取最新切片。
-        if (!views.all.fetching && !views.hit.fetching) lastFetchKey = fetchKey;
+      showQueryState(
+        hit.indexing && !!(rules.length || selectedPids.length || $('query-level').value),
+      );
+      if (!views.all.fetching && !selectionHeld()) renderView('all', all);
+      if (!views.hit.fetching && !findHoldsRows('hit', hit)) presentResults(hit);
+      revealLocatedLine();
+      window.refreshFindDecorations?.();
+      // 滚动或查找可能阻止了实际绘制。仅收到 IPC 回复不能证明命中窗口已更新。
+      const shown = views.hit.data;
+      if (
+        shown?.revision !== hit.revision ||
+        shown.count !== hit.count ||
+        shown.indexing !== hit.indexing
+      )
+        return;
+      if (queryPending && !hit.indexing) {
+        queryPending = false;
+        if (!stats.error) notice(L('text0325') + hit.count.toLocaleString() + L('text0326'));
       }
+      if (!views.all.fetching && !views.hit.fetching) lastFetchKey = fetchKey;
     }
   } catch (e) {
     showQueryState(false);
@@ -838,12 +874,18 @@ async function beginCapture(device) {
     device = devices[$('devices').value];
     if (!device) throw Error(L('text0333'));
   }
+  if (document.body.classList.contains('file-mode') || projectLoading) {
+    const { value } = await window.askLog('capture');
+    if (!value) return;
+    if (value === 'new')
+      return api['project-new']({ capture: { kind: device.kind, id: device.id } });
+  }
   const result = await api.start(device);
   if (result?.storageFull || result?.projectUnavailable) {
     const prompt = result.storageFull
       ? L('captureFullProject')
       : [L('captureUnavailableProject'), result.reason].filter(Boolean).join('\n\n');
-    if (confirm(prompt)) await api['project-new']();
+    if ((await window.askLog('project', prompt)).value) await api['project-new']();
     return;
   }
   // 切回实时源时解除此前的暂停和定位，避免采集已启动而界面仍停在历史文件。
@@ -873,7 +915,7 @@ $('pause').onclick = () => {
 };
 $('clear').onclick = () =>
   action(async () => {
-    if (!confirm(L('text0337'))) return;
+    if (!(await window.askLog('clear', L('text0337'))).value) return;
     const result = await api.clear();
     revision = result.revision;
     views.all.page = views.hit.page = 'last';
@@ -938,24 +980,39 @@ $('fullscreen').onclick = () =>
     focusMode(await api.fullscreen());
   });
 api.onFullscreen(focusMode);
+// 选文件、打开目录和拖入都在原生端确认成功后切换。保留已提交的筛选和未提交的手动草稿。
+async function showOpenedLogs(result) {
+  if (!result) return;
+  document.body.classList.remove('show-device');
+  paused = false;
+  window.updateDeviceIcons?.();
+  sizeGeneration++;
+  lastFetchKey = '';
+  queryCompletedRevision = -1;
+  revision = result.revision;
+  clearHistory();
+  cancelResultAnimations();
+  window.releaseLocalFind?.();
+  selecting = false;
+  fullPageSelection = null;
+  if (selectedLogBody()) getSelection().removeAllRanges();
+  projectLoading = true;
+  for (const name of ['all', 'hit']) {
+    views[name].page = 1;
+    $(name + '-follow').checked = false;
+    renderView(name, { rows: [], count: 0, pages: 1, page: 1, revision, indexing: true }, true);
+  }
+  notice(L('text0340'));
+  await tick();
+}
 $('open-files').onclick = () =>
   action(async () => {
     const directory = window.openLogDirectory === true;
     window.openLogDirectory = false;
-    const result = await api['open-files']({ directory });
-    if (!result) return;
-    document.body.classList.remove('show-device');
-    paused = false;
-    window.updateDeviceIcons?.();
-    revision = result.revision;
-    clearHistory();
-    renderView('hit', { rows: [], count: 0, pages: 1, page: 1, revision });
-    views.all.data = views.hit.data = null;
-    views.all.page = views.hit.page = 1;
-    $('all-follow').checked = $('hit-follow').checked = false;
-    notice(L('text0340'));
-    await tick();
+    await showOpenedLogs(await api['open-files']({ directory }));
   });
+window.importDroppedLogs = (files) =>
+  action(async () => showOpenedLogs(await api['drop-files'](files)));
 
 for (const name of ['all', 'hit']) {
   const input = document.createElement('input');
@@ -1021,10 +1078,154 @@ function selectionHeld() {
   return selecting || !!selectedLogBody();
 }
 let fullPageSelection = null;
+// 虚拟滚动会替换 DOM，跨屏选择保存面板内的逻辑序号和 UTF-16 列号。
+let logDrag = null,
+  virtualSelection = null;
+function logPoint(body, data, x, y) {
+  const rect = body.getBoundingClientRect();
+  const range = document.caretRangeFromPoint(
+    Math.max(rect.left + 1, Math.min(rect.left + body.clientWidth - 2, x)),
+    Math.max(rect.top + 1, Math.min(rect.top + body.clientHeight - 2, y)),
+  );
+  if (!range) return null;
+  const node = range.startContainer;
+  const row = (node.nodeType === 1 ? node : node.parentElement)?.closest('.log-row');
+  if (!row || !body.contains(row)) return null;
+  const index = data.rows.findIndex((r) => String(r.id) === row.dataset.id);
+  if (index < 0) return null;
+  const content = row.querySelector('.log-text');
+  let col = 0;
+  if (content.contains(node)) {
+    const before = range.cloneRange();
+    before.setStart(content, 0);
+    col = Math.max(
+      0,
+      before.toString().length - (content.querySelector('.file-source')?.textContent.length || 0),
+    );
+  } else if (x > content.getBoundingClientRect().right) col = data.rows[index].text.length;
+  return { rank: data.start + index, col, node, offset: range.startOffset };
+}
+function restoreLogSelection(name) {
+  const drag = logDrag,
+    body = $(name + '-body'),
+    data = views[name].data;
+  if (
+    !drag ||
+    drag.name !== name ||
+    !selecting ||
+    drag.revision !== data?.revision ||
+    !data.rows.length
+  )
+    return;
+  const point = logPoint(body, data, drag.x, drag.y);
+  if (!point) return;
+  const a = drag.anchor;
+  const [lo, hi] =
+    a.rank < point.rank || (a.rank === point.rank && a.col <= point.col) ? [a, point] : [point, a];
+  if (
+    !drag.manual ||
+    a.rank < data.start ||
+    a.rank >= data.start + data.rows.length ||
+    drag.replaced
+  )
+    virtualSelection = {
+      body,
+      filtered: name === 'hit',
+      revision: data.revision,
+      start: lo.rank,
+      end: hi.rank + 1,
+      from: lo.col,
+      to: hi.col,
+    };
+  const selection = getSelection();
+  // 仅高亮当前已渲染的部分。复制时原生端读取完整区间。
+  const index = a.rank - data.start;
+  if (index < 0 || index >= data.rows.length) {
+    selection.setBaseAndExtent(
+      body,
+      index < 0 ? 1 : body.children.length - 1,
+      point.node,
+      point.offset,
+    );
+  } else {
+    const content = body.children[index + 1].querySelector('.log-text');
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    let remaining = a.col;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.parentElement.closest('.file-source')) continue;
+      if (remaining <= n.length) {
+        selection.setBaseAndExtent(n, remaining, point.node, point.offset);
+        return;
+      }
+      remaining -= n.length;
+    }
+  }
+}
+function startLogDrag(name, event) {
+  const body = $(name + '-body'),
+    data = views[name].data;
+  const anchor = data && logPoint(body, data, event.clientX, event.clientY);
+  if (!anchor) return;
+  logDrag = {
+    name,
+    anchor,
+    x: event.clientX,
+    y: event.clientY,
+    revision: data.revision,
+    crossed: false,
+  };
+}
+// 光标停在视口外时也要继续推进。仅跨切片后接管浏览器原有的拖选。
+function extendLogDrag() {
+  const drag = logDrag;
+  if (!selecting || !drag || !drag.crossed) return;
+  const body = $(drag.name + '-body'),
+    rect = body.getBoundingClientRect();
+  const delta = drag.y < rect.top ? drag.y - rect.top : Math.max(0, drag.y - rect.bottom);
+  if (delta && !views[drag.name].fetching)
+    body.scrollTop += Math.sign(delta) * Math.min(65, Math.abs(delta) + 5);
+  restoreLogSelection(drag.name);
+  if (delta) drag.frame = requestAnimationFrame(extendLogDrag);
+  else drag.frame = 0;
+}
+document.addEventListener('pointermove', (e) => {
+  if (!logDrag || !selecting) return;
+  if (
+    logDrag.manual &&
+    !logDrag.crossed &&
+    Math.hypot(e.clientX - logDrag.x, e.clientY - logDrag.y) > 2
+  )
+    logDrag.crossed = true;
+  logDrag.x = e.clientX;
+  logDrag.y = e.clientY;
+  if (logDrag.crossed && !logDrag.frame) logDrag.frame = requestAnimationFrame(extendLogDrag);
+});
+function logCopyRequest(body) {
+  const name = body.id === 'hit-body' ? 'hit' : 'all',
+    data = views[name].data;
+  if (!data?.count) return null;
+  if (fullPageSelection === body.id)
+    return { filtered: name === 'hit', start: 0, end: data.count, revision: data.revision };
+  if (virtualSelection?.body === body) {
+    const { body: ignored, ...request } = virtualSelection;
+    return request;
+  }
+  return null;
+}
+async function copyLogRange(request) {
+  const copied = await api['copy-range'](request);
+  const message = copied
+    ? L('text0344')
+    : document.documentElement.lang === 'en'
+      ? 'Selection exceeds the clipboard limit. Please export the logs.'
+      : '选择内容超出复制上限，请用日志导出功能。';
+  notice(message);
+  window.showLogTip(message);
+}
 function selectionText() {
   const body = selectedLogBody();
   if (!body) return '';
-  if (fullPageSelection === body.id) return pageText(body.id === 'all-body' ? 'all' : 'hit');
+  if (logCopyRequest(body)) return '';
   const fragment = getSelection().getRangeAt(0).cloneContents();
   fragment
     .querySelectorAll('.line-no,.file-source,.virtual-spacer,.annotation-badge')
@@ -1120,49 +1321,67 @@ for (const name of ['all', 'hit']) {
   button.id = name + '-copy';
   button.textContent = L('text0284');
   button.title = L('text0348');
-  button.onclick = () => action(() => copyText(pageText(name)));
+  button.onmousedown = (e) => e.preventDefault();
+  button.onclick = () =>
+    action(() => {
+      const request = logCopyRequest(body);
+      return request
+        ? copyLogRange(request)
+        : copyText((selectedLogBody() === body && selectionText()) || pageText(name));
+    });
   $(name + '-export').before(button);
   body.addEventListener('pointerdown', (event) => {
     focusedLog = name;
-    fullPageSelection = null;
+    if (event.button === 0) {
+      fullPageSelection = null;
+      virtualSelection = null;
+    }
     // 原生滚动条也可能触发 pointerdown，只有按住日志正文才锁定选区。
     if (event.button === 0 && event.target.closest('.log-row')) {
       selecting = true;
+      startLogDrag(name, event);
       cancelResultAnimations();
     }
   });
   body.addEventListener('focus', () => (focusedLog = name));
-  body.addEventListener('keydown', (event) => {
-    if (event.ctrlKey && event.key.toLowerCase() === 'a') {
-      event.preventDefault();
-      const range = document.createRange();
-      range.selectNodeContents(body);
-      fullPageSelection = body.id;
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
-    }
+  // 禁止 Chromium 在虚拟占位元素上继续原生自动滚动。双击、键盘选词保留原生行为。
+  body.addEventListener('mousedown', (event) => {
+    if (
+      !logDrag ||
+      event.button !== 0 ||
+      event.shiftKey ||
+      event.detail !== 1 ||
+      !event.target.closest('.log-text')
+    )
+      return;
+    event.preventDefault();
+    body.focus({ preventScroll: true });
+    const a = logDrag.anchor;
+    getSelection().collapse(a.node, a.offset);
+    logDrag.manual = true;
   });
   body.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     focusedLog = name;
     copyMenu.replaceChildren();
     const row = event.target.closest('.log-row');
+    const request = logCopyRequest(body);
     const actions = [
-      [L('text0349'), selectionText()],
+      [L('text0349'), selectionText(), request],
       [
         L('text0350'),
         views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id)?.text || '',
       ],
       [L('text0284'), pageText(name)],
     ];
-    for (const [label, text] of actions) {
+    for (const [label, text, range] of actions) {
       const item = document.createElement('button');
       item.textContent = label;
       item.setAttribute('role', 'menuitem');
-      item.disabled = !text;
+      item.disabled = !text && !range;
       item.onclick = () => {
         closeCopyMenu();
-        action(() => copyText(text));
+        action(() => (range ? copyLogRange(range) : copyText(text)));
       };
       copyMenu.append(item);
     }
@@ -1172,6 +1391,28 @@ for (const name of ['all', 'hit']) {
       views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id),
     );
     if (document.body.classList.contains('file-mode')) window.appendFilenameMenu(copyMenu);
+    else if (views[name].data?.count) {
+      // 实时窗口仅删除该窗口当前的记录，不删除项目，也不停止后台采集。
+      const clearLog = document.createElement('button');
+      clearLog.textContent =
+        document.documentElement.lang === 'en' ? 'Clear current logs…' : '清理当前日志…';
+      clearLog.setAttribute('role', 'menuitem');
+      clearLog.className = 'danger-action';
+      clearLog.onclick = () => {
+        closeCopyMenu();
+        action(async () => {
+          const rev = revision;
+          // clear-range 在宿主端统一确认范围，避免重复弹窗。
+          const result = await api['clear-range']({
+            filtered: name === 'hit',
+            scope: 'window',
+            revision: rev,
+          });
+          await finishLogClear(result);
+        });
+      };
+      copyMenu.append(clearLog);
+    }
     ux.open(copyMenu);
     copyMenu.style.left =
       Math.max(0, Math.min(event.clientX, innerWidth - copyMenu.offsetWidth - 8)) + 'px';
@@ -1180,6 +1421,9 @@ for (const name of ['all', 'hit']) {
   });
 }
 function endLogDrag() {
+  if (logDrag?.crossed) restoreLogSelection(logDrag.name);
+  cancelAnimationFrame(logDrag?.frame);
+  logDrag = null;
   selecting = false;
   for (const name of ['all', 'hit']) window.trackLog?.(name);
 }
@@ -1195,19 +1439,72 @@ window.addEventListener('blur', () => {
 });
 document.addEventListener('selectionchange', () => {
   if (!selectionHeld()) {
+    virtualSelection = null;
+    fullPageSelection = null;
     lastFetchKey = '';
     scheduleRefresh();
   } else cancelResultAnimations();
 });
+// Ctrl+A 记录逻辑范围，Ctrl+C 直接交给原生端，不依赖可编辑区域只含当前切片的 copy 事件。
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key === 'Escape') {
+      fullPageSelection = null;
+      virtualSelection = null;
+    }
+    if (
+      !e.ctrlKey ||
+      e.altKey ||
+      e.shiftKey ||
+      !['a', 'c'].includes(e.key.toLowerCase()) ||
+      e.target.closest('input,textarea,select,dialog,[contenteditable=true]:not(.log-body)')
+    )
+      return;
+    let body =
+      e.target.closest('.log-body') ||
+      selectedLogBody() ||
+      $(fullPageSelection) ||
+      $(focusedLog + '-body');
+    if (!body?.clientHeight) body = $('all-body').clientHeight ? $('all-body') : $('hit-body');
+    if (!body?.clientHeight || !body.querySelector('.log-row')) return;
+    if (e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      endLogDrag();
+      body.focus({ preventScroll: true });
+      virtualSelection = null;
+      fullPageSelection = body.id;
+      getSelection().selectAllChildren(body);
+    } else {
+      const range = logCopyRequest(body);
+      if (!range) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      action(() => copyLogRange(range));
+    }
+  },
+  true,
+);
 document.addEventListener('copy', (event) => {
   if (!selectedLogBody()) return;
   event.preventDefault();
+  const request = logCopyRequest(selectedLogBody());
+  if (request) return action(() => copyLogRange(request));
   event.clipboardData.setData('text/plain', selectionText());
   notice(L('text0351'));
 });
 document.addEventListener(
   'pointerdown',
   (event) => {
+    if (
+      event.button === 0 &&
+      !copyMenu.contains(event.target) &&
+      !event.target.closest('#all-copy,#hit-copy,.log-body')
+    ) {
+      fullPageSelection = null;
+      virtualSelection = null;
+    }
     if (!copyMenu.contains(event.target) && !window.isSelectionColorTarget?.(event.target))
       closeCopyMenu();
   },
@@ -1335,25 +1632,43 @@ function renderFavorites() {
           : L('text0359');
     const actions = document.createElement('div');
     actions.className = 'favorite-actions';
+    const english = document.documentElement.lang === 'en';
     const use = document.createElement('button');
     use.textContent = L('text0362');
     use.onclick = () =>
       action(async () => {
         getSelection().removeAllRanges();
         selecting = false;
-        rules = item.rules.map((r) => ({
+        const { value } = await window.askLog('apply');
+        if (!value) return;
+        const append = value === 'append';
+        const existing = append ? rules : [];
+        const seen = new Set(existing.map((r) => r.text));
+        const unique = append
+          ? item.rules.filter((r) => {
+              if (seen.has(r.text)) return false;
+              seen.add(r.text);
+              return true;
+            })
+          : item.rules;
+        if (existing.length + unique.length > 30) throw Error(L('text0123'));
+        const incoming = unique.map((r) => ({
           sensitive: !!item.sensitive,
           regex: !!item.regex,
           wholeWord: !!item.wholeWord,
           ...r,
           join: r.join || item.mode,
         }));
-        $('keyword').value = '';
-        $('mode').value = item.mode;
-        $('query-word').checked = !!item.wholeWord;
-        $('query-regex').checked = !!item.regex;
-        $('query-level').value = item.level || '';
-        $('sensitive').checked = item.sensitive;
+        if (existing.length && incoming.length) incoming[0].join = $('mode').value;
+        rules = [...existing, ...incoming];
+        if (!existing.length) {
+          if (!append) $('keyword').value = '';
+          $('mode').value = item.mode;
+          $('query-word').checked = !!item.wholeWord;
+          $('query-regex').checked = !!item.regex;
+          $('query-level').value = item.level || '';
+          $('sensitive').checked = item.sensitive;
+        } else if (item.level && !$('query-level').value) $('query-level').value = item.level;
         renderRules();
         ux.close($('favorites-panel'));
         await apply();
@@ -1408,7 +1723,6 @@ function renderFavorites() {
     actions.append(use, rename, editDescription, remove);
     const more = document.createElement('button');
     more.className = 'favorite-more';
-    const english = document.documentElement.lang === 'en';
     function expand(on) {
       tags.classList.toggle('expanded', on);
       more.textContent = on ? (english ? 'Collapse' : '收起') : english ? 'Expand' : '展开';
@@ -1484,7 +1798,13 @@ function clearHistory() {
 async function locateLine(query, remember = true) {
   window.releaseLocalFind?.();
   const token = ++navigationToken;
-  const result = await api.locate(query);
+  let result;
+  try {
+    result = await api.locate(query);
+  } catch (error) {
+    window.showLogTip(error.message);
+    return false;
+  }
   if (token !== navigationToken) return false;
   if (result.revision !== revision) {
     revision = result.revision;
@@ -1547,6 +1867,20 @@ function revealLocatedLine() {
     );
   } else $('all-body').scrollTop = locationToReveal.scroll;
   locationToReveal = null;
+}
+// 数字框原生微调箭头只改变输入值，避免被误认为跳转控件。
+$('history-line').type = 'text';
+$('history-line').inputMode = 'numeric';
+for (const id of ['match-prev', 'match-next']) {
+  const next = id === 'match-next';
+  $(id).title =
+    document.documentElement.lang === 'en'
+      ? next
+        ? 'Go to next matching line'
+        : 'Go to previous matching line'
+      : next
+        ? '跳到下一条命中日志'
+        : '跳到上一条命中日志';
 }
 $('history-go').onclick = () => action(() => locateLine({ line: $('history-line').value }));
 $('history-line').onkeydown = (event) => {
@@ -1797,7 +2131,11 @@ for (const [type, label] of [
       if (!result) return;
       if (result.items) {
         favoriteItems = result.items;
+        $('favorite-search').value = '';
         renderFavorites();
+        // 追加项位于列表末尾，覆盖导入从第一项开始展示。
+        const first = Math.max(0, favoriteItems.length - result.count);
+        $('favorite-list').children[first]?.scrollIntoView({ block: 'start', behavior: 'instant' });
       }
       $('favorite-status').textContent =
         (type === 'import' ? L('text0404') : L('text0405')) + result.count + L('text0406');
@@ -1828,18 +2166,29 @@ $('clean-run').onclick = () =>
       ids: visibleLogs(name).map((row) => row.id),
       revision,
     });
-    if (!result) return;
-    cancelResultAnimations();
-    getSelection().removeAllRanges();
-    selecting = false;
-    sizeGeneration++;
-    revision = result.revision;
-    clearHistory();
-    views.all.data = views.hit.data = null;
-    lastFetchKey = '';
-    notice(L('text0409') + result.removed + L('text0410'));
-    await tick();
+    await finishLogClear(result);
   });
+
+async function finishLogClear(result) {
+  if (!result) return;
+  cancelResultAnimations();
+  getSelection().removeAllRanges();
+  selecting = false;
+  sizeGeneration++;
+  revision = result.revision;
+  clearHistory();
+  window.releaseLocalFind?.();
+  views.all.data = views.hit.data = null;
+  lastFetchKey = '';
+  notice(L('text0409') + result.removed + L('text0410'));
+  const wasPaused = paused;
+  paused = false;
+  try {
+    await tick();
+  } finally {
+    paused = wasPaused;
+  }
+}
 
 $('clean-scope').onchange = () => {
   for (const id of ['clean-from', 'clean-to']) $(id).disabled = $('clean-scope').value !== 'range';
@@ -1877,6 +2226,8 @@ document.addEventListener(
     if (
       !panel.hidden &&
       !panel.contains(event.target) &&
+      // 导入确认框位于顶层，点击其中的选项仍属于收藏面板内部操作。
+      !event.target.closest('.app-question[data-kind="favorites"]') &&
       !$('favorites-toggle').contains(event.target)
     )
       ux.close(panel);
@@ -1950,6 +2301,7 @@ api.onQueryState((state) => {
     queryCompletedRevision = state.revision;
     showQueryState(false);
     window.updateSearchProgress?.({ queryRunning: false, indexing: false });
+    scheduleRefresh();
   }
 });
 

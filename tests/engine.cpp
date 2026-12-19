@@ -217,6 +217,81 @@ void liveCases() {
     }
 }
 
+// 追加时保留完整文件顺序；实时块与本地块共同参与检索，标注按原始来源跟随行号变化。
+void mixedProject() {
+    Fixture t;
+    const auto early = t.dir / L"early.log", late = t.dir / L"late.log", newest = t.dir / L"append.log";
+    const auto out = t.dir / L"mixed-export.log";
+    string earlyText = "2026-12-04 12:00:01.000 ERROR early",
+           laterText = "2026-12-04 12:00:03.000 ERROR late";
+    string liveFirst = "2026-12-04 12:00:02.000 ERROR live", liveLast = "2026-12-04 12:00:09.000 live last";
+    write(early, earlyText + "\r\ncontinuation\n");
+    write(late, laterText);
+    write(newest, "2026-12-04 12:00:00.000 inserted first\n");
+    Json request = {{"paths", {utf8(late), utf8(early)}}, {"includeLive", true}, {"query", rule("error")}};
+    Json key;
+    {
+        Engine e(t.project, {});
+        CHECK(e.call("stats").at("includeLive") == false);
+        e.ingest({liveFirst, "remove me", liveLast});
+        e.call("clear-range", {{"scope", "current"}, {"ids", Json::array({2})}, {"revision", 0}});
+        auto old = e.call("page").at("rows").back();
+        CHECK(old.at("id") == 3);
+        key = old.at("noteKey");
+        e.call("annotations", {{"key", key}, {"text", "实时标注"}, {"row", old}});
+        CHECK(e.call("stats").at("includeLive") == true);
+        e.call("cancel-query");
+        e.call("files", request);
+        auto s = wait(e);
+        CHECK(s.at("fileMode") == true && s.at("includeLive") == true);
+        CHECK(s.at("files") == Json::array({utf8(early), utf8(late)}));
+        CHECK(s.at("progress") == s.at("bytes"));
+        CHECK(s.at("total") == 5 && s.at("matched") == 3);
+        auto rows = e.call("page").at("rows");
+        CHECK(rows[0]["text"] == earlyText && rows[1]["text"] == "continuation");
+        CHECK(rows[2]["text"] == liveFirst && rows[3]["text"] == liveLast);
+        CHECK(rows[3]["id"] == 4 && rows[3]["liveId"] == 3 && rows[3]["noteKey"] == key);
+        CHECK(rows[4]["text"] == laterText);
+        CHECK(e.call("annotation-jump", {{"key", key}}).at("row").at("id") == 4);
+        CHECK(e.call("locate", {{"direction", "prev"}, {"line", 5}}).at("id") == 3);
+        CHECK(e.call("find-global", {{"query", "live"}, {"filtered", true}}).at("match").at("id") == 3);
+        CHECK(e.call("export-all", {{"destination", utf8(out)}}).at("count") == 5);
+        CHECK(read(out) == earlyText + "\r\ncontinuation\r\n" + liveFirst + "\r\n" + liveLast + "\r\n" +
+                               laterText + "\r\n");
+        e.call("rules", rule("live"));
+        CHECK(wait(e).at("matched") == 2);
+        CHECK(e.call("page", hit).at("rows").back().at("id") == 4);
+
+        request["paths"].push_back(utf8(newest));
+        request["query"] = rule("live");
+        e.call("files", request);
+        s = wait(e);
+        CHECK(s.at("cacheReuse") == "增量更新" && s.at("total") == 6 && s.at("matched") == 2);
+        CHECK(e.call("page").at("rows").front().at("file") == utf8(newest));
+        CHECK(e.call("annotation-jump", {{"key", key}}).at("row").at("id") == 5);
+    }
+    {
+        Engine e(t.project, {});
+        e.call("files", request);
+        auto s = wait(e);
+        CHECK(s.at("cacheReuse") == "完整复用" && s.at("total") == 6 && s.at("matched") == 2);
+        CHECK(e.call("annotation-jump", {{"key", key}}).at("row").at("id") == 5);
+        e.call("live");
+        s = wait(e);
+        CHECK(s.at("fileMode") == false && s.at("files").empty() && s.at("total") == 2);
+        CHECK(e.call("annotation-jump", {{"key", key}}).at("row").at("id") == 3);
+        e.ingest({"another live line"});
+        CHECK(e.call("stats").at("latestId") == 4);
+        e.call("files", request);
+        CHECK(wait(e).at("matched") == 3);
+        CHECK(e.call("export-all", {{"destination", utf8(out)}, {"filtered", true}}).at("count") == 3);
+        CHECK(read(out) == liveFirst + "\r\n" + liveLast + "\r\nanother live line\r\n");
+        e.call("clear");
+        CHECK(e.call("stats").at("includeLive") == false);
+        CHECK(read(late) == laterText);
+    }
+}
+
 void concurrentLive() {
     Fixture t;
     Engine e(t.project, {});
@@ -284,6 +359,38 @@ void boundaries() {
     e.call("files", paths);
     CHECK(wait(e)["total"] == 5);
     CHECK(e.call("page", hit)["count"] == 1);
+}
+
+// 从完整索引复制。中文、跨块长行和命中结果都不能以屏幕预览代替。
+void testCopyRange() {
+    Fixture t;
+    Engine e(t.project, {});
+    auto path = t.dir / L"copy.log";
+    string longLine = string(140000, 'a') + "尾";
+    write(path, "甲乙ERROR\r\n" + longLine + "\nERROR丙\n");
+    e.call("files", {{"paths", {utf8(path)}}});
+    wait(e);
+    e.call("rules", rule("error"));
+    auto stats = wait(e);
+    Json request = {{"revision", stats.at("revision")}, {"start", 0}, {"end", 3}};
+    CHECK(e.call("copy-range", request) == "甲乙ERROR\r\n" + longLine + "\r\nERROR丙");
+    request.update({{"filtered", true}, {"end", 2}, {"from", 1}, {"to", 3}});
+    CHECK(e.call("copy-range", request) == "乙ERROR\r\nERR");
+    // 逐字比对多个虚拟窗口之外的行，不能只验证前端传递的数量。
+    string many;
+    for (int i = 0; i < 100000; ++i) {
+        if (i)
+            many += "\r\n";
+        many += "日志 " + std::to_string(i);
+    }
+    auto full = t.dir / L"full.log";
+    write(full, many);
+    e.call("files", {{"paths", {utf8(full)}}});
+    CHECK(e.call("copy-range", {{"revision", wait(e).at("revision")}, {"end", 100000}}) == many);
+    auto large = t.dir / L"limit.log";
+    write(large, string(32 * 1024 * 1024 + 1, 'b'));
+    e.call("files", {{"paths", {utf8(large)}}});
+    CHECK(e.call("copy-range", {{"revision", wait(e).at("revision")}, {"end", 1}}) == false);
 }
 
 void benchmark(int millions) {
@@ -365,6 +472,8 @@ int main(int argc, char** argv) {
     try {
         fileCases();
         liveCases();
+        mixedProject();
+        testCopyRange();
         concurrentLive();
         boundaries();
         benchmark(argc > 1 ? clamp(atoi(argv[1]), 1, 30) : 1);

@@ -14,6 +14,7 @@ public:
     Updates& operator=(const Updates&) = delete;
     Json call(const string& name, const Json& input, bool english);
     void cancel();
+    std::function<bool(const string&)> confirm;
 
 private:
     fs::path root, download;

@@ -9,7 +9,73 @@
     L('text0476'),
     L('text0477'),
     L('text0478'),
-    L('text0479'),
+    ...[
+      [
+        '安装版支持在资源管理器中右键打开文件夹，子文件夹也会扫描。',
+        'With the installed app, right-click a folder in Explorer to scan it and its subfolders.',
+      ],
+      [
+        '自动跳过疑似非日志文件时，底部会提示跳过数量。可在偏好设置中改为每次询问。',
+        'A toast shows how many suspected non-log files were skipped. Choose Ask in Preferences to review them.',
+      ],
+      [
+        '用打开菜单扫描整个文件夹，也可将文件拖入窗口。',
+        'Scan a folder from Open or drop files into a window.',
+      ],
+      [
+        '追加文件按起始时间排序，追加到实时日志会先停止采集。',
+        'Files are ordered by first timestamp. Appending stops capture.',
+      ],
+      [
+        '偏好设置中可重置非日志文件和新建或追加项目的选择。',
+        'Reset file type and append choices in Preferences.',
+      ],
+      [
+        '彩虹色块会避开已有条件的颜色，右下角预览下一种颜色。',
+        'The rainbow avoids existing colors. Its lower corner previews the next one.',
+      ],
+      [
+        '全部日志保留上下文，命中窗口只显示满足整组条件的行。',
+        'All logs shows context. Matches shows rows satisfying the complete filter.',
+      ],
+      [
+        'Ctrl+A 选中当前窗口全部日志，复制超限时可导出。',
+        'Ctrl+A selects the whole view. Export if the selection exceeds the copy limit.',
+      ],
+      [
+        '导出可选择时间段，也能按指定大小分成多个文件。',
+        'Export a time range or split output into files by size.',
+      ],
+      [
+        '项目管理可搜索名称、文件或设备，勾选后批量操作。',
+        'Find projects by name, file or device and manage a selection together.',
+      ],
+      [
+        '追加收藏时按关键词去重，保留已有颜色和匹配设置。',
+        'Appending favorites preserves existing keywords and their settings.',
+      ],
+      ['进程重启后，可按名称重新匹配新的 PID。', 'Processes are matched by name after a restart.'],
+      [
+        '实时日志可右键清理，清理的记录不可恢复。',
+        'Right-click live logs to clear records permanently.',
+      ],
+      [
+        '偏好设置可修改项目缓存路径，也可选择手动或自动搜索。',
+        'Change the project cache location and search mode in Preferences.',
+      ],
+      [
+        '在更多菜单选择使用引导，可重新查看各个按钮的功能。',
+        'Replay the product tour from More to review controls.',
+      ],
+      [
+        '从本地文件切换到采集时，新建项目可保留当前窗口。',
+        'Start capture in a new project to keep local files open.',
+      ],
+      [
+        '历史定位的上下箭头跳到相邻命中，也可按 Shift+F3 或 F3。',
+        'Use History arrows or Shift+F3 and F3 to navigate matches.',
+      ],
+    ].map((pair) => pair[api.initialTheme.language === 'en' ? 1 : 0]),
     L('text0480'),
     L('text0481'),
     L('text0482'),
@@ -27,22 +93,23 @@
     L('text0494'),
   ];
   let index = 0;
-  const seen = new WeakSet();
+  const panels = document.querySelector('.panels');
   function update() {
     for (const node of document.querySelectorAll(
       '.log-body .empty small:not([data-loading-hint])',
     )) {
       const text = tips[index % tips.length];
       if (node.textContent !== text) node.textContent = text;
-      seen.add(node);
     }
   }
-  new MutationObserver(update).observe(document.querySelector('.panels'), {
-    childList: true,
-    subtree: true,
+  // 仅空态需要更新，滚动加载有数据的窗口时不遍历日志行。
+  const watch = new MutationObserver((records) => {
+    if (records.some((r) => r.target.firstElementChild?.classList.contains('empty'))) update();
   });
+  for (const body of panels.querySelectorAll('.log-body')) watch.observe(body, { childList: true });
   setInterval(() => {
     const nodes = [...document.querySelectorAll('.log-body .empty small:not([data-loading-hint])')];
+    if (!nodes.length || document.hidden) return;
     for (const node of nodes)
       node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, fill: 'forwards' });
     setTimeout(() => {

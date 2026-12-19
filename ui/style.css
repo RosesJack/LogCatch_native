@@ -5533,3 +5533,379 @@ body .select-popup button[aria-selected='true'] {
 body .select-popup button.highlight {
   background: var(--ui-raised);
 }
+
+/* 文件导入和复制结果独立于状态栏，避免被采集轮询覆盖。 */
+.import-tip {
+  position: fixed;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4000;
+  padding: 10px 18px;
+  border: 1px solid var(--ui-accent);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  box-shadow: 0 5px 22px #0004;
+}
+body.dropping-logs::after {
+  content: '';
+  position: fixed;
+  inset: 6px;
+  pointer-events: none;
+  z-index: 4000;
+  border: 2px dashed var(--ui-accent);
+  border-radius: 9px;
+}
+body .cache-confirm strong,
+body .copy-menu .danger-action {
+  color: #ed625b;
+}
+body .cache-confirm p {
+  white-space: pre-line;
+  color: var(--ui-ink);
+}
+body .cache-confirm #cache-confirm-accept {
+  background: #b42326;
+  color: white;
+  border-color: #b42326;
+}
+body .cache-confirm #cache-confirm-accept:hover {
+  background: #cf3036;
+}
+.batch-projects {
+  align-items: center;
+}
+.batch-projects label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#project-search {
+  flex: 1;
+  min-width: 125px;
+}
+#project-cache-list label strong {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#project-cache-list label span,
+#project-selection {
+  color: var(--ui-muted);
+}
+#project-cache-list article:has(input:checked) {
+  border-color: var(--ui-accent);
+}
+#project-cache-list article {
+  display: block;
+}
+#project-cache-list details {
+  margin: 6px 0 0 24px;
+  color: var(--ui-muted);
+}
+#project-cache-list summary {
+  cursor: pointer;
+}
+.favorite-actions {
+  flex-wrap: wrap;
+}
+body .rule-color-menu {
+  position: fixed;
+  z-index: 3000;
+}
+#preferences-dialog form {
+  max-height: 82vh;
+  overflow: auto;
+}
+
+/* 色块只动画实际颜色层，彩虹切面保持静止。 */
+@property --chip {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #f78241;
+}
+body .query-color,
+body .color-chip {
+  transition: --chip 0.23s ease-out;
+}
+body .query-color {
+  position: relative;
+}
+body .query-color::after,
+body .color-chip::before {
+  content: '';
+  display: block;
+  pointer-events: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--chip);
+  box-shadow: inset 0 0 0 1px #0002;
+}
+body .query-color::after {
+  position: absolute;
+}
+body .query-color.random-color::after,
+body .color-chip.spectrum::before {
+  background:
+    linear-gradient(135deg, transparent 47%, var(--ui-surface) 48% 52%, var(--chip) 53%),
+    linear-gradient(45deg, #fc4864, #ffa126, #f9ed53, #38d477, #27afff, #9854ee);
+}
+body .color-chip.picker::before {
+  content: '+';
+  color: white;
+  font: bold 16px/18px sans-serif;
+  text-align: center;
+  text-shadow: 0 1px 3px #000;
+  background: conic-gradient(#ef526a, #f9c44c, #3cce96, #409aff, #9d5de7, #ef526a);
+}
+body .color-chip.picker,
+body .color-chip.spectrum {
+  display: grid !important;
+  place-items: center;
+  grid-column: auto !important;
+  min-width: 0 !important;
+  width: 30px !important;
+  height: 28px;
+  padding: 0 !important;
+}
+body .rule-color-menu:not([hidden]) {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  width: auto;
+  padding: 6px;
+}
+body .batch-projects {
+  /* 与下方卡片的内边距和边框一致，让两级复选框共用左边线。 */
+  padding-inline: 11px;
+  justify-content: flex-start;
+  align-items: center;
+}
+body .batch-projects #project-search {
+  flex: 0 1 54%;
+}
+body .batch-projects label,
+body #project-selection {
+  margin: 0;
+  line-height: 1.4;
+}
+body .import-tip {
+  max-width: min(560px, 80vw);
+  width: max-content;
+  border-radius: 22px;
+  padding: 11px 20px;
+  background: var(--ui-ink);
+  color: var(--ui-surface);
+  pointer-events: none;
+  border: none;
+  box-shadow: 0 4px 20px #0003;
+  text-align: center;
+  overflow-wrap: anywhere;
+  z-index: 12000;
+}
+dialog.app-question,
+.tour-card {
+  box-sizing: border-box;
+  width: min(430px, 92vw);
+  padding: 22px;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  box-shadow: 0 14px 60px #0004;
+  font: inherit;
+}
+dialog.app-question::backdrop {
+  background: rgb(6 13 23/0.46);
+}
+.app-question strong,
+.tour-card strong {
+  font-size: 1.17rem;
+}
+.app-question p,
+.tour-card p {
+  white-space: pre-wrap;
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+  margin: 12px 0 18px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.app-question label,
+.question-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.question-actions {
+  margin-top: 18px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.question-actions button {
+  height: auto;
+  padding: 7px 14px;
+  border-radius: 7px;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+}
+.question-actions button:hover {
+  border-color: var(--ui-accent);
+  filter: brightness(1.12);
+}
+.question-actions button.primary {
+  background: var(--ui-accent);
+  color: var(--ui-surface);
+  border-color: transparent;
+}
+.question-actions button.danger {
+  background: #c53443;
+  color: white;
+  border-color: transparent;
+}
+.tour-card {
+  position: fixed;
+  z-index: 11002;
+  width: min(356px, 92vw);
+  padding: 19px;
+  max-height: 94vh;
+  overflow: auto;
+}
+.tour-card small {
+  display: block;
+  color: var(--ui-muted);
+  margin-bottom: 8px;
+}
+.tour-card .question-actions button:first-child {
+  margin-right: auto;
+}
+.tour-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  overflow: hidden;
+}
+.tour-focus {
+  position: absolute;
+  border: 2px solid var(--ui-accent);
+  border-radius: 9px;
+  transition: all 0.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-focus,
+  body .query-color,
+  body .color-chip {
+    transition: none;
+  }
+}
+
+/* 首次使用时用同一行说明两个窗口的关系。 */
+.tour-shade::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  clip-path: var(--cutout);
+  background: #050e1ea6;
+  transition: clip-path 0.2s ease-out;
+}
+.tour-example:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: stretch;
+  gap: 7px;
+  margin-top: 14px;
+  font-size: 0.9rem;
+}
+.tour-example div {
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  padding: 7px;
+  min-width: 0;
+}
+.tour-example span {
+  align-self: center;
+  font-size: 1.25rem;
+  color: var(--ui-accent);
+}
+.tour-example code {
+  display: block;
+  white-space: pre;
+  overflow: hidden;
+  margin-top: 4px;
+  color: var(--ui-muted);
+  font-size: 0.84rem;
+}
+.tour-example code:nth-child(3),
+.tour-example div:last-child code {
+  color: var(--ui-accent);
+}
+.tour-example[data-step='0'] div:first-child,
+.tour-example[data-step='1'] div:last-child,
+.tour-example[data-step='2'] div {
+  border-color: var(--ui-accent);
+}
+body.motion-off :is(.tour-focus, .query-color, .color-chip),
+body.motion-off .tour-shade::before {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-shade::before {
+    transition: none;
+  }
+}
+
+/* 右键引导里的菜单示例沿用当前主题，空项目也能展示。 */
+.tour-context:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 4px;
+  margin-top: 14px;
+  font-size: 0.88rem;
+}
+.tour-context div {
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  padding: 4px;
+}
+.tour-context div:first-child {
+  grid-column: 1/-1;
+  justify-self: start;
+  font-family: Consolas, monospace;
+  padding: 5px 9px;
+  white-space: pre;
+}
+.tour-context mark {
+  color: var(--ui-surface);
+  background: var(--ui-accent);
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+.tour-context span {
+  display: block;
+  padding: 3px 6px;
+}
+.tour-context[data-kind='rule'] div:nth-child(2) span:first-child,
+.tour-context[data-kind='log'] div:nth-child(2) span:nth-child(4) {
+  color: var(--ui-accent);
+  background: var(--ui-input);
+  border-radius: 4px;
+}
+.tour-context[data-kind='log'] div:last-child {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  align-self: end;
+  justify-self: start;
+  padding: 8px;
+}
+.tour-context i {
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 4px;
+}

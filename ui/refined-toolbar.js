@@ -42,7 +42,13 @@
       const r = button.getBoundingClientRect();
       ux.open(menu);
       menu.style.left =
-        Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth)) + 'px';
+        Math.max(
+          8,
+          Math.min(
+            innerWidth - menu.offsetWidth - 8,
+            button.id === 'toolbar-open' ? r.left : r.right - menu.offsetWidth,
+          ),
+        ) + 'px';
       menu.style.top = Math.min(innerHeight - menu.offsetHeight - 8, r.bottom + 5) + 'px';
       button.setAttribute('aria-expanded', 'true');
     };
@@ -57,20 +63,12 @@
   );
   more.id = 'toolbar-more';
   header.append(more);
-  $('open-directory').hidden = true;
-  $('open-directory').disabled = true;
   const open = dropdown(L('text0280'), '<path d="M3 6h7l2 3h9v12H3ZM16 4l3 3 3-3"/>', [
     $('open-files'),
+    $('open-directory'),
   ]);
   open.id = 'toolbar-open';
-  open.title = L('text0281');
-  open.setAttribute('aria-label', L('text0282'));
-  open.removeAttribute('aria-haspopup');
-  open.removeAttribute('aria-expanded');
   open.innerHTML = icon('<path d="M3 6h7l2 3h9v12H3ZM3 6V3h7l2 3h7v3"/>');
-  open.onclick = () => {
-    $('open-files').click();
-  };
   header.prepend(open);
   header.insertBefore($('favorites-toggle'), more);
   for (const name of ['all', 'hit']) {
@@ -80,8 +78,8 @@
         b.textContent.includes(L('text0283')),
       );
     if (copy) {
-      copy.title = L('text0284');
-      copy.setAttribute('aria-label', L('text0284'));
+      copy.title = L('text0348');
+      copy.setAttribute('aria-label', L('text0348'));
       copy.innerHTML = icon(
         '<rect x="8" y="7" width="12" height="14" rx="2"/><path d="M15 7V3H4v14h4"/>',
       );

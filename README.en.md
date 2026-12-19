@@ -66,19 +66,19 @@ Windows 10 22H2 or Windows 11 is recommended. Under **Assets** on the release pa
 | Install for regular use | `LogCatchNative-Setup-<version>.exe` | Downloads Microsoft’s bootstrapper and installs the runtime first |
 | Install without internet access | `LogCatchNative-Setup-Offline-<version>-x64.exe` | Includes Microsoft’s standalone x64 runtime installer |
 
-Both installers let you choose the destination, create shortcuts and open multiple files from File Explorer’s context menu. The portable edition also saves data in your user profile. The bootstrapper progress indicator covers the initial download only. You can retry failed setup, and uninstalling LogCatch leaves the shared runtime in place.
+Both installers let you choose the destination, create shortcuts and open files or folders from File Explorer’s context menu. The portable edition also saves data in your user profile. The bootstrapper progress indicator covers the initial download only. You can retry failed setup, and uninstalling LogCatch leaves the shared runtime in place.
 
 ## Open logs or start capturing
 
 - **Try the demo.** Open the **More** menu and start the demo to practice filtering and navigating logs without a device.
-- **Open local files.** Click the folder icon and select one or more UTF-8 files. LogCatch orders files by the timestamp on each file’s first line. The status bar shows the file count. Right-click the log to hide file names or show short or full names. Reopening a project can reuse the disk index and scan appended data.
+- **Open local files.** Choose files, scan a folder recursively or drop files into the window. LogCatch asks about suspected non-log files by default. If logs are open, start a new project or append. Appending stops capture and keeps the collected records. Reset saved choices in Preferences. LogCatch orders files by the timestamp on each file’s first line. The status bar shows the file count. Right-click the log to hide file names or show short or full names. Reopening a project can reuse the disk index and scan appended data.
 - **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable in **More**. Pausing the display keeps capture and its timer running.
 - **Follow the live stream.** Scrolling up leaves **Follow latest** on. New lines bring you back to the bottom. To stay on an older entry, turn off following or pause the display.
 
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.17-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.18-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 ## Walkthrough: investigate a timeout and retry
@@ -92,7 +92,7 @@ Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color
 - **Combine conditions.** AND and OR evaluate from left to right. For example, `timeout OR retry AND Network` means `(timeout OR retry) AND Network`. With regex enabled, try `timeout|retry|HTTP 5[0-9]{2}` to catch several failure patterns.
 - **Tune each rule.** Rules keep their own color, case sensitivity, regex and whole-word settings. Right-click a rule to change several options together, exclude it or temporarily disable it.
 - **Narrow results by process and severity.** Check up to 10 processes. Close the list to apply the selection or press **Esc** to discard changes. Selected processes appear first when you reopen the list. During capture, LogCatch periodically looks up selected names to follow restarted processes. Process and severity filters affect **Matches** only.
-- **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON.
+- **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON. Import defaults to appending unique keywords and keeping existing settings. Replace overwrites the collection.
 
 ### 2. Find a line and inspect its context
 
@@ -119,7 +119,7 @@ Right-click a log entry and add a note such as “Check the retry delay after HT
 
 ### 4. Export the interval you need
 
-Export from **All logs** for full context or from **Matches** for filtered records. You can copy or export just the visible rows. For a longer interval, open the panel’s export menu and choose **Export all rows**.
+Export from **All logs** for full context or from **Matches** for filtered records. You can copy or export just the visible rows. Press **Ctrl+A** then **Ctrl+C** to copy the entire view. Export selections that exceed the clipboard limit. For a longer interval, open the panel’s export menu and choose **Export all rows**.
 
 <img src="docs/media/en-export.png" width="420" alt="Custom time range with a 100 MB split size">
 
@@ -129,7 +129,7 @@ Export from **All logs** for full context or from **Matches** for filtered recor
 
 ## Projects, storage and updates
 
-- Each window owns one project. Start a new project to keep the current one for later. Use the project manager to rename, reopen or clear projects. **Keep the original local files** because their indexes refer to those files.
+- Each window owns one project. Start a new project to keep the current one for later. Search by project, file or device, rename a project, or open and clear projects in batches. Replay the 13-step guide, including context menus, under **More → Product tour**. **Keep the original local files** because their indexes refer to those files.
 - Capture stops after two cumulative hours per cycle or at 10 GiB per project by default, whichever comes first. Starting another cycle after the time limit keeps earlier logs. At the storage limit, start a new project or adjust the limit in Preferences.
 - User data defaults to `%APPDATA%\LogCatchNative`. Pass `--user-data-dir="D:\LogCatchData"` to isolate a profile. Changing the project cache folder in Preferences affects new windows. Old projects stay in their original folder. Switch back and open a new window to access them, or clear the field to restore the default.
 - This project builds on [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11. Its data is separate from the Electron edition. SQLite caches do not migrate automatically. Exchange themes and favorites through JSON.

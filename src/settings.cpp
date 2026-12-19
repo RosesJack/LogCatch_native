@@ -30,6 +30,13 @@ Json limits(const Json& input) {
     };
     return {{"hours", number("hours", 2, 168)}, {"gib", number("gib", 10, 1024)}};
 }
+
+string importChoice(const Json& settings, const char* key) {
+    const auto choice = str(settings, key);
+    const bool valid = std::string_view(key) == "nonLogPolicy" ? choice == "include" || choice == "skip"
+                                                               : choice == "new" || choice == "append";
+    return valid ? choice : "ask";
+}
 } // namespace
 
 Json pageLimits(const Json& stats) {
@@ -83,7 +90,13 @@ Settings::Settings(const fs::path& root) : root(root) {
         {"language", "zh-CN"},   {"adb", "adb"},        {"hdc", "hdc"},          {"theme", object},
         {"display", object},     {"shortcuts", object}, {"manualSearch", false}, {"queryColor", "#ff0000"},
         {"searchHistory", array}};
-    data.update(readJson(root / "settings.json"));
+    auto stored = readJson(root / "settings.json");
+    data.update(stored);
+    for (auto key : {"nonLogPolicy", "importPolicy"})
+        data[key] = importChoice(data, key);
+    // 旧版本只有手动选色才会将 queryColor 写入共享配置。
+    if (!data.contains("randomColor"))
+        data["randomColor"] = !stored.contains("queryColor");
     data["captureLimits"] = limits(data["captureLimits"]);
     for (auto key : {"all", "hit"}) {
         auto& size = data["pageSizes"][key];
@@ -143,17 +156,38 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
         require(str(share, "format") == "LogCatchFavorites" && share["version"] == 1 &&
                     share["items"].is_array(),
                 "text0197");
-        require(share["items"].size() + items.size() <= 100, "text0135");
+        // 只在内存中合并。完整验证成功后才写回，旧关键词保留原颜色和匹配方式。
+        const bool replace = flag(input, "replace");
+        if (replace)
+            items = array;
+        std::set<string> known;
+        for (const auto& entry : items)
+            for (const auto& rule : entry.at("rules"))
+                known.insert(str(rule, "text"));
+        const auto before = items.size();
         for (auto& row : share["items"]) {
             string base = cut(str(row, "name"), 65), name = base;
             require(!name.empty(), "text0136");
             int index = 2;
             while (exists(name))
                 name = base + localize(data["language"] == "en", "text0138") + std::to_string(index++) + ")";
-            items.push_back(make(row, name));
+            auto entry = make(row, name);
+            auto& rules = entry["rules"];
+            if (!replace && !rules.empty()) {
+                for (auto it = rules.begin(); it != rules.end();) {
+                    if (!known.insert(str(*it, "text")).second)
+                        it = rules.erase(it);
+                    else
+                        ++it;
+                }
+                if (rules.empty())
+                    continue;
+            }
+            require(items.size() < 100, "text0135");
+            items.push_back(std::move(entry));
         }
         writeJson(path, items);
-        return {{"count", share["items"].size()}, {"items", items}};
+        return {{"count", items.size() - before}, {"items", items}};
     }
     auto name = cut(str(input, "name"), 80), id = str(input, "id");
     if (type == "save" || type == "rename") {
@@ -227,11 +261,21 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
             changes["manualSearch"] = flag(input, "manualSearch");
         if (color(str(input, "queryColor")))
             changes["queryColor"] = input["queryColor"];
+        if (input.contains("randomColor"))
+            changes["randomColor"] = flag(input, "randomColor");
+        // 两种导入选择由所有项目共用。在任意窗口重置后，下一次导入就应重新询问。
+        const auto shared = readJson(root / "settings.json");
+        for (auto key : {"nonLogPolicy", "importPolicy"}) {
+            if (input.contains(key))
+                changes[key] = importChoice(input, key);
+            else
+                data[key] = importChoice(shared, key);
+        }
         if (!changes.empty())
             save(changes);
-        return {{"language", data["language"]},
-                {"manualSearch", data["manualSearch"]},
-                {"queryColor", data["queryColor"]}};
+        return {{"language", data["language"]},         {"randomColor", data["randomColor"]},
+                {"nonLogPolicy", data["nonLogPolicy"]}, {"importPolicy", data["importPolicy"]},
+                {"manualSearch", data["manualSearch"]}, {"queryColor", data["queryColor"]}};
     }
     if (name == "capture-limits") {
         if (input.is_object())

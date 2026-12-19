@@ -1,0 +1,253 @@
+// 文件夹与拖入文件共用导入流程。目录遍历和原生确认放在对话框队列，采集、限额检查与阅读继续工作。
+#include "app.h"
+#include "dialogs.h"
+#include <array>
+#include <future>
+#include <set>
+
+namespace {
+struct PathLess {
+    bool operator()(const wstring& a, const wstring& b) const {
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    }
+};
+
+using Paths = std::set<wstring, PathLess>;
+
+struct Search {
+    HANDLE h;
+
+    ~Search() {
+        if (h != INVALID_HANDLE_VALUE)
+            FindClose(h);
+    }
+};
+
+// 按文件夹内路径稳定排序。不要进入联接点，以免形成循环或意外越出选中的目录。
+void collect(const fs::path& root, Paths& files, size_t& skipped, const std::atomic<bool>& closing) {
+    auto attrs = GetFileAttributesW(root.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        ++skipped;
+        return;
+    }
+    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        files.insert(root.native());
+        return;
+    }
+    std::vector<fs::path> dirs{root};
+    while (!dirs.empty() && !closing) {
+        auto dir = std::move(dirs.back());
+        dirs.pop_back();
+        WIN32_FIND_DATAW entry{};
+        Search search{FindFirstFileExW((dir / L"*").c_str(), FindExInfoBasic, &entry, FindExSearchNameMatch,
+                                       nullptr, FIND_FIRST_EX_LARGE_FETCH)};
+        if (search.h == INVALID_HANDLE_VALUE) {
+            if (GetLastError() != ERROR_FILE_NOT_FOUND)
+                ++skipped;
+            continue;
+        }
+        do {
+            if (closing)
+                return;
+            if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L".."))
+                continue;
+            auto path = dir / entry.cFileName;
+            if (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                ++skipped;
+            } else if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                dirs.push_back(std::move(path));
+            else
+                files.insert(path.native());
+        } while (FindNextFileW(search.h, &entry));
+        if (GetLastError() != ERROR_NO_MORE_FILES)
+            ++skipped;
+    }
+}
+
+// 仅取首块用于判断。常用扩展名的纯文本、滚动日志、带时间或日志级别的未知扩展名均可直接载入。
+// 可疑文件由用户决定，不做硬性排除，确认前不交给引擎，也不写入项目元数据。
+enum class Kind { log, other, unreadable };
+
+Kind classify(const fs::path& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return Kind::unreadable;
+    std::array<char, 4096> buffer;
+    DWORD n = 0;
+    const bool ok = ReadFile(h, buffer.data(), DWORD(buffer.size()), &n, nullptr) != FALSE;
+    CloseHandle(h);
+    if (!ok)
+        return Kind::unreadable;
+    std::string_view sample(buffer.data(), n);
+    if (sample.find('\0') != sample.npos || sample.starts_with("%PDF-") || sample.starts_with("PK\x03\x04") ||
+        sample.starts_with("\x1f\x8b") || sample.starts_with("\x89PNG") || sample.starts_with("\xff\xd8\xff"))
+        return Kind::other;
+    size_t controls = 0;
+    for (unsigned char c : sample)
+        if (c < 32 && c != '\t' && c != '\n' && c != '\r' && c != 27 && ++controls > n / 32)
+            return Kind::other;
+    auto ext = path.extension().wstring();
+    for (auto known : {L".log", L".trace", L".logcat", L".hilog", L".logs", L".err"})
+        if (!_wcsicmp(ext.c_str(), known))
+            return Kind::log;
+    if (ext.size() > 1 && ext.find_first_not_of(L"0123456789", 1) == wstring::npos &&
+        !_wcsicmp(path.stem().extension().c_str(), L".log"))
+        return Kind::log;
+    auto digits = [](char c) { return c >= '0' && c <= '9'; };
+    for (size_t i = 0; i + 7 < sample.size(); ++i)
+        if (sample[i + 2] == ':' && sample[i + 5] == ':' && digits(sample[i]) && digits(sample[i + 1]) &&
+            digits(sample[i + 3]) && digits(sample[i + 4]) && digits(sample[i + 6]) && digits(sample[i + 7]))
+            return Kind::log;
+    for (auto level : {"[DEBUG]", "[INFO]", "[WARNING]", "[WARN]", "[ERROR]", "[FATAL]", "[TRACE]"})
+        if (sample.find(level) != sample.npos)
+            return Kind::log;
+    if (sample.size() > 2 && sample[1] == '/' && std::string_view("VDIWEFA").find(sample[0]) != sample.npos &&
+        sample.find(':') != sample.npos)
+        return Kind::log;
+    return Kind::other;
+}
+
+} // namespace
+
+Json Workbench::askUser(Json options) {
+    auto token = uuid();
+    std::unique_lock lock(promptLock);
+    if (closing)
+        return object;
+    auto answer = prompts[token].get_future();
+    options["token"] = token;
+    lock.unlock();
+    send("question", options);
+    return answer.get();
+}
+
+Json mergePaths(const Json& current, const Json& added) {
+    Json result = array;
+    Paths seen;
+    for (auto* list : {&current, &added})
+        for (const auto& item : *list)
+            if (seen.insert(fs::path(wide(item.get_ref<const string&>())).lexically_normal().native()).second)
+                result.push_back(item);
+    return result;
+}
+
+void Workbench::selectImport(const string& id, Json paths) {
+    const bool en = english;
+    Paths found;
+    size_t skipped = 0, unknown = 0;
+    for (const auto& item : paths) {
+        if (closing)
+            return;
+        collect(fs::path(wide(item.get_ref<const string&>())).lexically_normal(), found, skipped, closing);
+    }
+    std::vector<std::pair<string, Kind>> candidates;
+    wstring examples;
+    for (const auto& path : found) {
+        if (closing)
+            return;
+        const auto kind = classify(path);
+        if (kind == Kind::unreadable) {
+            ++skipped;
+            continue;
+        }
+        if (kind == Kind::other && ++unknown <= 5) {
+            auto file = fs::path(path).filename().wstring();
+            examples += L"\n• " + (file.size() > 72 ? file.substr(0, 69) + L"…" : file);
+        }
+        candidates.emplace_back(utf8(path), kind);
+    }
+    if (closing)
+        return;
+    if (candidates.empty())
+        throw std::runtime_error(en ? "No readable files found." : "没有找到可读取的文件。");
+    if (skipped)
+        send("import-notice", en ? "Skipped unreadable files or links: " + std::to_string(skipped)
+                                 : "已跳过 " + std::to_string(skipped) + " 个不可读文件或链接。");
+
+    // 从控制队列取得最新设置和来源，无需在用户思考期间占用队列或持有引擎锁。
+    auto snapshot = std::make_shared<std::packaged_task<Json()>>([this] {
+        Json prefs = settings.handle("preferences", object);
+        auto stats = engine ? engine->call("stats") : object;
+        prefs["running"] = devices.running();
+        prefs["occupied"] = !engine || devices.running() || !project.meta["files"].empty() ||
+                            stats.value("total", uint64_t{}) != 0 || flag(stats, "scanning");
+        return prefs;
+    });
+    auto complete = snapshot->get_future();
+    control.post([snapshot] { (*snapshot)(); });
+    auto context = complete.get();
+    if (closing)
+        return;
+    auto choose = [&](const string& key, const wstring& details) {
+        string policy = str(context, key.c_str(), "ask");
+        if (policy != "ask")
+            return policy;
+        auto answer = askUser({{"kind", key}, {"details", utf8(details)}});
+        auto value = str(answer, "value");
+        if (value.empty())
+            return string{};
+        if (flag(answer, "remember"))
+            control.post([this, key, choice = value, en] {
+                try {
+                    settings.handle("preferences", {{key, choice}});
+                    send("import-notice", en ? "Choice saved. You can reset it in Preferences."
+                                             : "已记住本次选择，可在偏好设置中重置。");
+                } catch (const std::exception& e) {
+                    send("import-notice", localize(en, e.what()));
+                }
+            });
+        return value;
+    };
+
+    bool includeOthers = false;
+    if (unknown) {
+        auto count = std::to_wstring(unknown);
+        auto details = en ? count + L" files have an unrecognized format or may contain binary data."
+                          : L"有 " + count + L" 个文件格式未知或可能含有二进制数据。";
+        auto answer = choose("nonLogPolicy", details + examples + (unknown > 5 ? L"\n…" : L""));
+        if (answer.empty())
+            return result(id, nullptr);
+        includeOthers = answer == "include";
+        // 沿用已保存的跳过策略时不会弹窗，即使所有文件都被跳过也要给出反馈。
+        if (!includeOthers && str(context, "nonLogPolicy") == "skip") {
+            auto n = std::to_string(unknown);
+            send("import-notice",
+                 en ? "Skipped " + n + " suspected non-log file(s). Change this in Preferences."
+                    : "已按偏好设置跳过 " + n + " 个疑似非日志文件，可在偏好设置中更改。");
+        }
+    }
+    Json selected = array;
+    for (auto& [path, kind] : candidates)
+        if (kind == Kind::log || includeOthers)
+            selected.push_back(std::move(path));
+    if (selected.empty())
+        return result(id, nullptr);
+
+    string action;
+    if (flag(context, "occupied")) {
+        auto details = flag(context, "running")
+                           ? (en ? L"Appending stops capture and combines captured logs with the selected "
+                                   L"files in time order."
+                                 : L"追加将停止实时采集，已采集的日志会保留，并与所选文件按时间合并。")
+                           : (en ? L"Appending keeps existing logs and orders files by their first timestamp."
+                                 : L"追加会保留当前日志，并按各文件的起始时间合并显示。");
+        action = choose("importPolicy", details);
+        if (action.empty())
+            return result(id, nullptr);
+    }
+    control.post([this, id, action, selected = std::move(selected)]() mutable {
+        if (closing)
+            return;
+        try {
+            if (action == "new") {
+                project.launch(selected);
+                return result(id, nullptr);
+            }
+            require(engine != nullptr, lastError);
+            result(id, openFiles(selected, action == "append"));
+        } catch (const std::exception& e) {
+            failure(id, e);
+        }
+    });
+}

@@ -40,6 +40,34 @@ std::string_view resource(int id) {
             SizeofResource(nullptr, item)};
 }
 
+// 仅信任浏览器为拖入的本地 File 提供的系统路径。页面发送的字符串不作为拖入文件使用。
+Json droppedFiles(ICoreWebView2WebMessageReceivedEventArgs* args) {
+    ComPtr<ICoreWebView2WebMessageReceivedEventArgs2> extended;
+    ComPtr<ICoreWebView2ObjectCollectionView> objects;
+    UINT32 count = 0;
+    require(SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&extended))) &&
+                SUCCEEDED(extended->get_AdditionalObjects(&objects)) && objects &&
+                SUCCEEDED(objects->get_Count(&count)) && count,
+            "text0216");
+    Json paths = array;
+    for (UINT32 i = 0; i < count; ++i) {
+        ComPtr<IUnknown> item;
+        ComPtr<ICoreWebView2File> file;
+        ComPtr<ICoreWebView2FileSystemHandle> handle;
+        require(SUCCEEDED(objects->GetValueAtIndex(i, &item)) && item, "text0216");
+        PWSTR raw = nullptr;
+        if (SUCCEEDED(item.As(&file)))
+            file->get_Path(&raw);
+        else if (SUCCEEDED(item.As(&handle)))
+            handle->get_Path(&raw);
+        wstring path(raw ? raw : L"");
+        CoTaskMemFree(raw);
+        require(fs::path(path).is_absolute(), "text0216");
+        paths.push_back(utf8(path));
+    }
+    return paths;
+}
+
 struct Window {
     ULONGLONG begin = GetTickCount64();
     std::ofstream trace;
@@ -58,6 +86,12 @@ struct Window {
     bool en = false, ready = false, fullscreen = false;
     WINDOWPLACEMENT previous{sizeof(previous)};
     DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+
+    void title() {
+        auto name = str(boot, "projectName");
+        auto text = name.empty() ? localize(en, "text0172") : "LogCatch · " + name;
+        SetWindowTextW(hwnd, wide(text).c_str());
+    }
 
     void resize() {
         if (!controller)
@@ -149,7 +183,7 @@ struct Window {
     // 后台线程只投递消息。投递成功时把所有权交给窗口线程，失败时由局部智能指针回收。
     void post(Json packet) {
         auto msg = std::make_unique<Message>();
-        if (packet.contains("theme") || packet.contains("reload"))
+        if (packet.contains("theme") || packet.contains("reload") || packet.contains("projectName"))
             msg->chrome = std::move(packet);
         else
             msg->text = wide(dump(packet));
@@ -163,8 +197,11 @@ struct Window {
         if (m.chrome.contains("reload")) {
             boot = m.chrome["reload"];
             en = boot["language"] == "en";
-            SetWindowTextW(hwnd, wide(localize(en, "text0172")).c_str());
+            title();
             SetTimer(hwnd, 3, 100, nullptr);
+        } else if (m.chrome.contains("projectName")) {
+            boot["projectName"] = m.chrome.at("projectName");
+            title();
         } else if (m.chrome.contains("theme")) {
             boot["theme"] = m.chrome["theme"];
             color();
@@ -192,6 +229,10 @@ struct Window {
         if (id.empty() || name.empty())
             return S_OK;
         try {
+            if (name == "drop-files") {
+                app->request(id, name, droppedFiles(args));
+                return S_OK;
+            }
             if (name == "fullscreen") {
                 post({{"id", id}, {"value", toggle()}});
                 return S_OK;
@@ -210,7 +251,7 @@ struct Window {
             }
             app->request(id, name, std::move(packet["data"]));
         } catch (const std::exception& e) {
-            post({{"id", id}, {"error", e.what()}});
+            post({{"id", id}, {"error", localize(en, e.what())}});
         }
         return S_OK;
     }
@@ -329,7 +370,7 @@ struct Window {
         mark("host");
         boot = app->initial();
         en = boot["language"] == "en";
-        SetWindowTextW(hwnd, wide(localize(en, "text0172")).c_str());
+        title();
         color();
         SetTimer(hwnd, 4, 15000, nullptr);
         // Edge may hold its profile lock for seconds after the last window exits.
@@ -367,6 +408,10 @@ struct Window {
                 ShowWindow(hwnd, SW_RESTORE);
             SetForegroundWindow(hwnd);
             return IsWindowVisible(hwnd);
+        case projectNameMessage:
+            if (app)
+                app->request("", "refresh-project-title", nullptr);
+            return 0;
         case WM_GETMINMAXINFO: {
             auto info = reinterpret_cast<MINMAXINFO*>(l);
             auto dpi = GetDpiForWindow(hwnd);
@@ -453,6 +498,8 @@ Launch parse(int count, wchar_t** argv) {
             args.reopenCache = arg.substr(15);
         else if (arg.starts_with(L"--open-project="))
             args.reopen = utf8(arg.substr(15));
+        else if (arg == L"--approved-files")
+            args.approved = true;
         else if (arg.starts_with(L"--new-project"))
             args.fresh = true;
         else if (arg.starts_with(L"--files-list=")) {
@@ -461,10 +508,14 @@ Launch parse(int count, wchar_t** argv) {
                 file.extension() == L".json" &&
                 fs::equivalent(file.parent_path(), fs::temp_directory_path()) &&
                 fs::file_size(file) < 128ull * 1024 * 1024) {
-                args.paths = readJson(file, array);
+                auto manifest = readJson(file, array);
+                if (manifest.is_array())
+                    args.paths = std::move(manifest);
+                else if (args.approved && manifest.is_object())
+                    args.capture = manifest.value("capture", object);
                 DeleteFileW(file.c_str());
             }
-        } else if (!arg.starts_with(L"--") && fs::is_regular_file(arg)) {
+        } else if (!arg.starts_with(L"--") && (fs::is_regular_file(arg) || fs::is_directory(arg))) {
             auto name = pathText(fs::absolute(arg));
             if (std::find(args.paths.begin(), args.paths.end(), name) == args.paths.end())
                 args.paths.push_back(name);

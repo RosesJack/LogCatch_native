@@ -68,10 +68,37 @@
   searchHint.textContent = L('searchModeHint');
   manual.querySelector('select').setAttribute('aria-describedby', searchHint.id);
   panel.querySelector('form>div').before(manual, searchHint, cache, hint);
+  // 下次打开对话框时重新读取，文件导入弹窗也可以更改这两个选项。
+  function policy(id, title, choices) {
+    const row = document.createElement('label');
+    row.textContent = title;
+    const select = document.createElement('select');
+    select.id = id;
+    select.add(new Option(en ? 'Ask every time' : '每次询问', 'ask'));
+    for (const [value, label] of choices) select.add(new Option(label, value));
+    row.append(select);
+    panel.querySelector('form>div').before(row);
+    return select;
+  }
+  const nonLog = policy('non-log-policy', en ? 'Non-log files' : '非日志文件', [
+    ['include', en ? 'Include' : '一起加载'],
+    ['skip', en ? 'Skip' : '跳过'],
+  ]);
+  const existing = policy(
+    'import-policy',
+    en ? 'Import into a populated window' : '已有日志时导入',
+    [
+      ['append', en ? 'Append to current project' : '追加到当前项目'],
+      ['new', en ? 'New project' : '新建项目'],
+    ],
+  );
   document.body.append(panel);
   button.onclick = async () => {
     $('toolbar-more').click();
     const limits = await api['capture-limits']();
+    const prefs = await api.preferences();
+    nonLog.value = prefs.nonLogPolicy || 'ask';
+    existing.value = prefs.importPolicy || 'ask';
     $('capture-hours').value = limits.hours;
     $('capture-gib').value = limits.gib;
     $('preferences-language').value = en ? 'en' : 'zh-CN';
@@ -90,16 +117,114 @@
       });
       const language = $('preferences-language').value;
       window.manualSearch = $('manual-search').value === 'manual';
-      await api.preferences({ language, manualSearch: window.manualSearch });
+      await api.preferences({
+        language,
+        manualSearch: window.manualSearch,
+        nonLogPolicy: nonLog.value,
+        importPolicy: existing.value,
+      });
       panel.close();
     } catch (error) {
       $('preferences-status').textContent = error.message;
     }
   };
+  // 在感知均匀的 OKLab 空间中，优先选与所有已有条件距离都较远的颜色。
+  // 仅在规则变化或用户主动换色时采样，不参与日志渲染。
+  function lab(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    const l = Math.cbrt(0.41222 * r + 0.53633 * g + 0.05145 * b),
+      m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b),
+      s = Math.cbrt(0.0883 * r + 0.28172 * g + 0.62998 * b);
+    return [
+      0.21045 * l + 0.79362 * m - 0.00407 * s,
+      1.978 * l - 2.429 * m + 0.451 * s,
+      0.0259 * l + 0.7828 * m - 0.8087 * s,
+    ];
+  }
+  window.randomRuleColor = () => {
+    const used = rules.map((r) => lab(r.color));
+    let best = '',
+      score = -1;
+    const light = document.body.dataset.theme === 'light';
+    for (let i = 0; i < 512; i++) {
+      const hex =
+        '#' +
+        Math.floor(Math.random() * 0x1000000)
+          .toString(16)
+          .padStart(6, '0');
+      const [l, a, b] = lab(hex);
+      if ((light ? l < 0.37 || l > 0.67 : l < 0.63 || l > 0.93) || a * a + b * b < 0.006) continue;
+      const distance = Math.min(
+        ...used.map(([x, y, z]) => (l - x) ** 2 + (a - y) ** 2 + (b - z) ** 2),
+      );
+      if (distance > 0.032) return hex;
+      if (distance > score) {
+        score = distance;
+        best = hex;
+      }
+    }
+    return best || '#f78241';
+  };
+  const color = $('color'),
+    colors = document.createElement('div');
+  let random = true;
+  const auto = document.createElement('button'),
+    custom = document.createElement('button');
+  colors.className = 'compact-menu rule-color-menu';
+  colors.hidden = true;
+  auto.className = 'color-chip spectrum';
+  custom.className = 'color-chip picker';
+  custom.title = en ? 'Choose fixed color…' : '选择固定颜色…';
+  colors.append(auto, custom);
+  document.body.append(colors);
+  window.refreshRuleColor = () => {
+    if (random) color.value = window.randomRuleColor();
+    const title = en ? 'Random color' : '随机颜色';
+    auto.title = title;
+    auto.setAttribute('aria-label', title);
+    custom.setAttribute('aria-label', custom.title);
+    auto.style.setProperty('--chip', color.value);
+    color.parentElement.style.setProperty('--chip', color.value);
+    color.title = random ? title : L('text0287');
+    color.parentElement.classList.toggle('random-color', random);
+  };
+  color.addEventListener('click', (e) => {
+    e.preventDefault();
+    const r = color.getBoundingClientRect();
+    if (!colors.hidden && !colors.dataset.uxClosing) return ux.close(colors);
+    ux.open(colors);
+    colors.style.left = Math.max(6, Math.min(innerWidth - colors.offsetWidth - 6, r.left)) + 'px';
+    colors.style.top = r.bottom + 5 + 'px';
+  });
+  auto.onclick = () => {
+    random = true;
+    window.refreshRuleColor();
+    ux.close(colors);
+    action(() => api.preferences({ randomColor: true }));
+  };
+  custom.onclick = () => {
+    ux.close(colors);
+    color.showPicker();
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (!colors.hidden && !colors.contains(e.target) && e.target !== color) ux.close(colors);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') ux.close(colors);
+  });
   api.preferences().then((value) => {
     window.manualSearch = !!value.manualSearch;
     $('manual-search').value = window.manualSearch ? 'manual' : 'auto';
     $('color').value = value.queryColor;
+    random = value.randomColor !== false;
+    window.refreshRuleColor();
   });
-  $('color').addEventListener('change', () => api.preferences({ queryColor: $('color').value }));
+  color.addEventListener('change', () => {
+    random = false;
+    window.refreshRuleColor();
+    action(() => api.preferences({ queryColor: color.value, randomColor: false }));
+  });
 })();

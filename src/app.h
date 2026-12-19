@@ -6,6 +6,7 @@
 #include "devices.h"
 #include "updates.h"
 #include <shared_mutex>
+#include <future>
 
 class Workbench {
     HWND hwnd;
@@ -23,7 +24,11 @@ class Workbench {
     uint64_t baseElapsed = 0;
     string lastError;
     bool booting = true;
-    Json boot;
+    Json boot, externalPaths = array;
+    // 窗口线程直接回传用户选择，不阻塞控制队列。
+    std::mutex promptLock;
+    std::map<string, std::promise<Json>> prompts;
+    Json askUser(Json options);
     Json dispatch(const string& name, Json& input, const Json& files);
     void asyncDispatch(const string& id, const string& name, Json input, Json files);
     void select(const string& id, const string& name, Json data);
@@ -33,7 +38,9 @@ class Workbench {
     void clearCurrent();
     void stop();
     string limitReason() const;
-    Json openFiles(const Json& paths);
+    Json openFiles(const Json& paths, bool append = false, bool includeLive = false);
+    void selectImport(const string& id, Json paths);
+    void updateTitle();
     Json bootstrap(bool loading);
     void checkTarget(const fs::path& path);
 

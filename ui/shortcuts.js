@@ -11,6 +11,7 @@
     'feedback',
     'process-filter',
     'open-files',
+    'open-directory',
     'device-toggle',
     'refresh',
     'start',
@@ -182,7 +183,7 @@
   document.addEventListener(
     'keydown',
     (e) => {
-      if (e.isComposing) return;
+      if (e.isComposing || document.querySelector('.app-question[open]')) return;
       if (!overlay.hidden) {
         if (e.key === 'Escape') {
           e.preventDefault();

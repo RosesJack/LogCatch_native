@@ -3,5 +3,6 @@
 #include "common.h"
 fs::path pickSave(HWND hwnd, const wstring& filename);
 Json pickOpen(HWND hwnd, const string& name, const Json& data, bool en);
+Json mergePaths(const Json& current, const Json& added);
 void copyText(HWND hwnd, const Json& value);
-bool confirmRange(HWND hwnd, const Json& input, bool en);
+string rangeMessage(const Json& input, bool en);

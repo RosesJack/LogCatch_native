@@ -8,6 +8,29 @@
     $('open-files').click();
   };
   $('open-files').after(directory);
+  // WebView2 在 drop 事件返回后会释放 DataTransfer，先同步取出文件。
+  const drag = (event) => event.dataTransfer?.types.includes('Files');
+  window.addEventListener('dragover', (event) => {
+    if (!drag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    document.body.classList.add('dropping-logs');
+  });
+  window.addEventListener('dragleave', (event) => {
+    if (!event.relatedTarget) document.body.classList.remove('dropping-logs');
+  });
+  window.addEventListener(
+    'drop',
+    (event) => {
+      document.body.classList.remove('dropping-logs');
+      if (!drag(event)) return;
+      event.preventDefault();
+      const files = Array.from(event.dataTransfer.files);
+      if (files.length) window.importDroppedLogs(files);
+    },
+    true,
+  );
+  // 导入提示与其他操作共用应用内通知。
   const focus = document.createElement('button');
   focus.id = 'reading-focus';
   focus.textContent = L('text0122');
@@ -294,7 +317,7 @@
     const body = $(name + '-body'),
       view = views[name],
       data = view.data;
-    if (!data?.rows.length || !body.clientHeight || selecting || locationToReveal) {
+    if (!data?.rows.length || !body.clientHeight || locationToReveal) {
       clearPreview(body);
       return;
     }
@@ -315,7 +338,7 @@
     if (view.fetching) return;
     // 选区只阻止本窗口的预读。视口越过已加载行时必须换行，否则只剩空白占位。
     const holdSelection = () =>
-      selecting || (top >= from && bottom <= end && selectedLogBody() === body);
+      top >= from && bottom <= end && !selecting && selectedLogBody() === body;
     if (holdSelection()) return;
     const follow = $(name + '-follow');
     if (
@@ -349,7 +372,7 @@
       .then((next) => {
         if (
           // 拖动未停时丢弃过期位置，下一帧直接请求最新位置。
-          Math.abs(body.scrollTop - top) > 2 ||
+          (!selecting && Math.abs(body.scrollTop - top) > 2) ||
           view.page !== requestedPage ||
           view.data !== data ||
           revision !== next.revision ||
@@ -385,7 +408,7 @@
     $(name + '-last').title = en ? 'Follow latest' : '跟随最新';
     $(name + '-export').textContent = en ? 'Export visible rows' : '导出可见行';
     $(name + '-export-all').textContent = en ? 'Export all rows' : '导出全部日志';
-    $(name + '-copy').title = en ? 'Copy visible rows' : '复制可见行';
+    $(name + '-copy').title = L('text0348');
   }
   document.body.dataset.filenames = localStorage.getItem('file-label-mode') || 'short';
   window.appendFilenameMenu = (menu) => {

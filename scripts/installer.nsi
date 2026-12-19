@@ -17,6 +17,7 @@ ManifestDPIAware true
 !define PRODUCT "LogCatch Native"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\LogCatchNative"
 !define VERB "Software\Classes\*\shell\LogCatchNative"
+!define DIRVERB "Software\Classes\Directory\shell\LogCatchNative"
 !define CLSID "{1C061C43-2385-4F96-85D0-17C1A1125CF9}"
 !define SERVER "Software\Classes\CLSID\${CLSID}"
 !define MUI_ICON "${WORK}\setup.ico"
@@ -131,11 +132,16 @@ Section "LogCatch Native"
   CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\LogCatchNative.exe"
   CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\LogCatchNative.exe"
   WriteRegStr HKCU "${VERB}" "" "$(OpenWith)"
+  WriteRegStr HKCU "${DIRVERB}" "" "$(OpenWith)"
   WriteRegStr HKCU "${VERB}" "MultiSelectModel" "Player"
+  WriteRegStr HKCU "${DIRVERB}" "MultiSelectModel" "Player"
   WriteRegStr HKCU "${VERB}" "Icon" "$INSTDIR\LogCatchNative.exe"
+  WriteRegStr HKCU "${DIRVERB}" "Icon" "$INSTDIR\LogCatchNative.exe"
   WriteRegStr HKCU "${SERVER}\LocalServer32" "" '"$INSTDIR\LogCatchNative.exe" --shell'
   WriteRegStr HKCU "${VERB}\command" "DelegateExecute" "${CLSID}"
+  WriteRegStr HKCU "${DIRVERB}\command" "DelegateExecute" "${CLSID}"
   WriteRegStr HKCU "${VERB}\command" "" '"$INSTDIR\LogCatchNative.exe" "%1"'
+  WriteRegStr HKCU "${DIRVERB}\command" "" '"$INSTDIR\LogCatchNative.exe" "%1"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
@@ -155,6 +161,7 @@ Section "Uninstall"
   ${If} $0 == "$INSTDIR"
     DeleteRegKey HKCU "${UNINSTALL}"
     DeleteRegKey HKCU "${VERB}"
+    DeleteRegKey HKCU "${DIRVERB}"
     DeleteRegKey HKCU "${SERVER}"
     Delete "$DESKTOP\${PRODUCT}.lnk"
     Delete "$SMPROGRAMS\${PRODUCT}.lnk"

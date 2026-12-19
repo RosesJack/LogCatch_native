@@ -101,11 +101,17 @@
     previous?.focus({ preventScroll: true });
     done(value);
   }
-  window.confirmCacheClear = (fileMode) => {
+  window.confirmCacheClear = () => {
     if (resolve) return Promise.resolve(false);
     previous = document.activeElement;
-    $('cache-confirm-title').textContent = L('text0459');
-    $('cache-confirm-detail').textContent = L('text0460');
+    const en = document.documentElement.lang === 'en';
+    $('cache-confirm-title').textContent = en
+      ? 'Delete this project and its logs?'
+      : '永久删除当前项目及其日志？';
+    $('cache-confirm-detail').textContent = en
+      ? 'Capture, loading and searches will stop. Cached logs, indexes and annotations will be deleted and the project removed.\n\nOriginal files, preferences and favorites will be kept. Export any logs you need first. This cannot be undone.'
+      : '将停止采集、加载和搜索，永久删除日志缓存、索引和标注，并从项目列表移除当前项目。\n\n原始文件、偏好设置和收藏会保留。请先导出需要的日志，此操作无法撤销。';
+    $('cache-confirm-accept').textContent = en ? 'Delete project' : '确认删除项目';
     overlay.hidden = false;
     $('cache-confirm-cancel').focus();
     return new Promise((done) => {
