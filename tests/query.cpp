@@ -109,6 +109,15 @@ void headers() {
                      "[12:34:56.123 [ERROR] broken", "12:34:56.123] [ERROR] broken",
                      "12:34:56.123 [TRACE] trace", "prefix 12-04 12:34:56.123 123 456 E Tag: message"})
         CHECK(!debug.matches(s));
+    // 跨午夜包含两端，旧的 PID/TID 字段不再影响命中。
+    Json fields = {{"from", "23:00:00"}, {"until", "01:00:00"}, {"pid", {"42"}},
+                   {"tid", {"87"}}, {"tidOr", true}};
+    Query dimensions({{"fields", fields}});
+    CHECK(dimensions.matches("12-09 23:00:00.123 42 1 I App: ok"));
+    CHECK(dimensions.matches("2026-12-09 01:00:00.999 1 87 I App: ok"));
+    CHECK(!dimensions.matches("12:00:00.000 42 87 I App: no"));
+    CHECK(dimensions.matches("00:00:00.000 87 42 I App: ok"));
+    CHECK(!dimensions.matches("no timestamp"));
     Query byPid({{"pid", "1200"}});
     CHECK(!byPid.matches("message mentions 1200"));
     CHECK(byPid.matches("12-09 10:20:30.123  1200  1201 D App: ERROR beta"));

@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.20-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.21-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -74,13 +74,22 @@ async function open(args) {
     await p.waitForFunction(() =>
       document.querySelector('.tour-card small')?.textContent.includes('2 /'),
     );
-    // 首次使用没有现成条件，两个示例也要能前进、后退并正确切换。
-    for (let step = 3; step <= 8; step++) await p.keyboard.press('ArrowRight');
-    await p.waitForSelector('.tour-context[data-kind="rule"]:visible');
-    await p.keyboard.press('ArrowRight');
-    await p.waitForSelector('.tour-context[data-kind="log"] i:visible');
+    // 引导根据窗口布局排序，验证内容而非依赖固定页码。
+    const seen = new Set();
+    const count = Number((await p.innerText('.tour-card small')).split('/').pop());
     await p.keyboard.press('ArrowLeft');
-    await p.waitForSelector('.tour-context[data-kind="rule"]:visible');
+    for (let i = 0; i < count; i++) {
+      const item = await p.evaluate(() => ({
+        title: document.querySelector('.tour-card strong').textContent,
+        kind: document.querySelector('.tour-context:not([hidden])')?.dataset.kind,
+      }));
+      if (process.argv[3] === 'midnight') console.log(item.title);
+      seen.add(item.title);
+      if (item.kind) seen.add(item.kind);
+      if (i + 1 < count) await p.keyboard.press('ArrowRight');
+    }
+    for (const key of ['rule', 'log', '时钟 · 按时间筛选', '收起或展开工具栏'])
+      assert.ok(seen.has(key), key);
     await p.keyboard.press('Escape');
   }
   console.log('First usable window detected after', Math.round(performance.now() - before), 'ms');
@@ -592,7 +601,279 @@ async function checkSourceAndDrag() {
   assert.match(await p.innerText('.import-tip'), /没有找到可读取的文件|No files found/);
   console.log('File filter, context menu, drag order and toast passed');
 }
+// 独立配置启动，验证字段条件经 UI、项目配置和后台索引往返后仍然一致。
+async function checkDimensions() {
+  await open(files.slice(0, 3));
+  await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+  assert.equal(await p.evaluate(async () => (await api.preferences()).nonLogPolicy), 'include');
+  await p.click('#field-filter');
+  await p.fill('.dimension-dialog [name=from]', '10:00:00');
+  await p.fill('.dimension-dialog [name=until]', '10:00:00');
+  await p.click('.dimension-dialog [type=submit]');
+  await p.waitForFunction(() => !queryPending && views.hit.data?.count === 6);
+  await p.click('.time-chip button:first-child');
+  await p.waitForFunction(() => !queryPending && views.hit.data?.count === 0);
+  await close();
+  await open([]);
+  await p.waitForSelector('.time-chip.suspended');
+  await p.click('.time-chip button:first-child');
+  await p.waitForFunction(() => !queryPending && views.hit.data?.count === 6);
+  await p.click('#field-filter');
+  await p.fill('.dimension-dialog [name=from]', '11:00:00');
+  await p.fill('.dimension-dialog [name=until]', '12:00:00');
+  await p.click('.dimension-dialog [type=submit]');
+  await p.waitForSelector('#hit-body .empty-switch svg');
+  await p.click('#hit-body .empty-switch');
+  await p.waitForFunction(() => displayOptions.layout === 'all');
+  // 精简菜单后仍应保留追加条件，避免覆盖已有搜索。
+  await p.locator('#all-body .log-text').first().click({ button: 'right' });
+  const menu = await p.innerText('.copy-menu');
+  assert.doesNotMatch(menu, /复制可见行|用选中文本搜索/);
+  assert.match(menu, /追加为 AND 条件/);
+  assert.match(menu, /追加为 OR 条件/);
+  console.log('PASS time filters, empty switch and context menu');
+}
+
+// 拦截工具栏入口，避免测试时弹出系统选文件框或连接真实设备。
+async function checkEmptyActions() {
+  await open([]);
+  await p.evaluate(() => {
+    window.emptyClicks = [];
+    for (const id of ['start', 'open-files', 'open-directory'])
+      $(id).onclick = () => window.emptyClicks.push(id);
+  });
+  const links = p.locator('#all-body .empty-log-actions button');
+  // 空态文字保持可读，彩色图标不带按钮底色或边框。
+  assert.equal(await links.locator('svg').count(), 2);
+  assert.equal(await p.textContent('.empty-log-actions'), '点击采集实时日志或打开本地日志');
+  const positions = await links.evaluateAll((nodes) =>
+    nodes.map((n) => n.getBoundingClientRect().top),
+  );
+  assert.equal(positions[0], positions[1]);
+  const tip = p.locator('#all-body .empty small');
+  const first = await tip.innerText();
+  await p.waitForFunction(
+    (value) => document.querySelector('#all-body .empty small')?.textContent !== value,
+    first,
+    { timeout: 11000 },
+  );
+  assert.ok(await tip.innerText());
+  await links.first().click();
+  for (const target of ['open-files', 'open-directory']) {
+    await links.last().click();
+    await p.click('.compact-menu [data-target="' + target + '"]');
+  }
+  assert.deepEqual(await p.evaluate(() => window.emptyClicks), [
+    'start',
+    'open-files',
+    'open-directory',
+  ]);
+  console.log('PASS empty actions');
+}
+
+// 使用独立项目模拟标题栏发来的编辑请求，核对取消、保存和原生窗口重启后的名称。
+async function checkTitleRename() {
+  await open([]);
+  const edit = async () => {
+    // 只向隔离实例的非客户区发送标题栏点击，不移动系统指针。
+    await p.waitForFunction(
+      async () => (await api['project-caches']()).some((r) => r.current && r.window),
+      null,
+      { timeout: 4000 },
+    );
+    const hwnd = await p.evaluate(
+      async () => (await api['project-caches']()).find((r) => r.current).window,
+    );
+    const targetX = (await p.evaluate(() => api.initialTheme.projectName)) ? 160 : 182;
+    const click = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `$h = ${hwnd}
+      Add-Type -Name Caption -Namespace Test -MemberDefinition '
+      [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr c);
+      [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int GetDpiForWindow(System.IntPtr h);
+      [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ClientToScreen(System.IntPtr h, ref long point);
+      [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h,int msg,int w,int l);'
+      [Test.Caption]::SetThreadDpiAwarenessContext([IntPtr](-4))
+      [long]$point = 0
+      [Test.Caption]::ClientToScreen($h,[ref]$point)
+      $x = ($point -band 65535) + [int](${targetX} * [Test.Caption]::GetDpiForWindow($h) / 96)
+      [Test.Caption]::PostMessage($h,161,2,($x -band 65535))`,
+      ],
+      { windowsHide: true },
+    );
+    assert.equal(click.stderr.length, 0, click.stderr.toString());
+    assert.equal(click.status, 0, click.stderr.toString());
+    await p.waitForSelector('#current-project-name', { timeout: 3000 });
+  };
+  await edit();
+  await p.fill('#current-project-name', '    ');
+  assert.ok(await p.isDisabled('.project-name-dialog [type=submit]'));
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.project-name-dialog', { state: 'detached' });
+  await edit();
+  await p.fill('#current-project-name', '  设备调试 A  ');
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.project-name-dialog', { state: 'detached', timeout: 3000 });
+  assert.equal(
+    await p.evaluate(async () => (await api['project-caches']()).find((r) => r.current).name),
+    '设备调试 A',
+  );
+  await close();
+  await open([]);
+  assert.equal(await p.evaluate(() => api.initialTheme.projectName), '设备调试 A');
+  await edit();
+  assert.equal(await p.inputValue('#current-project-name'), '设备调试 A');
+  await p.keyboard.press('Escape');
+  console.log('PASS title rename');
+}
+
+// 测量设备区域显隐以及窗口缩放时工具栏的实际占位。
+async function checkToolbarWidth() {
+  await open(files.slice(0, 1));
+  await p.waitForSelector('body.file-mode');
+  for (const width of [1480, 1050, 1150, 1250, 1320, 1920]) {
+    await p.setViewportSize({ width, height: 740 });
+    for (const show of [false, true]) {
+      await p.evaluate((show) => {
+        if (document.body.classList.contains('show-device') !== show) $('device-toggle').click();
+      }, show);
+      await p.waitForFunction(() => !deviceMotion);
+      const dims = await p.evaluate(async () => {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+        return [
+          innerWidth,
+          box('#device-toggle').left,
+          innerWidth - box('#toolbar-more').right,
+          ...[
+            '.top-controls',
+            '.connection',
+            '.search-capsule',
+            '#keyword',
+            '.logic-capsule',
+            '.search-execute',
+            '.inline-app-actions',
+          ].map((sel) => box(sel).width),
+        ];
+      });
+      console.log(show, dims.join(' '));
+      assert.ok(Math.abs(dims[1] - dims[2]) <= 1);
+      assert.ok(dims[5] >= 270);
+      assert.ok(dims[6] >= 149);
+      if (!show) assert.equal(await p.locator('.responsive-menu-setting:not([hidden])').count(), 0);
+    }
+  }
+  // 保持设备区展开，来回跨过媒体查询和按钮收纳临界点。
+  for (const width of [1302, 1301, 1201, 1200, 1151, 1150, 1034, 1151, 1201, 1303, 1480]) {
+    await p.setViewportSize({ width, height: 740 });
+    const [left, right, size] = await p.evaluate(async () => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return [
+        $('device-toggle').getBoundingClientRect().left,
+        innerWidth - $('toolbar-more').getBoundingClientRect().right,
+        document.querySelector('.search-capsule').offsetWidth,
+      ];
+    });
+    assert.ok(Math.abs(left - right) <= 1 && size >= 270, [width, left, right, size].join(' '));
+  }
+  console.log('PASS adaptive toolbar');
+}
+
+// 验证双面板查找栏在单窗、分屏及极窄窗口下的可用宽度。
+async function checkHeaderFind() {
+  await open(files.slice(0, 3));
+  await p.waitForFunction(() => views.all.data?.count === 6);
+  for (const name of ['all', 'hit']) {
+    await p.evaluate((name) => {
+      applyDisplay({ ...displayOptions, layout: name });
+      $(name + '-find-toggle').click();
+    }, name);
+    await p.waitForSelector('#' + name + '-find-query');
+    await p.waitForFunction((name) => !$(name + '-find').getAnimations().length, name);
+    for (const width of [1400, 1050, 820, 720, 510, 360, 240]) {
+      const dims = await p.evaluate(
+        async ({ name, width }) => {
+          const panel = $(name + '-panel');
+          panel.style.width = width + 'px';
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const head = panel.querySelector('.panel-head');
+          const info = (n) => {
+            const r = n.getBoundingClientRect();
+            return [
+              n.id || n.className || n.tagName,
+              Math.round(r.left - head.getBoundingClientRect().left),
+              Math.round(r.width),
+              Math.round(r.top + r.height / 2 - head.getBoundingClientRect().top),
+            ];
+          };
+          return [
+            head.offsetHeight,
+            head.scrollWidth - head.clientWidth,
+            ...[
+              $(name + '-last'),
+              $(name + '-find-query'),
+              $(name + '-find-prev'),
+              $(name + '-find-count'),
+              head.querySelector('.note-sidebar-switch'),
+            ].map(info),
+          ];
+        },
+        { name, width },
+      );
+      console.log(width, JSON.stringify(dims));
+      assert.ok(dims[1] <= 1);
+      if (width >= 1050) {
+        assert.equal(dims[2][3], dims[3][3]);
+        assert.equal(dims[3][3], dims[4][3]);
+        assert.equal(dims[4][3], dims[6][3]);
+        assert.ok(Math.abs(dims[3][1] - dims[2][1] - dims[2][2] - 8) <= 1);
+      }
+      if (width >= 510) assert.ok(dims[3][2] >= 90);
+    }
+    await p.evaluate((name) => $(name + '-panel').style.removeProperty('width'), name);
+    if (name === 'all') {
+      await p.waitForFunction(() => document.querySelectorAll('#all-body .log-row').length === 6);
+      await p.fill('#all-find-query', 'needle');
+      await p.press('#all-find-query', 'Enter');
+      await p.waitForSelector('#all-body .find-current', { timeout: 4000 });
+    }
+    await p.press('#' + name + '-find-query', 'Escape');
+    await p.waitForSelector('#' + name + '-find', { state: 'hidden' });
+  }
+}
+
 async function run() {
+  if (process.argv[3] === 'header-find') return checkHeaderFind();
+  if (process.argv[3] === 'width') return checkToolbarWidth();
+  if (process.argv[3] === 'midnight') {
+    fs.mkdirSync(profile, { recursive: true });
+    fs.writeFileSync(
+      path.join(profile, 'settings.json'),
+      JSON.stringify({ theme: { preset: 'midnight', background: '#0b1730' } }),
+    );
+    await open([]);
+    await p.waitForSelector('body[data-theme="midnight"]', { timeout: 2000 });
+    const colors = await p.evaluate(() =>
+      ['.empty-capture', '#reading-focus', '.empty-open'].map(
+        (sel) => getComputedStyle(document.querySelector(sel)).color,
+      ),
+    );
+    assert.deepEqual(colors, Array(3).fill('rgb(129, 195, 255)'));
+    assert.equal(await p.locator('#field-filter svg').count(), 1);
+    assert.equal(await p.innerText('#field-filter'), '');
+    assert.equal(
+      await p.locator('#field-filter').evaluate((n) => getComputedStyle(n).borderTopWidth),
+      '0px',
+    );
+    console.log('PASS midnight and clock');
+    return;
+  }
+  if (process.argv[3] === 'rename') return checkTitleRename();
+  if (process.argv[3] === 'empty-actions') return checkEmptyActions();
+  if (process.argv[3] === 'fields') return checkDimensions();
   // 构建过原生测试时，使用其工具副本覆盖真实设备枚举、启动子进程和管道读取。
   const tool = path.resolve(__dirname, '../build/release/devices-test.exe');
   const useTool = fs.existsSync(tool);
@@ -604,6 +885,42 @@ async function run() {
       fs.copyFileSync(tool, config[kind]);
     }
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify(config));
+  }
+  // 普通窗口和模拟 HDC 采集中均可收起设备区，不应中断管道或改变所选设备。
+  if (process.argv[3] === 'device-toggle') {
+    assert.ok(useTool);
+    await open([]);
+    const toggle = async (expanded) => {
+      await p.click('#device-toggle');
+      await p.waitForFunction(() => !deviceMotion);
+      assert.equal(await p.isVisible('.connection'), expanded);
+      assert.equal(await p.getAttribute('#device-toggle', 'aria-expanded'), String(expanded));
+    };
+    const width = async () => p.locator('#keyword').evaluate((n) => n.offsetWidth);
+    const original = await width();
+    await toggle(false);
+    assert.ok((await width()) > original);
+    await toggle(true);
+    await p.evaluate(async () => {
+      await refresh(true);
+      $('devices').value = String(devices.findIndex((d) => d.kind === 'hdc' && d.id === '鸿蒙1'));
+    });
+    await p.click('#start');
+    await p.waitForFunction(async () => (await api.stats()).running && views.all.data?.count > 0);
+    await toggle(false);
+    await p.evaluate(async () => {
+      await tick();
+      $('device-toggle').click();
+      $('device-toggle').click();
+    });
+    await p.waitForFunction(() => !deviceMotion);
+    assert.equal(await p.isVisible('.connection'), false);
+    assert.ok(await p.evaluate(async () => (await api.stats()).running));
+    await toggle(true);
+    await p.click('#stop');
+    await p.waitForFunction(async () => !(await api.stats()).running);
+    console.log('PASS device toggle during capture');
+    return;
   }
   await open(files);
   await p.waitForFunction(() => views.all.data?.count === 700);

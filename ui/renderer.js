@@ -76,6 +76,8 @@ headerActions.className = 'header-actions';
 for (const id of ['open-files', 'demo', 'adb', 'hdc']) headerActions.append($(id));
 const deviceToggle = document.createElement('button');
 deviceToggle.textContent = L('text0293');
+// 普通工作台默认展开。只在切换日志来源时重置，采集轮询不覆盖手动选择。
+document.body.classList.add('show-device');
 let deviceMotion;
 deviceToggle.onclick = () => {
   const panel = document.querySelector('.connection');
@@ -91,7 +93,6 @@ deviceToggle.onclick = () => {
   panel.classList.remove('device-closing');
   const show = document.body.classList.toggle('show-device');
   window.updateDeviceConnection?.();
-  if (!document.body.classList.contains('file-mode')) return;
 
   // 收起时保留整组控件的自然宽度，裁剪与搜索框让位同步，避免挤压设备名。
   panel.classList.toggle('device-closing', !show);
@@ -251,7 +252,57 @@ const hasSources = () => {
 let disabledPids = new Set(),
   pausedLevel = '',
   committedSummary = '';
+// 空态与工具栏共享图形，初始日志绘制不依赖工具栏的挂载顺序。
+const capturePath = '<path d="m8 4 12 8-12 8Z"/>';
+const openLogsPath = '<path d="M3 6h7l2 3h9v12H3ZM3 6V3h7l2 3h7v3"/>';
+const switchViewIcon =
+  '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-3-3m3 3-3 3M19 16H5l3-3m-3 3 3 3"/></svg>';
 const filterEn = document.documentElement.lang === 'en';
+// 保留暂停值供编辑和项目恢复，后台只接收当前生效的列筛选。
+let dimensions = {};
+const hasFields = () => !!dimensions.time && !dimensions.time.paused;
+function queryFields() {
+  if (!hasFields()) return {};
+  const { from, until } = dimensions.time;
+  return { from, until };
+}
+function timeLabel() {
+  const { from, until } = dimensions.time;
+  return (
+    (filterEn ? 'AND Time ' : 'AND 时间 ') + (from || '00:00:00') + ' – ' + (until || '23:59:59')
+  );
+}
+
+// 对话框按需创建，取消和 Esc 不改变已经提交的查询。
+function editDimensions() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'app-question dimension-dialog';
+  const label = (zh, en) => (filterEn ? en : zh);
+  dialog.innerHTML = `<form>
+    <strong>${label('按时间筛选', 'Filter by time')}</strong>
+    <label>${label('开始时间', 'From')} <input name="from" type="time" step="1"></label>
+    <label>${label('结束时间', 'Until')} <input name="until" type="time" step="1"></label>
+    <small>${label('按每天的日志时间筛选，包含首尾秒。开始晚于结束表示跨午夜。', 'Daily, inclusive to the second. A later start crosses midnight.')}</small>
+    <div><button type="button">${label('取消', 'Cancel')}</button><button type="submit">${label('确定', 'OK')}</button></div>
+  </form>`;
+  const form = dialog.firstElementChild;
+  const inputs = form.elements;
+  for (const key of ['from', 'until']) inputs[key].value = dimensions.time?.[key] || '';
+  form.querySelector('button').onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const clock = (v) => (v.length === 5 ? v + ':00' : v);
+    const from = clock(inputs.from.value);
+    const until = clock(inputs.until.value);
+    dimensions = from || until ? { time: { from, until } } : {};
+    dialog.close();
+    renderFilterChips();
+    action(apply);
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+}
 const activePids = () => selectedPids.filter((id) => !disabledPids.has(id));
 const levelLabels = { V: 'VERBOSE+', D: 'DEBUG+', I: 'INFO+', W: 'WARN+', E: 'ERROR+', F: 'FATAL' };
 function processLabel(id) {
@@ -278,6 +329,7 @@ function filterSummary() {
           (flags.length ? ' [' + flags.join(' ') + ']' : ''),
       );
     });
+  if (hasFields()) parts.push(timeLabel());
   return parts.join('  ·  ') || (filterEn ? 'None' : '无');
 }
 // 单独更新结构化条件，不打断关键词的行内编辑和颜色选择。
@@ -322,6 +374,16 @@ function renderFilterChips() {
     remove.onclick = () => update(true);
     chip.append(toggle, remove);
     row.append(chip);
+  }
+  if (dimensions.time) {
+    add('time-chip', timeLabel(), !!dimensions.time.paused, (drop) => {
+      if (drop) delete dimensions.time;
+      else dimensions.time.paused = !dimensions.time.paused;
+    });
+    row.lastChild.oncontextmenu = (e) => {
+      e.preventDefault();
+      editDimensions();
+    };
   }
   let firstFile = true;
   for (const [path, paused] of sourceFilters) {
@@ -372,7 +434,7 @@ function renderFilterChips() {
       $('query-level').value = drop ? '' : pausedLevel;
       pausedLevel = drop || pausedLevel ? '' : level;
     });
-  if ((sourceFilters.size || selectedPids.length || level) && rules.length) {
+  if ((dimensions.time || sourceFilters.size || selectedPids.length || level) && rules.length) {
     const line = document.createElement('span');
     line.className = 'scope-divider';
     row.append(line);
@@ -524,6 +586,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
   window.searchStartedAt = performance.now();
   queryAutoSwitch = false;
   const hasConditions = !!(
+    hasFields() ||
     hasSources() ||
     rules.some((r) => !r.disabled) ||
     selectedPids.length > disabledPids.size ||
@@ -554,9 +617,11 @@ async function apply(explicitSearch = false, refreshPid = false) {
   const summary = filterSummary();
   const r = await api
     .rules({
+      fields: queryFields(),
       sourceFiles: sourcePaths(),
       pids: activePids(),
       pausedFilters: {
+        dimensions,
         pids: selectedPids.filter((id) => disabledPids.has(id)),
         sourceFiles: sourcePaths(true),
         level: pausedLevel,
@@ -627,6 +692,7 @@ $('mode').onchange = () => {
 };
 
 $('reset-rules').onclick = () => {
+  dimensions = {};
   sourceFilters.clear();
   selectedPids = [];
   processNames = {};
@@ -761,7 +827,58 @@ function renderView(name, data, force = false) {
           : L('text0299')
         : data.indexing
           ? L('text0300')
-          : L('text0301');
+          : '';
+    // 仅在查询结束且没有命中时提供切换入口，复用标题按钮的图标与动画。
+    if (name === 'hit' && !data.loadingFiles && !data.indexing && !data.count) {
+      const [before, after] = L('text0301').split('{switch}');
+      const swap = document.createElement('button');
+      swap.type = 'button';
+      swap.className = 'empty-switch';
+      swap.title = L('text0423');
+      swap.setAttribute('aria-label', swap.title);
+      swap.innerHTML = switchViewIcon;
+      swap.onclick = (event) => {
+        event.stopPropagation();
+        $('hit-switch-view').click();
+      };
+      text.append(before, swap, after);
+    }
+    // 空窗口复用工具栏操作，采集启动后即使没有新行也能切回等待提示。
+    if (name === 'all' && !data.loadingFiles && !data.count) {
+      text.className = 'empty-status';
+      const prompt = document.createElement('span');
+      prompt.className = 'empty-log-actions';
+      const [prefix, middle, suffix] = L('emptyLogActions').split(/\{(?:capture|open)\}/);
+      function link(id, caption, path) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.title = caption;
+        button.setAttribute('aria-label', caption);
+        button.className = id === 'start' ? 'empty-capture' : 'empty-open';
+        button.innerHTML =
+          '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
+          path +
+          '</svg>';
+        if (id === 'toolbar-open') {
+          button.setAttribute('aria-haspopup', 'menu');
+          button.setAttribute('aria-expanded', 'false');
+        }
+        button.onclick = (event) => {
+          event.stopPropagation();
+          if (id === 'toolbar-open') window.toggleLogOpenMenu(button);
+          else $(id).click();
+        };
+        return button;
+      }
+      prompt.append(
+        prefix,
+        link('start', L('text0096'), capturePath),
+        middle,
+        link('toolbar-open', L('text0280'), openLogsPath),
+        suffix,
+      );
+      empty.append(prompt);
+    }
     const small = document.createElement('small');
     small.textContent = data.loadingFiles
       ? scanLabel()
@@ -771,7 +888,8 @@ function renderView(name, data, force = false) {
           ? L('text0303')
           : L('text0304');
     if (data.loadingFiles) small.dataset.loadingHint = 'true';
-    empty.append(icon, text, small);
+    empty.prepend(icon);
+    empty.append(text, small);
     fragment.append(empty);
   }
   const visibleRows = data.rows;
@@ -938,6 +1056,7 @@ async function tick() {
     showQueryState(
       (stats.queryRunning ?? stats.indexing) &&
         !!(
+          hasFields() ||
           hasSources() ||
           rules.length ||
           selectedPids.length > disabledPids.size ||
@@ -946,7 +1065,8 @@ async function tick() {
     );
     const wasFileMode = document.body.classList.contains('file-mode');
     document.body.classList.toggle('file-mode', !!stats.fileMode);
-    if (stats.fileMode && !wasFileMode) document.body.classList.remove('show-device');
+    if (!!stats.fileMode !== wasFileMode)
+      document.body.classList.toggle('show-device', !stats.fileMode);
     window.updateDeviceIcons?.(stats);
     if (stats.running) window.refreshProcessIds?.();
     $('all-count').textContent = stats.total.toLocaleString();
@@ -1050,6 +1170,7 @@ async function tick() {
       showQueryState(
         hit.indexing &&
           !!(
+            hasFields() ||
             hasSources() ||
             rules.length ||
             selectedPids.length > disabledPids.size ||
@@ -1225,6 +1346,8 @@ for (const kind of ['adb', 'hdc'])
     });
 window.initialLayoutReady = (async () => {
   const settings = await api.settings();
+  const savedTime = settings.pausedFilters?.dimensions?.time;
+  dimensions = savedTime ? { time: savedTime } : {};
   for (const path of settings.sourceFiles || []) sourceFilters.set(path, false);
   const pausedSources = settings.pausedFilters?.sourceFiles || [settings.pausedFilters?.sourceFile];
   for (const path of pausedSources)
@@ -1650,7 +1773,8 @@ function sourceMenuItems(path) {
       renderFilterChips();
       if (
         result.lastSource ||
-        (!hasSources() &&
+        (!hasFields() &&
+          !hasSources() &&
           !rules.some((r) => !r.disabled) &&
           !activePids().length &&
           !$('query-level').value)
@@ -1749,7 +1873,6 @@ for (const name of ['all', 'hit']) {
         L('text0350'),
         views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id)?.text || '',
       ],
-      [L('text0284'), pageText(name)],
     ];
     for (const [label, text, range] of actions) {
       const item = document.createElement('button');
@@ -2640,6 +2763,7 @@ document.addEventListener('keydown', (event) => {
 
 api.onExternalFiles((result) => {
   if (result.cleared) {
+    dimensions = {};
     sourceFilters.clear();
     selectedPids = [];
     disabledPids.clear();
@@ -3018,8 +3142,7 @@ window.addEventListener('resize', () => closeRuleMenu());
     button.className = 'switch-log-view';
     button.title = L('text0423');
     button.setAttribute('aria-label', button.title);
-    button.innerHTML =
-      '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-3-3m3 3-3 3M19 16H5l3-3m-3 3 3 3"/></svg>';
+    button.innerHTML = switchViewIcon;
     const title = $(name + '-panel').querySelector('.panel-head>div');
     title.querySelector('.panel-icon')?.remove();
     title.prepend(button);

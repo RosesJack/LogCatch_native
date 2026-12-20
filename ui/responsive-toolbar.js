@@ -5,6 +5,7 @@
   // 搜索框、匹配开关、颜色、AND/OR、级别及搜索按钮均不参与折叠。
   const nodes = [
     $('add'),
+    $('field-filter'),
     $('reset-rules'),
     $('toolbar-open'),
     $('favorites-toggle'),
@@ -26,23 +27,54 @@
     menu.insertBefore(holder, anchor);
     return { node, home, holder };
   });
-  let previous = -1;
+  const connection = top.querySelector('.connection');
+  const capsule = top.querySelector('.search-capsule');
+  const header = top.querySelector('.inline-app-actions');
+  let visible = items.length;
+
+  // 用布局尺寸而非悬停缩放后的矩形计算余量。设备展开时直接预留完整宽度，
+  // 收起动画结束后再恢复菜单项，避免动画每一帧都移动按钮。
+  function room() {
+    const right = header.offsetLeft + header.offsetWidth - top.offsetLeft;
+    const margin = connection.offsetWidth
+      ? parseFloat(getComputedStyle(connection).marginRight)
+      : 0;
+    return (
+      capsule.offsetWidth -
+      parseFloat(getComputedStyle(capsule).minWidth) +
+      top.clientWidth -
+      right +
+      margin
+    );
+  }
   function fit() {
-    const width = top.clientWidth;
-    if (width === previous) return;
-    previous = width;
-    for (const { node, home, holder } of items) {
-      home.after(node);
-      holder.hidden = true;
+    if (!top.clientWidth) return;
+    let space = room();
+    // 仅跨过按钮宽度阈值才迁移节点。记录每项连同间距的实际宽度供反向恢复。
+    while (space < -0.5 && visible) {
+      const item = items[--visible];
+      item.holder.append(item.node);
+      item.holder.hidden = false;
+      const next = room();
+      item.cost = Math.max(1, next - space);
+      space = next;
     }
-    const count =
-      width < 1100 ? items.length : width < 1200 ? Math.min(5, items.length) : width < 1320 ? 3 : 0;
-    // 从最右侧开始收纳，但菜单内仍按外部从左到右的顺序排列。
-    for (const { node, holder } of items.slice(items.length - count)) {
-      holder.append(node);
-      holder.hidden = false;
+    while (visible < items.length && space >= items[visible].cost + 1) {
+      const item = items[visible];
+      item.home.after(item.node);
+      item.holder.hidden = true;
+      const next = room();
+      if (next < -0.5) {
+        item.cost = space - next;
+        item.holder.append(item.node);
+        item.holder.hidden = false;
+        break;
+      }
+      visible++;
+      space = next;
     }
   }
-  new ResizeObserver(() => requestAnimationFrame(fit)).observe(top);
+  const observer = new ResizeObserver(fit);
+  for (const node of [top, connection, top.querySelector('.logic-capsule')]) observer.observe(node);
   fit();
 })();

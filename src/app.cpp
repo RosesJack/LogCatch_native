@@ -279,7 +279,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         return true;
     }
     if (name == "project-rename") {
-        const auto key = str(input, "id"), title = str(input, "name");
+        const auto key = flag(input, "current") ? project.id : str(input, "id");
+        const auto title = str(input, "name");
         require(!title.empty() && wide(title).size() <= 100, "text0198");
         project.rename(key, title);
         if (key == project.id)

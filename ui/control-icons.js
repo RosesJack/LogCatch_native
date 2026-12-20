@@ -179,14 +179,10 @@
     const button = $('device-toggle');
     button?.classList.toggle('device-online', online);
     if (button) {
-      button.setAttribute(
-        'aria-expanded',
-        String(
-          !document.body.classList.contains('file-mode') ||
-            document.body.classList.contains('show-device'),
-        ),
-      );
-      button.title = online ? L('text0114') + selected.label : L('text0115');
+      const expanded = document.body.classList.contains('show-device');
+      button.setAttribute('aria-expanded', String(expanded));
+      const status = online ? L('text0114') + selected.label : L('text0115');
+      button.title = L(expanded ? 'hideDevices' : 'showDevices') + ' · ' + status;
       button.setAttribute('aria-label', button.title);
     }
     const name = $('devices').selectedOptions[0]?.textContent || '';

@@ -26,7 +26,6 @@
   window.appendSelectionSearch = (menu, text) => {
     hideColors();
     for (const [label, mode] of [
-      [L('text0495'), 'replace'],
       [L('text0496'), 'all'],
       [L('text0497'), 'any'],
     ]) {
@@ -46,10 +45,7 @@
         closeCopyMenu();
         action(async () => {
           let value = text;
-          if (mode === 'replace') {
-            $('query-regex').checked = false;
-            rules = [];
-          } else if ($('query-regex').checked)
+          if ($('query-regex').checked)
             value = [...text]
               .map((char) =>
                 ('.*+?^$()|[]{}' + String.fromCharCode(92)).includes(char)
@@ -63,10 +59,10 @@
             ...matchFlags(),
             text: value,
             color: selectedColor,
-            join: mode === 'replace' ? $('mode').value : mode,
+            join: mode,
           });
           await api['search-history']({ text }).then(window.updateSearchHistory);
-          if (mode !== 'replace') $('mode').value = mode;
+          $('mode').value = mode;
           $('keyword').value = '';
           getSelection().removeAllRanges();
           selecting = false;

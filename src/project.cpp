@@ -144,8 +144,7 @@ void Project::ready(HWND hwnd) {
 
 string Project::title() const {
     const auto& paths = meta.at("files");
-    if (paths.empty())
-        return {};
+    // 自定义名称也适用于尚未导入文件的设备项目。
     auto name = str(readJson(root / "project-names.json"), id.c_str());
     if (!name.empty())
         return name;
@@ -164,13 +163,18 @@ string Project::title() const {
 
 void Project::rename(const string& key, const string& name) {
     auto info = readJson(directory(key) / "project.json");
-    require(str(info, "id") == key && !flag(info, "cleared"), "text0232");
+    require(str(info, "id") == key && (key == id || !flag(info, "cleared")), "text0232");
     {
         SettingsLock guard;
         auto file = root / "project-names.json";
         auto names = readJson(file);
         names[key] = name;
         writeJson(file, names);
+    }
+    // 清理后主动命名表示用户要保留这个空项目。
+    if (key == id && flag(meta, "cleared")) {
+        meta["cleared"] = false;
+        save();
     }
     if (key != id)
         if (auto target = visible(key))

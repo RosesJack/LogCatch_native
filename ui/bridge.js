@@ -119,6 +119,7 @@ api['theme-share'] = async (data) => {
 };
 api.uiReady = () => invoke('ui-ready');
 for (const [method, event] of Object.entries({
+  onEditProjectName: 'edit-project-name',
   onQueryState: 'query-state',
   onMarkProgress: 'mark-progress',
   onExportProgress: 'export-progress',

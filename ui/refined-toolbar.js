@@ -31,15 +31,18 @@
       menu.append(row);
       item.hidden = true;
     }
+    // 工具栏和空窗口共用菜单，定位及 Esc 焦点跟随本次触发按钮。
+    let trigger = button;
     function close() {
       ux.close(menu);
-      button.setAttribute('aria-expanded', 'false');
+      trigger.setAttribute('aria-expanded', 'false');
     }
-    button.onclick = () => {
-      const opening = menu.hidden || menu.dataset.uxClosing;
+    function toggle(anchor) {
+      const opening = trigger !== anchor || menu.hidden || menu.dataset.uxClosing;
       menus.forEach((m) => m.close());
       if (!opening) return;
-      const r = button.getBoundingClientRect();
+      trigger = anchor;
+      const r = trigger.getBoundingClientRect();
       ux.open(menu);
       menu.style.left =
         Math.max(
@@ -50,9 +53,10 @@
           ),
         ) + 'px';
       menu.style.top = Math.min(innerHeight - menu.offsetHeight - 8, r.bottom + 5) + 'px';
-      button.setAttribute('aria-expanded', 'true');
-    };
-    menus.push({ button, menu, close, items });
+      trigger.setAttribute('aria-expanded', 'true');
+    }
+    button.onclick = () => toggle(button);
+    menus.push({ button, menu, close, items, toggle, anchor: () => trigger });
     return button;
   }
   const header = document.querySelector('header .header-actions');
@@ -68,7 +72,8 @@
     $('open-directory'),
   ]);
   open.id = 'toolbar-open';
-  open.innerHTML = icon('<path d="M3 6h7l2 3h9v12H3ZM3 6V3h7l2 3h7v3"/>');
+  window.toggleLogOpenMenu = menus.find((m) => m.button === open).toggle;
+  open.innerHTML = icon(openLogsPath);
   header.prepend(open);
   header.insertBefore($('favorites-toggle'), more);
   for (const name of ['all', 'hit']) {
@@ -130,7 +135,15 @@
   const actions = document.createElement('div');
   actions.className = 'search-execute';
   logic.after(actions);
-  actions.append($('apply'), $('add'), $('reset-rules'));
+  // 时间条件与关键词共用提交和重置流程。
+  const fieldsButton = document.createElement('button');
+  fieldsButton.id = 'field-filter';
+  fieldsButton.className = 'control-icon';
+  fieldsButton.innerHTML = icon('<circle cx="12" cy="12" r="9"/><path d="M12 6.5V12l4 2.5"/>');
+  fieldsButton.title = filterEn ? 'Filter by time' : '按时间筛选';
+  fieldsButton.setAttribute('aria-label', fieldsButton.title);
+  fieldsButton.onclick = editDimensions;
+  actions.append($('apply'), $('add'), fieldsButton, $('reset-rules'));
   const moreMenu = menus.find((m) => m.button === more).menu;
   const palette = document.createElement('label');
   palette.className = 'query-color';
@@ -179,7 +192,7 @@
     'pointerdown',
     (event) => {
       for (const m of menus)
-        if (!m.button.contains(event.target) && !m.menu.contains(event.target)) m.close();
+        if (!m.anchor().contains(event.target) && !m.menu.contains(event.target)) m.close();
     },
     true,
   );
@@ -188,7 +201,7 @@
       for (const m of menus) {
         if (!m.menu.hidden) {
           m.close();
-          m.button.focus();
+          m.anchor().focus();
         }
       }
   });
@@ -202,6 +215,25 @@
       footer = panel.querySelector('footer');
     footer.classList.add('header-pagination');
     head.querySelector('div').append(footer);
+    // 复用原查找控件，切换布局时保留焦点、匹配方式和查找位置。
+    const findTools = document.createElement('div');
+    findTools.className = 'panel-find-tools';
+    findTools.append($(name + '-find'));
+    const latest = $(name + '-last');
+    latest.after(findTools);
+    // 只在跨过分屏宽度阈值时切换容器，原有按钮始终留在原来的布局中。
+    new ResizeObserver(([entry]) => {
+      if (!entry.contentRect.width) return;
+      const target = entry.contentRect.width < 860 ? head : footer;
+      if (findTools.parentElement === target) return;
+      const before = target === head ? null : latest.nextSibling;
+      if (target.moveBefore) target.moveBefore(findTools, before);
+      else {
+        const focused = document.activeElement;
+        target.insertBefore(findTools, before);
+        if (findTools.contains(focused)) focused.focus({ preventScroll: true });
+      }
+    }).observe(head);
     $(name + '-last').innerHTML = icon('<path d="m5 6 6 6-6 6m8-12 6 6-6 6"/>');
     $(name + '-last').setAttribute('aria-label', L('text0292'));
   }
@@ -213,40 +245,7 @@
     extra = overflow.items;
   for (const item of extra) header.insertBefore(item, more);
   header.insertBefore($('clear'), more);
-  const adaptive = [...extra];
+  // 固定菜单项由 dropdown 隐藏，工具栏的空间分配统一交给 responsive-toolbar。
   $('clear').hidden = false;
-  let fitting = false;
-  function fitActions() {
-    if (fitting) return;
-    fitting = true;
-    requestAnimationFrame(() => {
-      fitting = false;
-      const top = document.querySelector('.top-controls');
-      if (!top.clientWidth) return;
-      const fixed = [document.querySelector('.connection'), capsule, logic, actions].reduce(
-        (n, node) =>
-          n + (getComputedStyle(node).display === 'none' ? 0 : node.getBoundingClientRect().width),
-        0,
-      );
-      const available = Math.max(40, top.clientWidth - fixed - 64),
-        base = 6 * 30;
-      let slots = Math.max(0, Math.floor((available - base) / 30));
-      for (let i = 0; i < adaptive.length; i++) {
-        adaptive[i].hidden =
-          ['theme-toggle', 'demo', 'adb', 'hdc', 'discover-tools', 'about-toggle'].includes(
-            adaptive[i].id,
-          ) || i >= slots;
-        const row = overflow.menu.querySelector('[data-target="' + adaptive[i].id + '"]');
-        if (i < extra.length && row) row.hidden = !adaptive[i].hidden;
-      }
-      const hidden = adaptive.some((n) => n.hidden);
-      more.hidden = false;
-    });
-  }
-  new ResizeObserver(fitActions).observe(document.querySelector('.top-controls'));
-  new ResizeObserver(fitActions).observe(document.querySelector('.connection'));
-  new ResizeObserver(fitActions).observe(capsule);
-  window.addEventListener('resize', fitActions);
-  fitActions();
   window.addEventListener('resize', () => menus.forEach((m) => m.close()));
 })();

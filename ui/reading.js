@@ -347,7 +347,8 @@
       body.scrollHeight - bottom <= 3
     )
       return;
-    if (window.localFindHold?.(name) && (top < from || bottom > end)) window.releaseLocalFind?.();
+    // 短日志末尾的留白不代表离开已加载区域，保留当前查找高亮。
+    if (uncovered && window.localFindHold?.(name)) window.releaseLocalFind?.();
     // 靠近切片边缘时提前加载相邻行。长距离拖动越过占位区域时，用压缩比例把像素距离换算成行数。
     const edge = Math.min(40, data.size / 4) * logRowHeight();
     let rank;

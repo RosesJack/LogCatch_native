@@ -32,6 +32,9 @@ Json limits(const Json& input) {
 }
 
 string importChoice(const Json& settings, const char* key) {
+    // 仅缺省时直接加载，显式选择的 ask 和 skip 继续有效。
+    if (std::string_view(key) == "nonLogPolicy" && !settings.contains(key))
+        return "include";
     const auto choice = str(settings, key);
     const bool valid = std::string_view(key) == "nonLogPolicy" ? choice == "include" || choice == "skip"
                                                                : choice == "new" || choice == "append";
@@ -75,6 +78,9 @@ Json normalizeQuery(const Json& input) {
     Json sources = input.value("sourceFiles", Json::array());
     if (!input.contains("sourceFiles") && !str(input, "sourceFile").empty())
         sources.push_back(str(input, "sourceFile"));
+    // 旧项目的字段编号不再参与查询或缓存键，进程选择器独立保留。
+    const auto range = input.value("fields", Json::object());
+    Json fields = {{"from", str(range, "from")}, {"until", str(range, "until")}};
     auto pids = Query::processIds(input);
     auto level = str(input, "level");
     if (level.size() != 1 || level.find_first_not_of("VDIWEF") != string::npos)
@@ -82,6 +88,7 @@ Json normalizeQuery(const Json& input) {
     return {{"rules", std::move(rules)},
             {"mode", str(input, "mode") == "all" ? "all" : "any"},
             {"level", level},
+            {"fields", std::move(fields)},
             {"sourceFiles", std::move(sources)},
             {"pid", pids.size() == 1 ? pids.front() : ""},
             {"pids", std::move(pids)},

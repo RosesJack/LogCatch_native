@@ -97,7 +97,7 @@
     $('toolbar-more').click();
     const limits = await api['capture-limits']();
     const prefs = await api.preferences();
-    nonLog.value = prefs.nonLogPolicy || 'ask';
+    nonLog.value = prefs.nonLogPolicy || 'include';
     existing.value = prefs.importPolicy || 'ask';
     $('capture-hours').value = limits.hours;
     $('capture-gib').value = limits.gib;

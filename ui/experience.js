@@ -206,20 +206,20 @@
 (() => {
   const en = api.initialTheme.language === 'en',
     t = (zh, english) => (en ? english : zh);
-  const steps = [
+  const catalogue = [
     [
-      '#all-panel .panel-head|.panels',
+      '#all-panel .panel-head|#hit-switch-view|.panels',
       '全部日志 · 看上下文',
       'All logs · Read the context',
-      '这里保留原始顺序，便于查看异常发生前后。颜色标出各个关键词，单个高亮不一定满足整组条件。',
-      'Read events before and after an issue. A highlighted keyword may only match part of your filter.',
+      '这里保留原始顺序，便于查看异常发生前后。窗口为空时，点击三角图标采集实时日志，或点击文件夹图标打开文件或文件夹。',
+      'Read events before and after an issue. When empty, click the triangle to capture live logs or the folder to open files or a folder.',
     ],
     [
-      '#hit-panel .panel-head|.panels',
+      '#hit-panel .panel-head|#all-switch-view|.panels',
       '命中窗口 · 看结果',
       'Matches · Review results',
-      '这里只展示满足整组搜索条件的行。点击命中行号，就能回到全部日志查看那一行的上下文。',
-      'Only rows satisfying the full filter appear here. Click a matching line number to see its context in All logs.',
+      '这里只展示满足整组搜索条件的行。点击命中行号查看上下文。没有命中时，点击提示中的双箭头可切换窗口。',
+      'Only rows satisfying the full filter appear here. Click a line number for context. If there are no matches, click the double arrow in the message to switch views.',
     ],
     [
       '#all-switch-view|#hit-switch-view|.header-reading',
@@ -229,32 +229,39 @@
       'Use the swap button or the default Alt+Q shortcut to switch views. In split mode it swaps the panels.',
     ],
     [
-      '.header-reading|#reading-layout',
+      '#reading-layout|.header-reading|#toolbar-more',
       '并排对照',
       'Compare side by side',
       '分屏菜单可选择单窗口或分屏，拖动分隔条调整比例。全屏或收起工具栏可以留出更多阅读空间。',
       'Pick one or both views, drag the divider to resize, or enter fullscreen for more space.',
     ],
     [
-      '#toolbar-open',
+      '#toolbar-open|#toolbar-more',
       '打开文件与文件夹',
       'Open files and folders',
       '可多选文件、递归打开文件夹，或直接拖入。已有日志时可新建项目或按时间追加，记住的选择可在偏好设置中重置。',
       'Select files, scan a folder including subfolders, or drop files here. Append in time order or open a new project. Reset remembered choices in Preferences.',
     ],
     [
-      '#devices|#device-toggle|header',
+      '#devices|#device-toggle|#toolbar-more',
       '连接设备',
       'Connect a device',
-      '选择设备后开始采集。刷新可重新查找设备，进程过滤最多选 10 个。暂停只冻结显示，停止才会结束采集。',
-      'Select a device and start capture. Refresh to rescan or filter up to 10 processes. Pause freezes the view. Stop ends capture.',
+      '点击左侧设备图标可展开或收起设备栏，收起不影响采集。选择设备后开始采集，进程过滤最多选 10 个。暂停只冻结显示，停止才会结束采集。',
+      'Use the device icon to show or hide controls without stopping capture. Select a device and filter up to 10 processes. Pause freezes the view. Stop ends capture.',
     ],
     [
       '.search-capsule|#keyword',
       '搜索与组合条件',
       'Build a filter',
-      '输入关键词后按 Enter。漏斗查看历史，彩虹按钮分配颜色。用 AND 让两项同时满足，或用 OR 匹配其中任一项。',
-      'Press Enter to search. The funnel shows history and the rainbow picks colors. Use AND to require both rules or OR to match either.',
+      '输入关键词后按 Enter。漏斗查看历史，彩虹按钮分配颜色。AND 要求同时满足，OR 匹配任一项。',
+      'Press Enter to search. The funnel shows history and the rainbow picks colors. AND requires both rules. OR matches either.',
+    ],
+    [
+      '#field-filter|#toolbar-more',
+      '时钟 · 按时间筛选',
+      'Clock · Filter by time',
+      '点击时钟设置起止时间，精确到秒，可跨午夜。时间范围与其他条件同时生效。点击时间标签暂停或恢复，右键修改。',
+      'Use the clock to set a time range down to the second, including across midnight. It applies alongside other filters. Click the time chip to pause or resume it, or right-click to edit.',
     ],
     [
       '#rules .chip|.search-capsule|#keyword',
@@ -268,8 +275,8 @@
       '#all-body|#hit-body|.panels',
       '右键日志 · 从选中文字开始搜索',
       'Right-click a log line',
-      '在全部日志或命中窗口中，选中单行内的文字后右键，可直接搜索或选颜色追加条件。右键日志行还可复制、标注。本地文件可切换文件名显示方式，实时日志可清理当前窗口的记录。',
-      'Select text within one line in either view and right-click to search or add a colored rule. You can also copy or annotate a line, change file name display for local logs, or clear the current view for live logs.',
+      '在全部日志或命中窗口中，选中单行内的文字后右键，可选颜色追加 AND / OR 条件。右键日志行还可复制、标注。本地文件可切换文件名显示方式，实时日志可清理当前窗口的记录。',
+      'Select text within one line in either view and right-click to append a colored AND / OR rule. You can also copy or annotate a line, change file name display for local logs, or clear the current view for live logs.',
       'log',
     ],
     [
@@ -287,7 +294,7 @@
       'Double-click to format JSON. Select a timestamp or byte count and right-click to annotate the conversion. Follow latest tracks new lines. Ctrl+A selects the entire view. Export large selections by time or split into files.',
     ],
     [
-      '#favorites-toggle|header',
+      '#favorites-toggle|#toolbar-more',
       '保存常用条件',
       'Save favorites',
       '直接使用会替换当前条件，追加会保留已有关键词。勾选带描述的收藏，点「一键标注」可给全部日志中的匹配行添加描述，已有标注会保留。',
@@ -297,14 +304,47 @@
       '#toolbar-more',
       '项目与偏好设置',
       'Projects and preferences',
-      '在更多菜单新建或管理项目、切换主题、修改快捷键或检查更新。可在这里重新查看使用引导。垃圾桶清理当前项目，请先导出重要日志。',
-      'Use More to manage projects, themes, shortcuts and updates, or replay this tour. Export important logs before clearing a project.',
+      '点击项目名称右侧的铅笔可改名。在更多菜单新建或管理项目、切换主题、修改快捷键或检查更新。可在这里重新查看使用引导。垃圾桶清理当前项目，请先导出重要日志。',
+      'Click the pencil after the project name to rename it. Use More to manage projects, themes, shortcuts and updates, or replay this tour. Export important logs before clearing a project.',
+    ],
+    [
+      '#reading-focus',
+      '收起或展开工具栏',
+      'Hide or show the toolbar',
+      '点击底部箭头收起工具栏，给日志留出更多空间。再次点击即可展开。',
+      'Click the arrow at the bottom to hide the toolbar for more reading space. Click again to restore it.',
     ],
   ];
+  // 只在打开引导时读取布局。同一行从左到右，切换分屏方向后重新进入也按实际位置排列。
+  function targetFor(step) {
+    return (
+      step[0]
+        .split('|')
+        .map((selector) => document.querySelector(selector))
+        .find((node) => node?.getClientRects().length && node.offsetWidth) || $('reading-focus')
+    );
+  }
+  function orderedSteps() {
+    const items = catalogue
+      .map((step) => {
+        const rect = targetFor(step).getBoundingClientRect();
+        return { step, x: rect.left, y: rect.top };
+      })
+      .sort((a, b) => a.y - b.y);
+    const result = [];
+    while (items.length) {
+      const top = items[0].y;
+      const row = [];
+      while (items.length && items[0].y < top + 16) row.push(items.shift());
+      result.push(...row.sort((a, b) => a.x - b.x).map((item) => item.step));
+    }
+    return result;
+  }
   // 用示例而非切换工作区，避免在首次索引期间重排两个真实日志列表。
   const key = 'logcatch-tour-seen';
   function start() {
     if (document.querySelector('.tour-shade')) return;
+    const steps = orderedSteps();
     const shade = document.createElement('div');
     shade.className = 'tour-shade';
     shade.innerHTML =
@@ -316,6 +356,7 @@
     example.className = 'tour-example';
     example.innerHTML =
       '<div><b></b><code>41  I  connect</code><code>42  E  timeout</code><code>43  I  retry</code></div><span>⇄</span><div><b></b><code>42  E  timeout</code></div>';
+    example.querySelector('span').innerHTML = switchViewIcon;
     example.querySelector('b').textContent = t('全部日志', 'All logs');
     example.querySelectorAll('b')[1].textContent = t('命中 · timeout', 'Matches · timeout');
     card.querySelector('strong').after(example);
@@ -341,13 +382,7 @@
             L('text0421'),
             L('text0422'),
           ]
-        : [
-            L('text0349'),
-            L('text0495') + '  ›',
-            L('text0496') + '  ›',
-            L('text0497') + '  ›',
-            L('text0277'),
-          ];
+        : [L('text0349'), L('text0496') + '  ›', L('text0497') + '  ›', L('text0277')];
       const detail = document.createElement('div');
       for (const label of lines) {
         const row = document.createElement('span');
@@ -373,11 +408,7 @@
     skip.textContent = t('跳过', 'Skip');
     back.textContent = t('上一步', 'Back');
     function place() {
-      const target =
-        steps[i][0]
-          .split('|')
-          .map((s) => document.querySelector(s))
-          .find((n) => n?.getClientRects().length && n.offsetWidth) || document.body;
+      const target = targetFor(steps[i]);
       const r = target.getBoundingClientRect();
       Object.assign(focus.style, {
         top: r.top - 4 + 'px',
@@ -413,8 +444,10 @@
     function render() {
       const [, zh, eng, desc, detail, context] = steps[i];
       showContext(context);
-      example.hidden = i > 2;
-      example.dataset.step = i;
+      // 两个窗口的示意图跟随内容，不能依赖排序后的页码。
+      const sample = catalogue.indexOf(steps[i]);
+      example.hidden = sample > 2;
+      example.dataset.step = sample;
       card.querySelector('small').textContent = 'LogCatch   ·   ' + (i + 1) + ' / ' + steps.length;
       card.querySelector('strong').textContent = t(zh, eng);
       card.querySelector('p').textContent = t(desc, detail);

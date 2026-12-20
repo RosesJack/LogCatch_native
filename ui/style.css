@@ -850,9 +850,6 @@ body.focus-mode header {
     max-width: 250px;
   }
 }
-body.file-mode:not(.show-device) .connection {
-  display: none;
-}
 
 .result-activity {
   width: 5px;
@@ -3443,12 +3440,12 @@ body[data-layout='stacked'] .bridge {
   height: 5px;
   min-height: 0;
 }
-body.file-mode:not(.show-device) .top-controls .connection {
+body:not(.show-device) .top-controls .connection {
   display: none;
 }
 
-/* 退出动画结束后恢复文件模式的隐藏规则。 */
-body.file-mode:not(.show-device) .top-controls .connection.device-closing {
+/* 设备区收起时保留布局直到动画结束，按钮始终留在工具栏。 */
+body:not(.show-device) .top-controls .connection.device-closing {
   display: flex;
   pointer-events: none;
 }
@@ -3488,9 +3485,6 @@ body .inline-app-actions :is(.header-icon, .compact-menu-toggle, .icon-select) {
   padding: 3px;
 }
 body .top-controls .search-capsule {
-  flex: 1 1 180px;
-  max-width: 360px;
-  min-width: 145px;
   height: 30px;
   padding-left: 6px;
   gap: 1px;
@@ -3529,6 +3523,7 @@ body .top-controls .connection .icon-select.device-picker select {
   height: 28px;
 }
 body .top-controls .connection {
+  flex: 0 0 auto;
   gap: 2px;
 }
 body .top-controls .logic-capsule select {
@@ -3536,10 +3531,6 @@ body .top-controls .logic-capsule select {
   padding-left: 5px !important;
 }
 @media (max-width: 1150px) {
-  body .top-controls .search-capsule {
-    flex-basis: 145px;
-    max-width: 230px;
-  }
   body .top-controls .connection .icon-select.device-picker select {
     width: 105px !important;
   }
@@ -3649,7 +3640,7 @@ body .inline-app-actions {
   margin-left: 4px;
   border-left: 1px solid var(--ui-border);
   padding-left: 6px;
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   justify-content: flex-start;
 }
 body .top-controls {
@@ -3659,9 +3650,10 @@ body .top-controls #rules {
   display: none;
 }
 body .top-controls .search-capsule {
-  max-width: 270px;
-  flex: 1 1 145px;
-  min-width: 125px;
+  /* 原常用宽度作为下限，剩余空间全部给关键词，右侧按钮只占内容宽度。 */
+  max-width: none;
+  flex: 1 0 270px;
+  min-width: 270px;
 }
 body .inline-app-actions #reading-focus {
   position: static !important;
@@ -3692,7 +3684,7 @@ body .panel-head .header-pagination {
   min-height: 28px;
   flex: 1 1 auto;
 }
-body .panel-head .header-pagination button {
+body .panel-head .header-pagination > button {
   height: 26px;
   min-width: 24px;
   padding: 2px 5px;
@@ -3711,7 +3703,7 @@ body .panel-head .header-pagination [hidden] {
 body .panels .panel-head {
   flex-wrap: wrap;
 }
-body .panel-head .header-pagination input {
+body .panel-head .header-pagination > input {
   height: 25px;
 }
 body.reading-focus .top-controls {
@@ -3805,14 +3797,14 @@ body.reading-focus .statusbar #notice {
 }
 body .statusbar #reading-focus,
 body.reading-focus .statusbar #reading-focus {
-  color: light-dark(#16895c, #68e0bd) !important;
-  background: color-mix(in srgb, #27bd83 16%, var(--ui-surface)) !important;
+  color: var(--ui-accent) !important;
+  background: color-mix(in srgb, var(--ui-accent) 16%, var(--ui-surface)) !important;
   border: 1px solid #27bd83 !important;
   border-radius: 4px;
   box-sizing: border-box;
 }
 body .statusbar #reading-focus:hover {
-  background: color-mix(in srgb, #27bd83 28%, var(--ui-surface)) !important;
+  background: color-mix(in srgb, var(--ui-accent) 28%, var(--ui-surface)) !important;
 }
 body:not(.focus-mode),
 body.reading-focus {
@@ -3837,7 +3829,7 @@ body[data-theme].reading-focus .statusbar #reading-focus,
 body[data-theme] .panel-head .note-sidebar-switch,
 body[data-theme] .statusbar #reading-focus:hover,
 body[data-theme] .panel-head .note-sidebar-switch:hover {
-  color: light-dark(#16895c, #68e0bd) !important;
+  color: var(--ui-accent) !important;
   background: transparent !important;
   border: 0 !important;
   box-shadow: none;
@@ -4490,9 +4482,6 @@ body .search-execute #apply {
   display: inline-flex !important;
   flex-shrink: 0;
 }
-body .search-capsule {
-  min-width: 110px !important;
-}
 body .empty small {
   max-width: 90%;
   white-space: normal;
@@ -4510,9 +4499,6 @@ body .empty small {
   body .connection {
     max-width: 100%;
     flex-wrap: wrap;
-  }
-  body .top-controls .search-capsule {
-    flex: 1 1 120px;
   }
 }
 body .process-search {
@@ -4651,9 +4637,6 @@ body .top-controls .logic-capsule :is(#mode, #query-level) {
 }
 body .top-controls {
   align-content: flex-start;
-}
-body .top-controls .search-capsule {
-  flex-shrink: 1;
 }
 body .search-execute {
   flex-shrink: 0;
@@ -5214,7 +5197,7 @@ body[data-theme] .panel .panel-head {
 }
 body[data-theme]
   .panel-head
-  :is(.header-pagination button, .note-sidebar-switch, label:has([id$='-follow'])):not([hidden]) {
+  :is(.header-pagination > button, .note-sidebar-switch, label:has([id$='-follow'])):not([hidden]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5240,7 +5223,7 @@ body[data-theme] .panel-head input[id$='-follow'] {
   cursor: pointer;
   accent-color: var(--ui-accent);
 }
-body .panel-head .header-pagination button > svg {
+body .panel-head .header-pagination > button > svg {
   flex: none;
   width: 17px;
   height: 17px;
@@ -6181,4 +6164,155 @@ body #rules .rule-text:not(.rule-editing) {
   font-weight: 700;
   padding-left: 6px;
   user-select: none;
+}
+
+/* 时间与相邻操作共享图标大小和间距。 */
+body[data-theme] #field-filter {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+/* 时间对话框沿用主题表面色，窄窗口允许编号框收缩。 */
+.dimension-dialog form {
+  display: grid;
+  gap: 14px;
+}
+.dimension-dialog form > :is(label, div) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dimension-dialog :is(input, select) {
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  padding: 6px;
+  border-radius: 6px;
+}
+.dimension-dialog input {
+  min-width: 0;
+  flex: 1;
+}
+.dimension-dialog small {
+  line-height: 1.6;
+}
+.dimension-dialog form > div:last-child {
+  justify-content: flex-end;
+}
+.scope-filter.time-chip {
+  --scope: #15897c;
+}
+/* 采集中保留等待提示，空闲时显示与工具栏联动的入口。 */
+body:has(#start:disabled) .empty-log-actions,
+body:has(#start:enabled) .empty-status {
+  display: none;
+}
+body .log-body .empty-log-actions {
+  white-space: normal;
+  text-align: center;
+}
+/* 图标保持透明，使用独立点击区，键盘焦点通过下划线区分。 */
+body .log-body .empty button:is(.empty-switch, .empty-capture, .empty-open) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  width: 1.65em;
+  height: 1.6em;
+  font-size: inherit;
+  padding: 0;
+  color: var(--ui-accent);
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+body .log-body .empty button svg {
+  width: 1.15em;
+  height: 1.15em;
+  stroke-width: 2;
+  pointer-events: none;
+}
+body .log-body .empty button.empty-capture svg {
+  fill: currentColor;
+}
+body .log-body .empty button:is(:hover, :focus-visible) svg {
+  stroke-width: 2.6;
+  filter: brightness(1.15);
+}
+body .log-body .empty button:focus-visible svg {
+  border-bottom: 2px solid currentColor;
+}
+
+/* 当前项目名称编辑沿用应用主题和确认框布局。 */
+.project-name-dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 16px;
+  padding: 8px 10px;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+
+/* 两个日志窗口共用标题栏布局。窄分屏时查找区整体换行，不挤压左侧工具。 */
+body .panel-head .panel-find-tools:has(.page-find[hidden]) {
+  display: none;
+}
+body .panel-head .panel-find-tools {
+  flex: 1 1 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+body .panel-head > .panel-find-tools {
+  order: 5;
+  flex-basis: 100%;
+}
+body .panel-head .panel-find-tools .page-find {
+  gap: 5px;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  flex-wrap: nowrap;
+  font-size: var(--ui-font-size, 13px);
+}
+body .panel-head .page-find .find-field {
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 1px;
+}
+body .panel-head .find-field > input {
+  width: 0;
+  min-width: 0;
+  flex: 1 1 0;
+  font: inherit;
+}
+body .panel-head .find-field .icon-check {
+  flex: 0 0 24px;
+  height: 26px;
+  padding: 0;
+}
+body .panel-head .page-find > [id$='-find-count'] {
+  flex: 0 0 clamp(74px, 16cqi, 17em);
+}
+/* 极窄分屏把导航和状态一起放到输入框下面，避免单个按钮落单。 */
+@container (width < 432px) {
+  body .panel-head .panel-find-tools .page-find {
+    flex-wrap: wrap;
+  }
+
+  body .panel-head .page-find .find-field {
+    flex-basis: 100%;
+  }
+  body .panel-head .page-find > [id$='-find-count'] {
+    flex: 1 1 0;
+    min-width: 0;
+  }
 }

@@ -51,7 +51,7 @@
   let fileMode = false;
   const icons = {
     refresh: '<path d="M20 10a8 8 0 0 0-14-4L4 8m0-4v4h4M4 14a8 8 0 0 0 14 4l2-2m0 4v-4h-4"/>',
-    start: '<path d="m8 4 12 8-12 8Z"/>',
+    start: capturePath,
     stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
     pause: '<path d="M8 5v14M16 5v14"/>',
     clear: '<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/>',

@@ -11,6 +11,44 @@
   ).parentElement;
   const aboutItem = moreMenu.querySelector('[data-target="about-toggle"]');
   const en = document.documentElement.lang === 'en';
+  // 标题栏直接编辑当前项目，不需要枚举项目或计算缓存大小。
+  api.onEditProjectName((name) => {
+    if (document.querySelector('dialog[open]') || !overlay.hidden) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'app-question project-name-dialog';
+    dialog.innerHTML = `<form>
+      <label for="current-project-name"><strong>${L('editProjectName')}</strong></label>
+      <input id="current-project-name" required maxlength="100" autocomplete="off">
+      <div class="question-actions">
+        <button type="button">${L('text0055')}</button>
+        <button type="submit" class="primary">${L('text0366')}</button>
+      </div>
+    </form>`;
+    const input = dialog.querySelector('input');
+    const save = dialog.querySelector('[type=submit]');
+    input.value = name || '';
+    input.oninput = () => {
+      save.disabled = !input.value.trim() || input.value.trim().length > 100;
+    };
+    input.oninput();
+    dialog.querySelector('[type=button]').onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    dialog.querySelector('form').onsubmit = async (event) => {
+      event.preventDefault();
+      if (save.disabled) return;
+      save.disabled = true;
+      try {
+        await api['project-rename']({ current: true, name: input.value.trim() });
+        dialog.close();
+      } catch (error) {
+        notice(error.message);
+        input.oninput();
+      }
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    input.select();
+  });
   const create = document.createElement('button');
   create.id = 'project-new';
   create.textContent = en ? 'New project' : '新建项目';

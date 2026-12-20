@@ -234,6 +234,27 @@ bool timestamp(View& s) {
     return true;
 }
 
+// 只解析行首元数据。时间按日志本地时钟比较，不转换时区，也不扫描正文。
+struct TimeRange {
+    string from, until;
+    bool active() const {
+        return !from.empty() || !until.empty();
+    }
+
+    bool matches(View line) const {
+        auto rest = line;
+        take(rest, '[');
+        auto start = rest;
+        if (!timestamp(rest))
+            return false;
+        size_t offset = start[2] == ':' ? 0 : start[4] == '-' ? 11 : 6;
+        auto clock = start.substr(offset, 8);
+        // 两端均含整秒，起点晚于终点时跨午夜。
+        bool early = clock < from, late = !until.empty() && clock > until;
+        return (!until.empty() && from > until) ? !(early && late) : !(early || late);
+    }
+};
+
 int singleLevel(char ch) {
     if (ch == 'A')
         ch = 'F';
@@ -443,6 +464,7 @@ std::vector<string> Query::processIds(const Json& data) {
 }
 
 struct Query::Impl {
+    TimeRange fields;
     std::vector<Rule> rules;
     std::unordered_set<string> sources;
     std::vector<string> pids;
@@ -493,6 +515,11 @@ struct Query::Impl {
         } else if (auto single = data.value("sourceFile", string{}); !single.empty())
             sources.insert(single);
         pids = Query::processIds(data);
+        if (data.contains("fields") && data["fields"].is_object()) {
+            const auto& f = data["fields"];
+            fields.from = f.value("from", "");
+            fields.until = f.value("until", "");
+        }
         if (!data.contains("rules"))
             return;
         const auto& list = data["rules"];
@@ -674,7 +701,7 @@ bool Query::active() const {
 }
 
 bool Query::hasContentFilter() const {
-    return !impl_->rules.empty() || !impl_->pids.empty() || impl_->level >= 0;
+    return impl_->fields.active() || !impl_->rules.empty() || !impl_->pids.empty() || impl_->level >= 0;
 }
 
 bool Query::matches(View text) const {
@@ -683,8 +710,11 @@ bool Query::matches(View text) const {
         return false;
     if (q.level >= 0 && severity(text) < q.level)
         return false;
+    const auto& f = q.fields;
+    if (f.active() && !f.matches(text))
+        return false;
     if (q.rules.empty())
-        return q.level >= 0 || !q.pids.empty() || !q.sources.empty();
+        return f.active() || q.level >= 0 || !q.pids.empty() || !q.sources.empty();
     string scratch;
     auto input = q.source(text, scratch);
     // 严格左结合。短路只跳过当前条件，后续 OR 可以令 false 变为 true。

@@ -974,7 +974,7 @@ Json style(Json v) {
 Json queryFields(const Json& data) {
     Json fields = Json::object();
     for (auto key : {"rules", "mode", "sensitive", "regex", "wholeWord", "level", "pid", "pids", "sourceFile",
-                     "sourceFiles"})
+                     "sourceFiles", "fields"})
         if (data.contains(key))
             fields[key] = data.at(key);
     if (!fields.contains("rules"))

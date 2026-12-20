@@ -2,6 +2,11 @@
 // Maintain this feature catalogue alongside README whenever workflows change.
 (() => {
   const tips = [
+    L('tipEmptyStart'),
+    L('tipEmptySwitch'),
+    L('tipTimeFilter'),
+    L('tipPanelFind'),
+    L('tipDeviceToggle'),
     L('text0472'),
     L('text0473'),
     L('text0474'),
@@ -16,8 +21,8 @@
     L('tipSkippedFiles'),
     ...[
       [
-        '点击进程、级别或关键词标签可暂停和恢复筛选，点击 × 移除单项。',
-        'Click a process, level or keyword to pause or resume it. Click × to remove it.',
+        '点击时间、进程、级别或关键词标签可暂停和恢复筛选，点击 × 移除单项。',
+        'Click a time range, process, level or keyword to pause or resume it. Click × to remove it.',
       ],
       [
         '标注侧栏可多选删除。搜索后，全选只勾选搜索结果。',
@@ -40,8 +45,8 @@
         'With the installed app, right-click a folder in Explorer to scan it and its subfolders.',
       ],
       [
-        '自动跳过疑似非日志文件时，底部会提示跳过数量。可在偏好设置中改为每次询问。',
-        'A toast shows how many suspected non-log files were skipped. Choose Ask in Preferences to review them.',
+        '默认一并加载非日志文件。偏好设置中可改为每次询问或自动跳过，跳过时会提示数量。',
+        'Non-log files are included by default. Choose Ask or Skip in Preferences. A toast reports skipped files.',
       ],
       [
         '用打开菜单扫描整个文件夹，也可将文件拖入窗口。',

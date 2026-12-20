@@ -87,10 +87,156 @@ struct Window {
     WINDOWPLACEMENT previous{sizeof(previous)};
     DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 
+    // 让系统继续绘制标题栏和处理拖动、双击最大化。用系统标题字体测量笔的位置，只截短显示名。
+    int pencilX = 0;
+    bool sizing = false;
+    HWND editIcon = nullptr;
+    int iconSize = 0, captionEm = 0;
+    COLORREF iconInk = 0;
+
+    // 标题由 DWM 绘制，不能单独指定字形字体。透明小窗只承载图标，鼠标仍由原生标题栏处理。
+    void positionEditIcon() {
+        if (!editIcon)
+            return;
+        if (!ready || fullscreen || IsIconic(hwnd) || !IsWindowVisible(hwnd)) {
+            ShowWindow(editIcon, SW_HIDE);
+            return;
+        }
+        // 原生标题的可见高度还包括上边框。最大化时边框移到屏幕外，不能沿用普通窗口的偏移。
+        const UINT dpi = GetDpiForWindow(hwnd);
+        int height = GetSystemMetricsForDpi(SM_CYCAPTION, dpi);
+        if (!IsZoomed(hwnd))
+            height += GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        POINT pt{pencilX - iconSize / 2, -(height + iconSize + 1) / 2};
+        ClientToScreen(hwnd, &pt);
+        SetWindowPos(editIcon, nullptr, pt.x, pt.y, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    // Pencil Square 风格：用 16×16 逻辑坐标绘制开口圆角方框、实心笔身和分离的笔帽。
+    static bool editPixel(float x, float y) {
+        const float dx = std::max({2.f - x, x - 12.f, 0.f});
+        const float dy = std::max({4.f - y, y - 14.f, 0.f});
+        const float radius2 = dx * dx + dy * dy;
+        if (radius2 >= 1 && radius2 <= 4 && (x <= 9 || y >= 7))
+            return true;
+        // 转到沿笔轴和垂直笔轴的坐标，笔尖指向左下角。
+        const float along = x - y;
+        const float across = std::abs(x + y - 16.f);
+        if (across > 2 || along < -10 || along > 14.55f)
+            return false;
+        if (along < -6)
+            return across <= (along + 10) * .5f;
+        if (along <= 10)
+            return true;
+        return along >= 11.4f && across + along <= 15.8f;
+    }
+
+    bool iconHovered = false, iconDark = false;
+    // 仅在 DPI、主题或悬停状态变化时重新生成抗锯齿位图。
+    void updateEditIcon(bool dark) {
+        iconDark = dark;
+        int size = captionEm ? captionEm : MulDiv(12, GetDpiForWindow(hwnd), 96);
+        COLORREF ink = dark ? 0xeeeeee : 0x222222;
+        if (iconHovered)
+            ink = !dark ? RGB(20, 120, 91) : str(boot["theme"], "preset") == "midnight"
+                                                   ? RGB(129, 195, 255)
+                                                   : RGB(130, 229, 198);
+        if (size == iconSize && ink == iconInk)
+            return;
+        if (!editIcon)
+            editIcon = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+                                       L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, hwnd, nullptr,
+                                       GetModuleHandleW(nullptr), nullptr);
+        if (!editIcon)
+            return;
+        BITMAPINFO info{};
+        info.bmiHeader = {sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB};
+        void* pixels = nullptr;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+        if (dc && bitmap && pixels) {
+            auto oldBitmap = SelectObject(dc, bitmap);
+            auto data = static_cast<DWORD*>(pixels);
+            // 4×4 子像素覆盖率，按 UpdateLayeredWindow 要求写入预乘 BGRA。
+            const float scale = 16.f / size;
+            for (int y = 0; y < size; ++y) {
+                for (int x = 0; x < size; ++x) {
+                    DWORD hits = 0;
+                    for (int j = 0; j < 4; ++j)
+                        for (int i = 0; i < 4; ++i)
+                            hits += editPixel((x + (i + .5f) / 4) * scale, (y + (j + .5f) / 4) * scale);
+                    DWORD alpha = (hits * 255 + 8) / 16;
+                    data[y * size + x] = (alpha << 24) | ((alpha * GetRValue(ink) / 255) << 16) |
+                                         ((alpha * GetGValue(ink) / 255) << 8) | (alpha * GetBValue(ink) / 255);
+                }
+            }
+            POINT origin{};
+            SIZE extent{size, size};
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            if (UpdateLayeredWindow(editIcon, nullptr, nullptr, &extent, dc, &origin, 0, &blend, ULW_ALPHA)) {
+                iconSize = size;
+                iconInk = ink;
+            }
+            SelectObject(dc, oldBitmap);
+        }
+        if (bitmap)
+            DeleteObject(bitmap);
+        if (dc)
+            DeleteDC(dc);
+        positionEditIcon();
+    }
+
     void title() {
         auto name = str(boot, "projectName");
-        auto text = name.empty() ? localize(en, "text0172") : "LogCatch · " + name;
-        SetWindowTextW(hwnd, wide(text).c_str());
+        auto text = wide("LogCatch · " + (name.empty() ? localize(en, "text0172") : name));
+        RECT client{};
+        GetClientRect(hwnd, &client);
+        const auto dpi = GetDpiForWindow(hwnd);
+        NONCLIENTMETRICSW metrics{sizeof(metrics)};
+        SIZE prefix{};
+        if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) {
+            HDC dc = GetDC(hwnd);
+            HFONT font = CreateFontIndirectW(&metrics.lfCaptionFont);
+            if (dc && font) {
+                auto old = SelectObject(dc, font);
+                // 使用标题字体的 em 高度，去掉行内留白。图标缩小时保留原点击范围。
+                TEXTMETRICW tm{};
+                if (GetTextMetricsW(dc, &tm))
+                    captionEm = int(tm.tmHeight - tm.tmInternalLeading);
+                // 给系统按钮、图标及铅笔预留空间，避免截断 UTF-16 代理对。
+                int fit = 0;
+                int limit = std::max(1, int(client.right) - MulDiv(230, dpi, 96));
+                GetTextExtentExPointW(dc, text.c_str(), int(text.size()), limit, &fit, nullptr, &prefix);
+                if (fit > 0 && fit < int(text.size())) {
+                    if (IS_HIGH_SURROGATE(text[fit - 1]))
+                        --fit;
+                    text.resize(fit);
+                    text += L"…";
+                }
+                text += L"  ";
+                GetTextExtentPoint32W(dc, text.c_str(), int(text.size()), &prefix);
+                SelectObject(dc, old);
+            }
+            if (font)
+                DeleteObject(font);
+            if (dc)
+                ReleaseDC(hwnd, dc);
+        }
+        pencilX = GetSystemMetricsForDpi(SM_CXSMICON, dpi) + MulDiv(12, dpi, 96) + prefix.cx;
+        SetWindowTextW(hwnd, text.c_str());
+        if (editIcon && captionEm != iconSize)
+            updateEditIcon(iconDark);
+        else
+            positionEditIcon();
+    }
+
+    bool onPencil(int screenX) const {
+        if (!ready || fullscreen || !view)
+            return false;
+        POINT point{screenX, 0};
+        ScreenToClient(hwnd, &point);
+        return abs(point.x - pencilX) <= MulDiv(13, GetDpiForWindow(hwnd), 96);
     }
 
     void resize() {
@@ -107,6 +253,7 @@ struct Window {
         int r = 14, g = 21, b = 31;
         sscanf_s(bg.c_str(), "#%02x%02x%02x", &r, &g, &b);
         BOOL dark = r * 299 + g * 587 + b * 114 <= 145000;
+        updateEditIcon(dark);
         DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
         ComPtr<ICoreWebView2Controller2> c;
         if (controller && SUCCEEDED(controller.As(&c)))
@@ -129,6 +276,7 @@ struct Window {
             SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         }
+        positionEditIcon();
         resize();
         return fullscreen;
     }
@@ -243,6 +391,7 @@ struct Window {
                     ready = true;
                     KillTimer(hwnd, 4);
                     ShowWindow(hwnd, SW_SHOWNORMAL);
+                    positionEditIcon();
                     controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                     SetTimer(hwnd, 1, 500, nullptr);
                     SetTimer(hwnd, 2, 1200, nullptr);
@@ -412,13 +561,51 @@ struct Window {
             if (app)
                 app->request("", "refresh-project-title", nullptr);
             return 0;
+        case WM_NCMOUSEMOVE:
+        case WM_NCMOUSELEAVE: {
+            bool hover = msg == WM_NCMOUSEMOVE && w == HTCAPTION && onPencil(static_cast<short>(LOWORD(l)));
+            if (hover != iconHovered) {
+                iconHovered = hover;
+                if (hover) {
+                    TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE | TME_NONCLIENT, hwnd, 0};
+                    TrackMouseEvent(&track);
+                }
+                updateEditIcon(iconDark);
+            }
+            break;
+        }
+        case WM_SETCURSOR:
+            if (LOWORD(l) == HTCAPTION && onPencil(static_cast<short>(LOWORD(GetMessagePos())))) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            if (w == HTCAPTION && onPencil(static_cast<short>(LOWORD(l)))) {
+                if (msg == WM_NCLBUTTONDOWN) {
+                    SetForegroundWindow(hwnd);
+                    controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                    post({{"event", "edit-project-name"}, {"value", boot.at("projectName")}});
+                }
+                return 0;
+            }
+            break;
         case WM_GETMINMAXINFO: {
             auto info = reinterpret_cast<MINMAXINFO*>(l);
             auto dpi = GetDpiForWindow(hwnd);
             info->ptMinTrackSize = {MulDiv(1050, dpi, 96), MulDiv(700, dpi, 96)};
             return 0;
         }
+        case WM_SETTINGCHANGE:
+            if (app)
+                title();
+            break;
         case WM_DPICHANGED: {
+            if (app) {
+                title();
+                color();
+            }
             auto r = reinterpret_cast<RECT*>(l);
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
@@ -441,7 +628,18 @@ struct Window {
                     fail(E_FAIL);
             }
             return 0;
+        case WM_ENTERSIZEMOVE:
+            sizing = true;
+            break;
+        case WM_EXITSIZEMOVE:
+            sizing = false;
+            if (app && !IsIconic(hwnd))
+                title();
+            break;
         case WM_SIZE:
+            // 连续拖动时仅在松手后重新测量，最大化及还原时立即刷新。
+            if (app && !sizing && (w == SIZE_MAXIMIZED || w == SIZE_RESTORED))
+                title();
             if (controller) {
                 controller->put_IsVisible(w != SIZE_MINIMIZED);
                 if (w != SIZE_MINIMIZED)
@@ -449,6 +647,7 @@ struct Window {
             }
             return 0;
         case WM_MOVE:
+            positionEditIcon();
             if (controller)
                 controller->NotifyParentWindowPositionChanged();
             break;
@@ -458,6 +657,10 @@ struct Window {
             return 0;
         case WM_CLOSE:
             mark("quit");
+            if (editIcon) {
+                DestroyWindow(editIcon);
+                editIcon = nullptr;
+            }
             ShowWindow(hwnd, SW_HIDE);
             if (controller)
                 controller->Close();
