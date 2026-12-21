@@ -37,9 +37,178 @@
     );
   };
   api.onImportNotice(window.showLogTip);
+  // 状态栏只保留摘要。打开明细时再取索引统计，大目录每次仅绘制 80 行。
+  const summary = el('button', '', 'import-summary');
+  summary.id = 'import-summary';
+  summary.hidden = true;
+  summary.title = t('查看导入明细', 'View import details');
+  summary.setAttribute('aria-haspopup', 'dialog');
+  $('metrics').before(summary);
+  let plan = {},
+    current = 0,
+    ready = false;
+  const num = (n) => n.toLocaleString();
+  const loaded = () => t('已加载 ', 'Loaded ') + num(current);
+  const skipped = () => plan.skipped?.length || 0;
+  const failures = () => plan.failed?.length || 0;
+  function updateSummary() {
+    summary.hidden = !ready && !skipped() && !failures();
+    const label =
+      [
+        ready ? loaded() + t(' 个文件', ' files') : t('导入明细', 'Import details'),
+        skipped() ? t('跳过 ', 'Skipped ') + num(skipped()) : '',
+        failures() ? t('失败 ', 'Failed ') + num(failures()) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') + '  ›';
+    if (summary.textContent !== label) summary.textContent = label;
+  }
+  window.recordImportPlan = (state) => {
+    plan = state;
+    updateSummary();
+  };
+  window.updateImportSummary = (stats) => {
+    const done = stats.fileMode && stats.filesComplete;
+    if (ready && !stats.fileMode && !shellScan) plan = {};
+    if (ready === done && current === (done ? stats.files.length : 0)) return;
+    ready = done;
+    current = done ? stats.files.length : 0;
+    updateSummary();
+  };
+  api.onImportFinished((result) => {
+    plan.failed = result.failed;
+    current = result.count;
+    ready = result.ok;
+    updateSummary();
+    if (ready && plan.requested) {
+      const title = plan.append
+        ? t('追加完成 · 项目', 'Appended · Project ')
+        : t('索引完成 · ', 'Indexed · ');
+      window.showLogTip(
+        title +
+          summary.textContent.slice(0, -3) +
+          t('，点击底部文件数查看', '. Click the file count for details.'),
+      );
+    }
+    plan.requested = 0;
+  });
+  summary.onclick = async () => {
+    summary.disabled = true;
+    try {
+      const { counts, archives } = await api['import-details']();
+      const box = el('dialog', '', 'app-question import-report');
+      box.id = 'import-report';
+      const heading = el('strong', t('导入明细', 'Import details'));
+      const close = el('button', '×');
+      close.setAttribute('aria-label', t('关闭', 'Close'));
+      close.onclick = () => box.close();
+      const header = el('div', '', 'report-head');
+      header.append(heading, close);
+      const tabs = el('div', '', 'report-tabs');
+      const search = el('input');
+      search.type = 'search';
+      search.placeholder = t('搜索文件名或路径', 'Search name or path');
+      const list = el('div', '', 'report-list');
+      const more = el('button');
+      const rows = [Object.keys(counts), plan.skipped || [], plan.failed || []];
+      const labels = [
+        t('项目已加载', 'In project'),
+        t('本次跳过', 'Skipped'),
+        t('本次失败', 'Failed'),
+      ];
+      const display = (path) => {
+        const match = path.match(/^(.*[\\/]archive-[\da-f-]+)[\\/](\d+)[\\/](.*)$/i);
+        const origin = match && archives[match[1]];
+        return origin ? origin.path + ' › ' + (origin.members[match[2]] || match[3]) : path;
+      };
+      let active = failures() ? 2 : skipped() ? 1 : 0,
+        matches,
+        shown;
+      function page() {
+        const until = Math.min(shown + 80, matches.length);
+        const fragment = document.createDocumentFragment();
+        for (; shown < until; shown++) {
+          const path = matches[shown],
+            full = display(path);
+          const item = el('div', '', 'report-row');
+          item.append(
+            el('span', full.split(' › ').pop().split(/[\\/]/).pop()),
+            el('span', active ? labels[active] : num(counts[path]) + t(' 行', ' lines')),
+            el('small', full),
+          );
+          fragment.append(item);
+        }
+        list.append(fragment);
+        more.hidden = shown >= matches.length;
+        more.textContent = t('显示更多', 'Show more') + '  ' + shown + ' / ' + matches.length;
+      }
+      function render() {
+        [...tabs.children].forEach((tab, i) =>
+          tab.setAttribute('aria-pressed', String(active === i)),
+        );
+        const key = search.value.trim().toLowerCase();
+        matches = key
+          ? rows[active].filter((path) => display(path).toLowerCase().includes(key))
+          : rows[active];
+        shown = 0;
+        list.replaceChildren();
+        list.scrollTop = 0;
+        if (!matches.length) list.append(el('p', t('没有符合条件的文件', 'No matching files')));
+        page();
+      }
+      labels.forEach((label, i) => {
+        const tab = el('button', label + ' ' + num(rows[i].length));
+        tab.onclick = () => {
+          active = i;
+          render();
+        };
+        tabs.append(tab);
+      });
+      more.onclick = () => {
+        const next = list.scrollHeight;
+        page();
+        list.scrollTop = next;
+      };
+      search.oninput = render;
+      box.append(header);
+      if (plan.importPlan) {
+        const totals = [t('本次扫描 ', 'Scanned ') + num(plan.found) + t(' 项', ' entries')];
+        if (plan.unpacked) totals.push(t('其中包内文件 ', 'In archives ') + num(plan.unpacked));
+        if (plan.append)
+          totals.push(
+            t(
+              '已加载数包含原有文件，重复路径只计一次',
+              'Project count includes existing files, counting each path once',
+            ),
+          );
+        box.append(el('p', totals.join(' · ')));
+      }
+      box.append(tabs, search, list, more);
+      box.onclose = () => box.remove();
+      document.body.append(box);
+      render();
+      box.showModal();
+      search.focus();
+      ux.play(
+        box,
+        [
+          { opacity: 0, translate: '0 6px' },
+          { opacity: 1, translate: '0 0' },
+        ],
+        { duration: 160 },
+      );
+    } catch (error) {
+      window.showLogTip(error.message);
+    } finally {
+      summary.disabled = false;
+    }
+  };
+
   // 使用现有主题对话框，长路径清单仅在加载完成后展示一次。
   api.onImportFailures((paths) => {
     const failed = [...new Set(paths)];
+    plan.failed = failed;
+    updateSummary();
     window.askLog(
       'import-failures',
       t(
@@ -290,8 +459,8 @@
       '#all-last|#hit-last|.panels',
       '跟随、标注与导出',
       'Follow, annotate and export',
-      '双击日志正文查看格式化 JSON。选中时间戳或字节数，右键换算并标注。跟随最新可自动回到底部。Ctrl+A 选择整个窗口，内容过大时可按时间段导出或拆分文件。',
-      'Double-click to format JSON. Select a timestamp or byte count and right-click to annotate the conversion. Follow latest tracks new lines. Ctrl+A selects the entire view. Export large selections by time or split into files.',
+      '右键点击日志正文查看格式化 JSON。选中时间戳或字节数，右键换算并标注。跟随最新可自动回到底部。Ctrl+A 选择整个窗口，内容过大时可按时间段导出或拆分文件。',
+      'Right-click to format JSON. Select a timestamp or byte count and right-click to annotate the conversion. Follow latest tracks new lines. Ctrl+A selects the entire view. Export large selections by time or split into files.',
     ],
     [
       '#favorites-toggle|#toolbar-more',

@@ -56,8 +56,6 @@
     'hit-last',
     'all-copy',
     'hit-copy',
-    'all-export',
-    'hit-export',
     'all-export-all',
     'hit-export-all',
     'sensitive',

@@ -74,6 +74,7 @@ for (const name of [
   'favorites-share',
   'clear-range',
   'page-limits',
+  'import-details',
   'export-all',
   'discover-tools',
   'locate',
@@ -89,7 +90,6 @@ for (const name of [
   'page',
   'stats',
   'clear',
-  'export',
   'fullscreen',
   'open-files',
 ])
@@ -133,6 +133,7 @@ for (const [method, event] of Object.entries({
   onProjectLoad: 'project-load',
   onQuestion: 'question',
   onImportNotice: 'import-notice',
+  onImportFinished: 'import-finished',
   onImportFailures: 'import-failures',
 }))
   api[method] = (fn) => {

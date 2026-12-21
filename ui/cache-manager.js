@@ -154,6 +154,7 @@
       info.textContent =
         (row.createdAt ? new Date(row.createdAt).toLocaleString() + ' · ' : '') +
         size(row.bytes) +
+        (row.archiveBytes ? (en ? ' · Extracted ' : ' · 解压缓存 ') + size(row.archiveBytes) : '') +
         (row.current ? L('text0067') : row.active ? L('text0068') : L('text0069'));
       heading.append(check, title, info);
       const details = document.createElement('details'),
@@ -273,6 +274,12 @@
           ? ' Other active windows will be skipped.'
           : ' 跳过其他窗口使用中的项目。'
         : '');
+    // 解压日志是项目的读取来源，随项目一起清理，外部原包保留。
+    const extracted = items.reduce((total, row) => total + (row.archiveBytes || 0), 0);
+    if (extracted)
+      $('project-cache-warning').textContent += en
+        ? ' This includes ' + size(extracted) + ' of extracted cache. Original archives are kept.'
+        : ' 其中包含 ' + size(extracted) + ' 解压缓存，原压缩包会保留。';
     $('project-cache-confirm').hidden = false;
     $('project-cache-cancel').focus();
   };

@@ -53,7 +53,7 @@ Json pickOpen(HWND hwnd, const string& name, const Json& input, bool en) {
         opts |= FOS_ALLOWMULTISELECT;
         title = t("text0213");
         label = t("text0214");
-        pattern = L"*.log;*.txt;*.out;*.trace";
+        pattern = L"*.log;*.txt;*.out;*.trace;*.zip;*.7z;*.tar;*.tgz;*.gz;*.rar;*.xz;*.bz2;*.zst";
     } else if (name == "tool-path") {
         require(input == "adb" || input == "hdc", "text0218");
         title = t("text0219") + wide(input.get<string>()) + L".exe";

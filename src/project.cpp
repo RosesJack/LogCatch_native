@@ -2,6 +2,7 @@
 #include "project.h"
 #include "engine.h"
 #include <shellapi.h>
+#include <set>
 
 namespace {
 bool valid(const string& id) {
@@ -43,6 +44,50 @@ uint64_t diskUsage(const fs::path& dir, Json* breakdown = nullptr) {
     FindClose(search);
     return bytes;
 }
+
+// 仅处理由本程序生成的项目子目录，不跟随链接或联接点。
+bool archiveDirectory(const fs::path& path) {
+    auto name = pathText(path.filename());
+    if (!name.starts_with("archive-") || !valid(name.substr(8)))
+        return false;
+    auto attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
+           !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) && fs::is_regular_file(path / "origin.json");
+}
+
+// 在持有项目锁且尚未开始导入时回收异常退出留下的未引用目录。
+void recoverArchives(const fs::path& project, const Json& files) {
+    std::set<fs::path> used;
+    for (const auto& file : files) {
+        if (!file.is_string())
+            return;
+        auto parent = fs::path(wide(file.get_ref<const string&>())).parent_path();
+        if (parent.parent_path().parent_path() == project)
+            used.insert(parent.parent_path());
+    }
+    for (const auto& item : fs::directory_iterator(project)) {
+        if (!used.contains(item.path()) && archiveDirectory(item.path())) {
+            std::error_code ec;
+            fs::remove_all(item.path(), ec);
+        }
+    }
+}
+
+// 仅打开管理页时统计解压文件，避免主窗口定时轮询遍历成员。
+uint64_t archiveUsage(const fs::path& project) {
+    uint64_t total = 0;
+    for (const auto& item : fs::directory_iterator(project)) {
+        if (!archiveDirectory(item.path()))
+            continue;
+        total += diskUsage(item.path());
+        for (const auto& child : fs::directory_iterator(item.path())) {
+            auto attrs = GetFileAttributesW(child.path().c_str());
+            if ((attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+                total += diskUsage(child.path());
+        }
+    }
+    return total;
+}
 } // namespace
 
 fs::path Project::directory(const string& key) const {
@@ -77,6 +122,10 @@ bool Project::claim(const string& key) {
     dir = p;
     id = key;
     meta = std::move(info);
+    try {
+        recoverArchives(dir, meta.at("files"));
+    } catch (const std::exception&) { /* 清理失败不能阻止项目恢复。 */
+    }
     return true;
 }
 
@@ -221,7 +270,13 @@ Json Project::list() const {
             info["current"] = id == key;
             info["active"] = key == id || active(p);
             info["breakdown"] = array;
-            info["bytes"] = diskUsage(p, &info["breakdown"]);
+            uint64_t archiveBytes = 0;
+            try {
+                archiveBytes = archiveUsage(p);
+            } catch (const fs::filesystem_error&) {
+            }
+            info["archiveBytes"] = archiveBytes;
+            info["bytes"] = diskUsage(p, &info["breakdown"]) + archiveBytes;
             info.erase("query");
             result.push_back(std::move(info));
         } catch (...) {
@@ -280,9 +335,18 @@ Json Project::poll(const string& token) {
     throw std::runtime_error("text0236");
 }
 
+// 清理项目时只删除本应用创建并带有来源记录的解压目录，保留外部原包。
+static void clearArchives(const fs::path& dir) {
+    for (const auto& item : fs::directory_iterator(dir)) {
+        if (archiveDirectory(item.path()))
+            fs::remove_all(item.path());
+    }
+}
+
 void Project::erase(const string& key) {
     auto p = directory(key);
     if (key == id) {
+        clearArchives(dir);
         Engine::erase(dir);
         meta["cleared"] = true;
         meta["captureElapsed"] = 0;
@@ -296,6 +360,7 @@ void Project::erase(const string& key) {
     require(handle != INVALID_HANDLE_VALUE, "text0260");
     try {
         require(str(readJson(p / "project.json"), "id") == key, "text0259");
+        clearArchives(p);
         Engine::erase(p);
         require(DeleteFileW((p / "project.json").c_str()), "text0259");
     } catch (...) {

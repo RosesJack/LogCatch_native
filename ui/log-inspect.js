@@ -159,14 +159,6 @@
   function viewJson(...args) {
     inspect(...args).catch((e) => window.showLogTip(e.message));
   }
-  for (const name of ['all', 'hit']) {
-    $(name + '-body').addEventListener('dblclick', (e) => {
-      const line = e.target.closest('.log-text')?.closest('.log-row');
-      if (!line || e.target.closest('.file-source')) return;
-      const row = views[name].data?.rows.find((r) => String(r.id) === line.dataset.id);
-      if (row) viewJson(name, row, '', true);
-    });
-  }
   // 时间戳只接受明确的秒、毫秒、微秒或纳秒。保留毫秒以下的原始位。
   function timestamp(value) {
     const m = value.match(

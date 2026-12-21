@@ -5,6 +5,8 @@ let shellScan = window.logcatch.initialTheme.shellScan ? {} : null;
 function scanLabel() {
   if (!shellScan) return L('fileLoadingHint');
   const { found = 0, checked = 0, checking } = shellScan;
+  if (shellScan.archive)
+    return L('unpackingArchive') + shellScan.archive + ' · ' + shellScan.unpacked;
   return checking
     ? L('checkingFiles') + checked.toLocaleString() + ' / ' + found.toLocaleString()
     : L('scanningFiles') + (found ? ' ' + found.toLocaleString() : '');
@@ -17,8 +19,6 @@ const busyOperations = new Set([
   'refresh',
   'start',
   'discover-tools',
-  'all-export',
-  'hit-export',
   'all-export-all',
   'hit-export-all',
   'favorite-import',
@@ -119,6 +119,7 @@ document.querySelector('header').append(headerActions);
 let sizeGeneration = 0;
 const views = { all: { page: 'last', data: null }, hit: { page: 'last', data: null } };
 api.onProjectLoad((state) => {
+  if (state.importPlan) return window.recordImportPlan?.(state);
   // 扫描取消时只撤销预扫描提示，保留原日志与正在运行的查询。
   if (state.scanEnded) {
     if (shellScan) {
@@ -841,6 +842,7 @@ function renderView(name, data, force = false) {
         event.stopPropagation();
         $('hit-switch-view').click();
       };
+      text.classList.add('empty-hit-actions');
       text.append(before, swap, after);
     }
     // 空窗口复用工具栏操作，采集启动后即使没有新行也能切回等待提示。
@@ -1049,6 +1051,7 @@ async function tick() {
     const stats = await api.stats();
     // 换文件不一定改变条件版本。两者都要核对，旧轮询不能覆盖新任务的准备状态。
     if (requestedGeneration !== ruleGeneration || requestedRevision !== revision) return;
+    window.updateImportSummary?.(stats);
     if (stats.scanning) projectLoading = true;
     else if (!stats.fileMode && stats.running) projectLoading = false;
     pollDelay = stats.indexing ? 100 : 1000;
@@ -1097,8 +1100,6 @@ async function tick() {
       $('storage-text').textContent = L('text0320') + (stats.bytes / 1048576).toFixed(1) + ' MiB';
       $('storage-fill').style.width = '0%';
       $('metrics').textContent =
-        stats.source +
-        ' · ' +
         L('text0321') +
         stats.total.toLocaleString() +
         L('text0322') +
@@ -1232,10 +1233,41 @@ for (const name of ['all', 'hit']) {
     if ($(name + '-follow').checked) $(name + '-body').scrollTop = $(name + '-body').scrollHeight;
     action(tick);
   };
-  $(name + '-export').onclick = () =>
-    action(async () => {
-      if (await api.export(visibleLogs(name))) notice(L('text0327'));
-    });
+  // 只累计用户的快速上滚，忽略定位和轻微滚动。
+  const viewport = $(name + '-body');
+  let start = 0,
+    distance = 0;
+  viewport.addEventListener(
+    'wheel',
+    (event) => {
+      const follow = $(name + '-follow');
+      if (
+        !follow.checked ||
+        !$('live-dot').classList.contains('live') ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.deltaY >= 0 ||
+        viewport.scrollTop <= 0
+      ) {
+        distance = 0;
+        return;
+      }
+      const now = performance.now();
+      if (!distance || now - start > 450) {
+        start = now;
+        distance = 0;
+      }
+      const unit =
+        event.deltaMode === 1 ? logRowHeight() : event.deltaMode === 2 ? viewport.clientHeight : 1;
+      distance -= event.deltaY * unit;
+      if (distance >= 240) {
+        distance = 0;
+        follow.checked = false;
+        follow.onchange();
+      }
+    },
+    { passive: true },
+  );
 }
 let deviceRefresh = null;
 async function refresh(silent = false) {
@@ -1743,7 +1775,14 @@ document.body.append(copyMenu);
 // 来源标签与日志行共用相同的移除确认流程。
 function sourceMenuItems(path) {
   const reveal = document.createElement('button');
-  reveal.textContent = filterEn ? 'Open containing folder' : '打开所在目录';
+  const archived = /[\\/]archive-[\da-f-]+[\\/]\d+[\\/]/i.test(path);
+  reveal.textContent = archived
+    ? filterEn
+      ? 'Open original archive'
+      : '打开原压缩包'
+    : filterEn
+      ? 'Open containing folder'
+      : '打开所在目录';
   reveal.className = 'open-source-folder';
   reveal.setAttribute('role', 'menuitem');
   reveal.onclick = () => {
@@ -1817,7 +1856,7 @@ for (const name of ['all', 'hit']) {
         ? copyLogRange(request)
         : copyText((selectedLogBody() === body && selectionText()) || pageText(name));
     });
-  $(name + '-export').before(button);
+  $(name + '-export-all').before(button);
   body.addEventListener('pointerdown', (event) => {
     focusedLog = name;
     if (event.button === 0) {
@@ -2497,8 +2536,7 @@ $('query-level').onchange = () => {
 };
 
 for (const name of ['all', 'hit']) {
-  const button = document.createElement('button');
-  button.id = name + '-export-all';
+  const button = $(name + '-export-all');
   button.textContent = L('text0389');
   button.onclick = () =>
     action(async () => {
@@ -2534,7 +2572,6 @@ for (const name of ['all', 'hit']) {
         buttons.forEach((b) => (b.disabled = false));
       }
     });
-  $(name + '-export').after(button);
 }
 // 本地时间控件由浏览器转换成 UTC 毫秒，原生导出线程按绝对时间比较。
 function exportSettings() {
@@ -3097,6 +3134,7 @@ window.addEventListener('resize', () => closeRuleMenu());
     window.dispatchEvent(new Event('resize'));
     if (!motion) return;
     panels.classList.add('panel-swap-running');
+    window.dispatchEvent(new Event('panel-swap-start'));
     if (!split) $(layout + '-panel').classList.add('swap-out');
     const next = nodes.map((node) => node.getBoundingClientRect());
     const animations = [];
@@ -3128,6 +3166,8 @@ window.addEventListener('resize', () => closeRuleMenu());
       animations.forEach((animation) => animation.cancel());
       panels.classList.remove('panel-swap-running');
       nodes.forEach((node) => node.classList.remove('swap-out'));
+      // 清除动画变换后重新测量锚点。
+      window.dispatchEvent(new Event('panel-swap-end'));
       endPanelSwap = () => {};
     };
     endPanelSwap = cleanup;

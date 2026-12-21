@@ -41,8 +41,7 @@ void Workbench::select(const string& id, const string& name, Json data) {
             data["replace"] = mode == "replace";
         }
     } else {
-        auto filename = name == "export"            ? L"logcatch-page.log"
-                        : name == "favorites-share" ? L"logcatch-favorites.json"
+        auto filename = name == "favorites-share" ? L"logcatch-favorites.json"
                         : name == "theme-share"     ? L"logcatch-theme.json"
                         : flag(data, "filtered")    ? L"logcatch-matches-all.log"
                                                     : L"logcatch-all.log";
@@ -149,7 +148,7 @@ void Workbench::request(string id, string name, Json data) {
             }
         });
     } else if (name == "open-files" || name == "drop-files" || name == "tool-path" || name == "theme-share" ||
-               name == "favorites-share" || name == "export" || name == "export-all" ||
+               name == "favorites-share" || name == "export-all" ||
                name == "choose-cache" || name == "clear-range") {
         dialogs.post([this, id, name, data = std::move(data)]() mutable {
             if (closing)

@@ -1,5 +1,6 @@
 // 文件夹与拖入文件共用导入流程。目录遍历和原生确认放在对话框队列，采集、限额检查与阅读继续工作。
 #include "app.h"
+#include "archives.h"
 #include "dialogs.h"
 #include <array>
 #include <future>
@@ -25,11 +26,11 @@ struct Search {
 
 // 按文件夹内路径稳定排序。不要进入联接点，以免形成循环或意外越出选中的目录。
 template <class Report>
-void collect(const fs::path& root, Paths& files, size_t& skipped, const std::atomic<bool>& closing,
+void collect(const fs::path& root, Paths& files, Json& skipped, const std::atomic<bool>& closing,
              Report&& report) {
     auto attrs = GetFileAttributesW(root.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) {
-        ++skipped;
+        skipped.push_back(pathText(root));
         return;
     }
     if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
@@ -45,7 +46,7 @@ void collect(const fs::path& root, Paths& files, size_t& skipped, const std::ato
                                        nullptr, FIND_FIRST_EX_LARGE_FETCH)};
         if (search.h == INVALID_HANDLE_VALUE) {
             if (GetLastError() != ERROR_FILE_NOT_FOUND)
-                ++skipped;
+                skipped.push_back(pathText(dir));
             continue;
         }
         do {
@@ -56,14 +57,14 @@ void collect(const fs::path& root, Paths& files, size_t& skipped, const std::ato
             report();
             auto path = dir / entry.cFileName;
             if (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
-                ++skipped;
+                skipped.push_back(pathText(path));
             } else if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                 dirs.push_back(std::move(path));
             else
                 files.insert(path.native());
         } while (FindNextFileW(search.h, &entry));
         if (GetLastError() != ERROR_NO_MORE_FILES)
-            ++skipped;
+            skipped.push_back(pathText(dir));
     }
 }
 
@@ -201,7 +202,9 @@ void Workbench::selectImport(const string& id, Json paths) {
         return;
     }
     Paths found;
-    size_t skipped = 0, unknown = 0;
+    size_t unknown = 0, unpacked = 0, pending = 0;
+    Json skipped = array;
+    string archive;
     // 遍历时总数未知，格式识别时按实际文件数推进。限频以免大量小文件挤占界面线程。
     ULONGLONG nextUpdate = GetTickCount64() + 100;
     size_t checked = 0;
@@ -213,6 +216,8 @@ void Workbench::selectImport(const string& id, Json paths) {
         send("project-load", {{"loading", true},
                               {"shellScan", true},
                               {"found", found.size()},
+                              {"archive", archive},
+                              {"unpacked", unpacked + pending},
                               {"checked", checked},
                               {"checking", checking}});
     };
@@ -227,6 +232,35 @@ void Workbench::selectImport(const string& id, Json paths) {
     // 已同意一并加载时跳过文件样本读取。
     const bool trusted = str(context, "nonLogPolicy") == "include";
     Json selected = array, failed = array;
+    // 外壳、拖入和应用内选择共用递归解包与非日志确认。
+    archives::Batch batch{project.dir, closing,
+                          [&](size_t count) {
+                              pending = count;
+                              report();
+                          },
+                          failed, en};
+    std::vector<wstring> expanded;
+    for (auto it = found.begin(); it != found.end();) {
+        if (!archives::supported(*it)) {
+            ++it;
+            continue;
+        }
+        if (closing)
+            return;
+        try {
+            pending = 0;
+            archive = pathText(fs::path(*it).filename());
+            auto members = batch.extract(*it);
+            unpacked += members.size();
+            expanded.insert(expanded.end(), members.begin(), members.end());
+        } catch (const std::exception& error) {
+            batch.fail("", batch.reason(error.what()));
+        }
+        it = found.erase(it);
+    }
+    pending = 0;
+    archive.clear();
+    found.insert(expanded.begin(), expanded.end());
     std::vector<std::pair<string, Kind>> candidates;
     wstring examples;
     if (!trusted)
@@ -256,12 +290,12 @@ void Workbench::selectImport(const string& id, Json paths) {
         return;
     if (!trusted)
         report(true, true);
-    if (candidates.empty() && selected.empty() && failed.empty())
+    if (candidates.empty() && selected.empty() && failed.empty() && skipped.empty())
         throw std::runtime_error(en ? "No files found. Check the folder and read permissions."
                                     : "没有找到可读取的文件，请检查文件夹是否为空或缺少读取权限。");
-    if (skipped)
-        send("import-notice", en ? "Skipped unreadable files or links: " + std::to_string(skipped)
-                                 : "已跳过 " + std::to_string(skipped) + " 个不可读文件或链接。");
+    if (!skipped.empty())
+        send("import-notice", en ? "Skipped unreadable files or links: " + std::to_string(skipped.size())
+                                 : "已跳过 " + std::to_string(skipped.size()) + " 个不可读文件或链接。");
 
     bool includeOthers = false;
     if (unknown) {
@@ -282,9 +316,39 @@ void Workbench::selectImport(const string& id, Json paths) {
                     : "已按偏好设置跳过 " + n + " 个疑似非日志文件，可在偏好设置中更改。");
         }
     }
+    // 只在跳过时解析归档清单，避免明细暴露无意义的缓存编号。
+    Json names = object, origins = object;
     for (auto& [path, kind] : candidates)
         if (kind == Kind::log || includeOthers)
             selected.push_back(std::move(path));
+        else {
+            auto member = fs::path(wide(path)).parent_path();
+            auto dir = member.parent_path();
+            if (dir.parent_path() == project.dir && dir.filename().wstring().starts_with(L"archive-")) {
+                auto key = pathText(dir);
+                if (!names.contains(key)) {
+                    names[key] = readJson(dir / "members.json");
+                    origins[key] = pathText(archives::original(project.dir, wide(path)));
+                }
+                // 仅删除本批解出的跳过项，不触碰用户直接选中的原文件。
+                if (std::find(batch.roots.begin(), batch.roots.end(), dir) != batch.roots.end()) {
+                    std::error_code ec;
+                    fs::remove(wide(path), ec);
+                    fs::remove(member, ec);
+                }
+                path = origins[key].get<string>() + " › " +
+                       str(names[key], pathText(member.filename()).c_str(), path);
+            }
+            skipped.push_back(std::move(path));
+        }
+    // 记录本次未送入引擎的项目。空导入也可查看原因，保留已有项目。
+    send("project-load", {{"importPlan", true},
+                          {"found", selected.size() + skipped.size() + failed.size()},
+                          {"skipped", std::move(skipped)},
+                          {"unpacked", unpacked},
+                          {"append", action == "append"},
+                          {"requested", selected.size()},
+                          {"failed", failed}});
     if (selected.empty()) {
         send("project-load", {{"scanEnded", true}});
         if (!failed.empty())
@@ -292,6 +356,7 @@ void Workbench::selectImport(const string& id, Json paths) {
         return result(id, nullptr);
     }
 
+    batch.committed = true;
     control.post([this, id, action, failed = std::move(failed), selected = std::move(selected)]() mutable {
         if (closing)
             return;

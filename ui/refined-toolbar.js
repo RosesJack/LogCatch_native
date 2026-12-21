@@ -90,14 +90,12 @@
       );
       copy.classList.add('compact-icon');
     }
-    const exp = dropdown(L('text0285'), '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>', [
-      $(name + '-export'),
-      $(name + '-export-all'),
-    ]);
-    exp.id = name + '-export-menu';
-    $(name + '-panel')
-      .querySelector('footer')
-      .append(exp);
+    // 直接打开导出设置。
+    const exp = $(name + '-export-all');
+    exp.className = 'compact-menu-toggle';
+    exp.title = L('text0285');
+    exp.setAttribute('aria-label', exp.title);
+    exp.innerHTML = icon('<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>');
   }
   const history = document.querySelector('.history-bar');
   const details = document.createElement('details');

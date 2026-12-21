@@ -407,8 +407,6 @@
     body.addEventListener('scroll', () => trackViewport(name), { passive: true });
     new ResizeObserver(() => window.trackLog(name)).observe(body);
     $(name + '-last').title = en ? 'Follow latest' : '跟随最新';
-    $(name + '-export').textContent = en ? 'Export visible rows' : '导出可见行';
-    $(name + '-export-all').textContent = en ? 'Export all rows' : '导出全部日志';
     $(name + '-copy').title = L('text0348');
   }
   document.body.dataset.filenames = localStorage.getItem('file-label-mode') || 'short';

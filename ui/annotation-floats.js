@@ -82,7 +82,7 @@
     function draw() {
       frame = null;
       if (dragging) return;
-      if (scrolling) {
+      if (scrolling || document.querySelector('.panel-swap-running')) {
         layer.hidden = true;
         return;
       }
@@ -507,6 +507,10 @@
     new MutationObserver(schedule).observe(body, { childList: true, subtree: true });
     new ResizeObserver(schedule).observe(body);
     window.addEventListener('resize', schedule);
+    window.addEventListener('panel-swap-start', () => {
+      layer.hidden = true;
+    });
+    window.addEventListener('panel-swap-end', schedule);
     schedule();
   }
 })();

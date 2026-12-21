@@ -82,7 +82,7 @@ $libs = @(
 # 只有补装运行库时才需要签名校验。常规启动不主动加载这两个库。
 $runtimeLink = @('/DELAYLOAD:wintrust.dll', '/DELAYLOAD:crypt32.dll')
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
-$exe = Join-Path $OutputDirectory 'LogCatchNative-1.18.21-win-x64.exe'
+$exe = Join-Path $OutputDirectory 'LogCatchNative-1.18.22-win-x64.exe'
 & link.exe @link @runtimeLink /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA "/OUT:$exe" @objects build\app.res @libs
 if ($LASTEXITCODE) { throw 'Link failed.' }
 Get-Item $exe | Select-Object FullName,Length

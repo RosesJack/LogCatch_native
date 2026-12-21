@@ -70,6 +70,8 @@ Both installers let you choose the destination, create shortcuts and open files 
 
 ## Open logs or start capturing
 
+Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other archives. Format support depends on the Windows archive component. Password prompts are unavailable. Each import allows 8 levels, 50,000 entries and 8 GiB of cumulative output. Extracted files stay in the project cache until cleared. Right-click a log to open the outermost archive.
+
 - **Try the demo.** Open the **More** menu and start the demo to practice filtering and navigating logs without a device.
 - **Open local files.** Choose files, scan a folder recursively or drop files into the window. LogCatch asks about suspected non-log files by default. If logs are open, start a new project or append. Appending stops capture and keeps the collected records. Reset saved choices in Preferences. LogCatch orders files by the timestamp on each file’s first line. The status bar shows the file count. Right-click the log to hide file names or show short or full names. Reopening a project can reuse the disk index and scan appended data.
 - **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable in **More**. Pausing the display keeps capture and its timer running.
@@ -78,7 +80,7 @@ Both installers let you choose the destination, create shortcuts and open files 
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.21-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.22-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 ## Walkthrough: investigate a timeout and retry
@@ -119,7 +121,7 @@ Right-click a log entry and add a note such as “Check the retry delay after HT
 
 ### 4. Export the interval you need
 
-Export from **All logs** for full context or from **Matches** for filtered records. You can copy or export just the visible rows. Press **Ctrl+A** then **Ctrl+C** to copy the entire view. Export selections that exceed the clipboard limit. For a longer interval, open the panel’s export menu and choose **Export all rows**.
+Export from **All logs** for full context or from **Matches** for filtered records. Press **Ctrl+A** then **Ctrl+C** to copy the entire view. Export selections that exceed the clipboard limit. For a longer interval, click the pane’s export button to set a time range and file size.
 
 <img src="docs/media/en-export.png" width="420" alt="Custom time range with a 100 MB split size">
 

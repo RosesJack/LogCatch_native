@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.21-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.22-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -385,6 +385,9 @@ async function checkLogActions() {
   await p.waitForFunction(() => views.all.data?.count === 6 && !views.all.data.indexing);
   const rows = p.locator('#all-body .log-row .log-text');
   await rows.first().dblclick({ position: { x: 90, y: 6 } });
+  assert.equal(await p.locator('#json-viewer[open]').count(), 0);
+  await rows.first().click({ button: 'right', position: { x: 90, y: 6 } });
+  await p.click('#view-json');
   await p.waitForSelector('#json-viewer[open]');
   const content = await p.innerText('#json-viewer pre');
   assert.match(content, /9007199254740993123/);
@@ -422,6 +425,30 @@ async function checkLogActions() {
   }
   const text = await p.evaluate(async () => Object.values(await api.annotations())[0]);
   assert.match(text, /UTC/);
+  // 连续切换打断过渡后，浮层必须与最终窗口重合。
+  await p.evaluate(async () => {
+    await changeDisplay({ ...displayOptions, layout: 'split' });
+    for (let i = 0; i < 3; i++) {
+      $('all-switch-view').click();
+      await new Promise((resolve) => setTimeout(resolve, 70));
+    }
+  });
+  await p.waitForFunction(
+    () => {
+      const layer = document.querySelector('.annotation-floats[data-panel="all"]');
+      const box = $('all-body').getBoundingClientRect();
+      const rect = layer.getBoundingClientRect();
+      return (
+        !document.querySelector('.panel-swap-running') &&
+        layer.childElementCount &&
+        Math.abs(box.left - rect.left) < 1 &&
+        Math.abs(box.top - rect.top) < 1
+      );
+    },
+    null,
+    { timeout: 4000 },
+  );
+  await p.evaluate(async () => changeDisplay({ ...displayOptions, layout: 'all' }));
   assert.match(text, /1024 MB · 1 GB/);
   await p.evaluate(async () => {
     for (const [name, word, description] of [
@@ -845,7 +872,128 @@ async function checkHeaderFind() {
   }
 }
 
+// 压缩包经过正常启动路径导入，检查嵌套来源和原始包关联。
+async function checkArchive() {
+  const pack = (name, ...inputs) => {
+    const result = spawnSync('tar.exe', ['-acf', name, ...inputs], { cwd: root });
+    assert.equal(result.status, 0, result.stderr.toString());
+    return path.join(root, name);
+  };
+  pack('inner.zip', path.basename(files[0]));
+  pack('inner.tar.gz', path.basename(files[1]));
+  fs.writeFileSync(
+    path.join(root, 'stream.log.gz'),
+    require('node:zlib').gzipSync(fs.readFileSync(files[2])),
+  );
+  const file = pack('outer.zip', 'inner.zip', 'inner.tar.gz', 'stream.log.gz');
+  await open([file]);
+  await p.waitForFunction(() => views.all.data?.count === 6, null, { timeout: 7000 });
+  const source = await p.evaluate(() => views.all.data.rows[0].file);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(path.dirname(source), '../origin.json'))).path,
+    file,
+  );
+  assert.equal(
+    await p.evaluate((src) => sourceMenuItems(src)[0].textContent, source),
+    '打开原压缩包',
+  );
+  await p.click('#import-summary', { timeout: 3000 });
+  await p.waitForSelector('#import-report[open]', { timeout: 3000 });
+  assert.equal(await p.locator('.report-row').count(), 3);
+  assert.match(await p.innerText('#import-report p'), /本次扫描 3 项.*包内文件 3/);
+  assert.match(await p.innerText('.report-list'), /outer.zip › inner.zip › 0样本.log/);
+  await p.fill('#import-report input', 'stream.log');
+  assert.equal(await p.locator('.report-row').count(), 1);
+  assert.match(await p.innerText('.report-list'), /2 行/);
+  await p.click('#import-report .report-head button');
+  await p.click('#all-export-all');
+  await p.waitForSelector('#export-settings[open]', { timeout: 3000 });
+  await p.keyboard.press('Escape');
+  await p.evaluate(() => api.clear({ confirmed: true }));
+  assert.ok(fs.existsSync(file) && !fs.existsSync(source));
+  console.log('PASS archive and export');
+}
+
+// 合并验证正常、跳过与失败三类来源。
+async function checkFolderReport() {
+  const folder = path.join(root, 'shell-test');
+  fs.mkdirSync(path.join(folder, 'child'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'child', 'nested.log'), 'log line\n');
+  fs.writeFileSync(path.join(folder, 'readme.md'), 'not a log\n');
+  // 使用扩展路径创建真实的 Windows 保留文件名，常规路径无法打开它。
+  fs.writeFileSync(path.toNamespacedPath(path.join(folder, 'NUL')), 'bad');
+  await open([folder]);
+  // 外部打开等待格式确认时，保留加载提示和已检查文件数。
+  await p.waitForSelector('.app-question [data-value="include"]');
+  assert.ok(!(await p.evaluate(() => views.all.data?.count)));
+  assert.ok(await p.isVisible('#all-body .is-loading'));
+  assert.match(await p.innerText('#search-task-label'), /3 \/ 3/);
+  await p.click('.app-question [data-value="skip"]');
+  await p.waitForSelector('.app-question[data-kind="import-failures"]');
+  assert.ok((await p.innerText('.app-question p')).includes(path.join(folder, 'NUL')));
+  await p.click('.app-question button');
+  await p.waitForFunction(() => views.all.data?.count === 1);
+  await p.click('#import-summary');
+  await p.waitForSelector('#import-report');
+  assert.match(await p.innerText('.report-list'), /NUL/);
+  await p.locator('.report-tabs button').nth(1).click();
+  assert.match(await p.innerText('.report-list'), /readme.md/);
+  await p.locator('.report-tabs button').first().click();
+  assert.match(await p.innerText('.report-list'), /nested.log/);
+}
+// 坏包前后的日志都必须保留。重新打开时只回收未被项目引用的目录。
+async function checkArchiveRecovery() {
+  await open([]);
+  await p.evaluate(() => api.preferences({ nonLogPolicy: 'skip' }));
+  fs.writeFileSync(path.join(root, 'bad.zip'), 'not a zip');
+  fs.writeFileSync(path.join(root, 'skip.bin'), Buffer.alloc(100));
+  const args = [
+    '-acf',
+    'mixed.zip',
+    path.basename(files[0]),
+    'bad.zip',
+    'skip.bin',
+    path.basename(files[1]),
+  ];
+  assert.equal(spawnSync('tar.exe', args, { cwd: root }).status, 0);
+  await close();
+  const zip = path.join(root, 'mixed.zip');
+  await open([zip]);
+  await p.waitForSelector('.app-question[data-kind="import-failures"]');
+  assert.match(await p.innerText('.app-question p'), /mixed.zip › bad.zip.*损坏/);
+  await p.click('.app-question button');
+  await p.waitForFunction(() => views.all.data?.count === 4);
+  const source = await p.evaluate(() => views.all.data.rows[0].file);
+  const cache = path.resolve(source, '../..');
+  assert.ok(!fs.readdirSync(cache, { recursive: true }).some((f) => /skip.bin|bad.zip/.test(f)));
+  assert.ok(
+    await p.evaluate(async () =>
+      (await api['project-caches']()).some((r) => r.current && r.archiveBytes > 0),
+    ),
+  );
+  const orphan = path.join(path.dirname(cache), 'archive-' + require('node:crypto').randomUUID());
+  fs.mkdirSync(orphan);
+  fs.copyFileSync(path.join(cache, 'origin.json'), path.join(orphan, 'origin.json'));
+  await close();
+  await open([]);
+  await p.waitForFunction(() => views.all.data?.count === 4);
+  assert.ok(!fs.existsSync(orphan) && fs.existsSync(source));
+  await p.evaluate(() => api.clear({ confirmed: true }));
+  assert.ok(!fs.existsSync(cache) && fs.existsSync(zip));
+  console.log('PASS partial archive, skip, cache size, recovery, clear');
+}
 async function run() {
+  if (process.argv[3] === 'recover') return checkArchiveRecovery();
+  if (process.argv[3] === 'report') {
+    await open([]);
+    await p.evaluate(() => api.preferences({ nonLogPolicy: 'ask' }));
+    await close();
+    await checkFolderReport();
+    console.log('PASS folder details');
+    return;
+  }
+  if (process.argv[3] === 'archive') return checkArchive();
+  if (process.argv[3] === 'log-actions') return checkLogActions();
   if (process.argv[3] === 'header-find') return checkHeaderFind();
   if (process.argv[3] === 'width') return checkToolbarWidth();
   if (process.argv[3] === 'midnight') {
@@ -917,6 +1065,18 @@ async function run() {
     assert.equal(await p.isVisible('.connection'), false);
     assert.ok(await p.evaluate(async () => (await api.stats()).running));
     await toggle(true);
+    await p.click('#stop');
+    await p.waitForFunction(async () => !(await api.stats()).running);
+    // 模拟 HDC 只有一行，使用持续写入的演示日志验证滚动阈值。
+    await p.evaluate(() => $('demo').click());
+    await p.waitForFunction(() => $('all-body').scrollTop > 0, null, { timeout: 6000 });
+    await p.hover('#all-body');
+    await p.mouse.wheel(0, -55);
+    assert.equal(await p.isChecked('#all-follow'), true);
+    await p.mouse.wheel(0, -360);
+    await p.waitForFunction(() => !$('all-follow').checked, null, { timeout: 3000 });
+    await p.click('#all-last');
+    assert.equal(await p.isChecked('#all-follow'), true);
     await p.click('#stop');
     await p.waitForFunction(async () => !(await api.stats()).running);
     console.log('PASS device toggle during capture');
@@ -998,7 +1158,7 @@ async function run() {
     exportCounter = null;
     notice('Done', false);
   });
-  assert.match(await p.innerText('#metrics'), /350/);
+  assert.match(await p.innerText('#import-summary'), /350/);
   // 使用真实选区，确保按钮获得焦点前已经取到日志文字。
   await p.evaluate(() => {
     const range = document.createRange();
@@ -1177,7 +1337,7 @@ async function run() {
         return r.top + r.height / 2;
       };
       for (const el of head.querySelectorAll(
-        '[id$="-last"],[id$="-copy"],[id$="-export-menu"],[id$="-follow"],.note-sidebar-switch',
+        '[id$="-last"],[id$="-copy"],[id$="-export-all"],[id$="-follow"],.note-sidebar-switch',
       ))
         if (el.offsetWidth && Math.abs(center(el) - center(head)) > 1)
           throw Error('Toolbar alignment ' + el.id);
@@ -1473,12 +1633,13 @@ async function run() {
       await p.hover('#hit-body');
       await p.mouse.wheel(0, -460);
       await p.waitForFunction(() => visibleLogs('hit').at(-1)?.id < views.hit.data.count);
-      assert.equal(await p.isChecked('#hit-follow'), true);
+      assert.equal(await p.isChecked('#hit-follow'), false);
       await p.evaluate(() => {
         $('hit-body').scrollTop = 0;
       });
       await p.waitForFunction(() => visibleLogs('hit')[0]?.id === 1);
-      assert.equal(await p.isChecked('#hit-follow'), true);
+      assert.equal(await p.isChecked('#hit-follow'), false);
+      await p.click('#hit-last');
       await p.evaluate(() => $('pause').click());
       await p.waitForFunction(() => visibleLogs('hit').at(-1)?.id === views.hit.data.count);
     }
@@ -1689,23 +1850,7 @@ async function run() {
   await checkImportUi();
   await close();
   // 外部目录入口与安装版资源管理器回退命令相同，必须递归检测并等待用户同意。
-  const folder = path.join(root, 'shell-test');
-  fs.mkdirSync(path.join(folder, 'child'), { recursive: true });
-  fs.writeFileSync(path.join(folder, 'child', 'nested.log'), 'log line\n');
-  fs.writeFileSync(path.join(folder, 'readme.md'), 'not a log\n');
-  // 使用扩展路径创建真实的 Windows 保留文件名，常规路径无法打开它。
-  fs.writeFileSync(path.toNamespacedPath(path.join(folder, 'NUL')), 'bad');
-  await open([folder]);
-  // 外部打开等待格式确认时，保留加载提示和已检查文件数。
-  await p.waitForSelector('.app-question [data-value="include"]');
-  assert.ok(!(await p.evaluate(() => views.all.data?.count)));
-  assert.ok(await p.isVisible('#all-body .is-loading'));
-  assert.match(await p.innerText('#search-task-label'), /3 \/ 3/);
-  await p.click('.app-question [data-value="skip"]');
-  await p.waitForSelector('.app-question[data-kind="import-failures"]');
-  assert.ok((await p.innerText('.app-question p')).includes(path.join(folder, 'NUL')));
-  await p.click('.app-question button');
-  await p.waitForFunction(() => views.all.data?.count === 1);
+  await checkFolderReport();
   await close();
   await checkMultiSources();
   await close();

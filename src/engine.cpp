@@ -1396,6 +1396,8 @@ struct Engine::Impl {
             indexing = scanning = false;
             error = message;
         }
+        if (!stop && fresh)
+            send("import-finished", {{"count", files.size()}, {"failed", failed}, {"ok", message.empty()}});
         if (!stop && !failed.empty())
             send("import-failures", failed);
         event(rev);
@@ -1510,6 +1512,7 @@ struct Engine::Impl {
                     {"queryProcessed", scanning ? progress : processed},
                     {"queryTotal", scanning ? s.bytes : s.total},
                     {"scanning", scanning},
+                    {"filesComplete", complete},
                     {"total", s.total},
                     {"matched", s.matched},
                     {"bytes", s.bytes},
@@ -2431,6 +2434,19 @@ struct Engine::Impl {
     }
 
     Json call(const string& name, const Json& data) {
+        // 点击导入明细才汇总已有块计数，不重读源文件，也不增加轮询数据量。
+        if (name == "import-details") {
+            Lock lk(guard);
+            Json rows = Json::object();
+            if (state.fileMode && complete) {
+                for (const auto& path : files)
+                    rows[path] = u64{};
+                for (const auto& b : state.blocks)
+                    if (!b.source->live())
+                        rows[b.source->name].get_ref<u64&>() += b.count();
+            }
+            return rows;
+        }
         if (name == "stats")
             return stats();
         if (name == "page")

@@ -7,6 +7,10 @@
     L('tipTimeFilter'),
     L('tipPanelFind'),
     L('tipDeviceToggle'),
+    L('tipArchive'),
+    L('tipArchiveCache'),
+    L('tipImportReport'),
+    L('tipScrollFollow'),
     L('text0472'),
     L('text0473'),
     L('text0474'),
@@ -29,8 +33,8 @@
         'Select multiple annotations to delete. After a search, Select all covers only matching annotations.',
       ],
       [
-        '双击含 JSON 的日志正文，或右键选择格式化查看 JSON。',
-        'Double-click a log with JSON or right-click to open the formatted viewer.',
+        '右键点击日志正文，选择格式化查看 JSON。',
+        'Right-click a log with JSON to open the formatted viewer.',
       ],
       [
         '选中时间戳或字节数后右键，换算结果可直接标注在这一行。',

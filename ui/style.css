@@ -6316,3 +6316,80 @@ body .panel-head .page-find > [id$='-find-count'] {
     min-width: 0;
   }
 }
+
+/* 文字与图标按同行中心对齐。 */
+body .log-body .empty .empty-hit-actions,
+body:has(#start:enabled) .log-body .empty .empty-log-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* 文件数沿用状态栏的小字号与主题强调色，完整路径仅在弹窗内展开。 */
+body .statusbar .import-summary,
+dialog.import-report button {
+  border: 0;
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 3px 6px;
+}
+body .statusbar .import-summary:hover,
+dialog.import-report button:hover,
+dialog.import-report button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ui-accent) 12%, transparent);
+  border-radius: 5px;
+}
+dialog.app-question.import-report {
+  width: min(600px, 92vw);
+}
+.import-report .report-head,
+.import-report .report-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.import-report .report-head {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+dialog.import-report .report-head button {
+  font-size: 20px;
+}
+.import-report input {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 12px 0;
+  padding: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+}
+.report-list {
+  height: min(42vh, 360px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.report-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  border-bottom: 1px solid var(--ui-border);
+  padding: 10px 4px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.report-row span:nth-child(2) {
+  color: var(--ui-accent);
+  font-variant-numeric: tabular-nums;
+}
+.report-row small {
+  grid-column: 1/-1;
+  color: var(--ui-muted);
+  font-size: 0.92em;
+}

@@ -1,5 +1,6 @@
 // 工作台业务入口。在一个窗口内协调项目、采集会话、日志引擎与偏好设置。
 #include "app.h"
+#include "archives.h"
 #include "dialogs.h"
 #include <psapi.h>
 #include <shellapi.h>
@@ -361,6 +362,12 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         const auto path = str(input, "path");
         const auto& sources = project.meta.at("files");
         require(std::find(sources.begin(), sources.end(), path) != sources.end(), "text0143");
+        auto original = archives::original(project.dir, wide(path));
+        if (!original.empty()) {
+            require(fs::is_regular_file(original) && INT_PTR(ShellExecuteW(hwnd, L"open", original.c_str(),
+                    nullptr, nullptr, SW_SHOWNORMAL)) > 32, english ? "Cannot open archive." : "无法打开原压缩包。");
+            return true;
+        }
         auto folder = fs::path(wide(path)).parent_path();
         require(fs::is_directory(folder) && INT_PTR(ShellExecuteW(hwnd, L"open", folder.c_str(), nullptr,
                                                                   nullptr, SW_SHOWNORMAL)) > 32,
@@ -419,28 +426,32 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     require(engine != nullptr, lastError);
     if (name == "open-files")
         return openFiles(files, flag(input, "append"));
-    if (name == "tool-path" || name == "favorites-share" || name == "theme-share" || name == "export") {
+    if (name == "tool-path" || name == "favorites-share" || name == "theme-share") {
         fs::path file = wide(files[0].get<string>());
-        if (name == "export" || str(input, "type") == "export")
+        if (str(input, "type") == "export")
             checkTarget(file);
-        if (name == "export") {
-            require(input.is_array() && input.size() <= 20000, "text0241");
-            string content;
-            for (size_t i = 0; i < input.size(); i++) {
-                if (i)
-                    content += "\r\n";
-                content += input[i].at("text").get_ref<const string&>();
-            }
-            writeText(file, content);
-            return true;
-        }
         return settings.handle(name, input, file);
+    }
+    if (name == "import-details") {
+        auto counts = engine->call(name);
+        Json manifests = object;
+        // 每个压缩包只读取一次成员清单，兼容没有清单的旧缓存。
+        for (auto it = counts.begin(); it != counts.end(); ++it) {
+            auto dir = fs::path(wide(it.key())).parent_path().parent_path();
+            if (dir.parent_path() != project.dir || !dir.filename().wstring().starts_with(L"archive-"))
+                continue;
+            auto key = pathText(dir);
+            if (!manifests.contains(key))
+                manifests[key] = {{"path", str(readJson(dir / "origin.json"), "path")},
+                                  {"members", readJson(dir / "members.json")}};
+        }
+        return {{"counts", std::move(counts)}, {"archives", std::move(manifests)}};
     }
     if (name == "stats") {
         Json stats = engine->call(name);
         auto state = devices.stats();
         if (flag(stats, "fileMode")) {
-            state["source"] = localize(english, "text0168") + std::to_string(project.meta["files"].size()) +
+            state["source"] = localize(english, "text0168") + std::to_string(stats.at("files").size()) +
                               localize(english, "text0169");
             state["error"] = "";
         }
