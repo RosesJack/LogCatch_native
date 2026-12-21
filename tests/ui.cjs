@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.22-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.23-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -982,7 +982,50 @@ async function checkArchiveRecovery() {
   assert.ok(!fs.existsSync(cache) && fs.existsSync(zip));
   console.log('PASS partial archive, skip, cache size, recovery, clear');
 }
+// 同名普通 gzip、不同目录的日志和后出现的字典不能互相干扰。
+async function checkLocalHiLog(mode) {
+  fs.mkdirSync(profile, { recursive: true });
+  const tool = path.join(root, 'hilogtool.exe');
+  fs.copyFileSync(path.resolve(__dirname, '../build/release/devices-test.exe'), tool);
+  fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ hilogTool: tool }));
+  const dir = path.join(root, 'mixed');
+  fs.mkdirSync(dir);
+  const gzip = require('node:zlib').gzipSync;
+  const encoded = 'hilog.001.20260101-120000.gz',
+    dict = 'hilog_dict.20260101.zip';
+  fs.writeFileSync(path.join(dir, encoded), gzip(Buffer.from([1, 0, 3, 4, 0, 6])));
+  fs.writeFileSync(path.join(dir, 'hilog.002.20260101-120000.gz'), gzip('plain text\n'));
+  fs.writeFileSync(path.join(dir, 'ordinary.log'), 'ordinary\n');
+  function pack(file, ...entries) {
+    assert.equal(spawnSync('tar.exe', ['-acf', file, ...entries], { cwd: dir }).status, 0);
+  }
+  pack(dict, 'ordinary.log');
+  pack('normal.zip', 'ordinary.log');
+  const entries = [encoded, 'ordinary.log', 'normal.zip', 'hilog.002.20260101-120000.gz', dict];
+  let args = entries.map((n) => path.join(dir, n));
+  if (mode === 'local-folder') args = [dir];
+  if (mode === 'local-zip') {
+    fs.mkdirSync(path.join(dir, 'other'));
+    fs.writeFileSync(path.join(dir, 'other', encoded), gzip('unrelated\n'));
+    const file = path.join(root, 'outer.zip');
+    pack('inner.zip', ...entries, 'other');
+    pack(file, 'inner.zip');
+    args = [file];
+  }
+  await open(args);
+  await p.waitForFunction(
+    () => views.all.data?.rows.some((r) => r.text.includes('decoded')),
+    null,
+    { timeout: 5000 },
+  );
+  const rows = await p.evaluate(() => views.all.data.rows.map((r) => r.text));
+  assert.equal(rows.filter((s) => s.includes('ordinary')).length, 2);
+  assert.ok(rows.includes('plain text'));
+  if (mode === 'local-zip') assert.ok(rows.includes('unrelated'));
+  console.log('PASS', mode);
+}
 async function run() {
+  if (process.argv[3]?.startsWith('local-')) return checkLocalHiLog(process.argv[3]);
   if (process.argv[3] === 'recover') return checkArchiveRecovery();
   if (process.argv[3] === 'report') {
     await open([]);
@@ -1035,6 +1078,44 @@ async function run() {
     fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify(config));
   }
   // 普通窗口和模拟 HDC 采集中均可收起设备区，不应中断管道或改变所选设备。
+  if (process.argv[3] === 'phone-export') {
+    await open([]);
+    await p.evaluate(() => refresh(true));
+    await p.evaluate(async (root) => {
+      await api.preferences({
+        exportDir: root,
+        adbLogs: '/data/log/test-android',
+        hdcLogs: '/data/log/test-next',
+      });
+      $('preferences-open').click();
+    }, root);
+    await p.waitForSelector('#preferences-dialog[open]');
+    assert.equal(await p.inputValue('#pref-exportDir'), root);
+    await p.click('#preferences-save');
+    for (const kind of ['adb', 'hdc']) {
+      await p.evaluate((kind) => {
+        $('devices').value = String(devices.findIndex((d) => d.kind === kind));
+        $('all-export-all').click();
+      }, kind);
+      await p.selectOption('#export-settings [name=origin]', 'phone');
+      assert.equal(
+        await p.inputValue('#export-settings [name=custom]'),
+        kind === 'adb' ? '/data/log/test-android' : '/data/log/test-next',
+      );
+      const dirs = await p.innerText('#export-settings [name=remote]');
+      assert.ok(dirs.includes(kind === 'adb' ? '/data/log/android_logs' : '/data/log/hilog'));
+      assert.equal(dirs.includes('/data/misc/logd'), kind === 'adb');
+      await p.selectOption('#export-settings [name=period]', 'range');
+      assert.ok(await p.isVisible('#export-settings [name=start]'));
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('#export-settings', { state: 'detached' });
+    }
+    await p.evaluate(() => $('hit-export-all').click());
+    await p.waitForSelector('#export-settings[open]');
+    assert.equal(await p.locator('#export-settings [name=origin]').count(), 0);
+    console.log('PASS device export options');
+    return;
+  }
   if (process.argv[3] === 'device-toggle') {
     assert.ok(useTool);
     await open([]);
@@ -1075,6 +1156,25 @@ async function run() {
     assert.equal(await p.isChecked('#all-follow'), true);
     await p.mouse.wheel(0, -360);
     await p.waitForFunction(() => !$('all-follow').checked, null, { timeout: 3000 });
+    // 长按从未跟随状态启用固定，不能让松手 click 把它重新关掉。
+    await p.click('#all-last', { delay: 680 });
+    assert.equal(await p.getAttribute('#all-last', 'aria-pressed'), 'true');
+    assert.equal(await p.getAttribute('#hit-last', 'aria-pressed'), 'false');
+    await p.hover('#all-body');
+    await p.mouse.wheel(0, -560);
+    await p.waitForFunction(() => visibleLogs('all').at(-1)?.id === views.all.data.count, null, {
+      timeout: 4000,
+    });
+    assert.equal(await p.isChecked('#all-follow'), true);
+    await p.click('#all-last');
+    assert.equal(await p.getAttribute('#all-last', 'aria-pressed'), 'false');
+    assert.equal(await p.isChecked('#all-follow'), true);
+    await p.click('#all-follow', { delay: 680 });
+    assert.equal(await p.getAttribute('#all-last', 'aria-pressed'), 'true');
+    assert.equal(await p.isChecked('#all-follow'), true);
+    await p.click('#all-follow');
+    assert.equal(await p.isChecked('#all-follow'), false);
+    assert.equal(await p.getAttribute('#all-last', 'aria-pressed'), 'false');
     await p.click('#all-last');
     assert.equal(await p.isChecked('#all-follow'), true);
     await p.click('#stop');

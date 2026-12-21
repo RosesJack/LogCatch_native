@@ -233,7 +233,81 @@
       }
     }).observe(head);
     $(name + '-last').innerHTML = icon('<path d="m5 6 6 6-6 6m8-12 6 6-6 6"/>');
-    $(name + '-last').setAttribute('aria-label', L('text0292'));
+    // 固定仅对当前窗口有效。复用原按钮的占位，切换图标时查找框不会移动。
+
+    const followBox = $(name + '-follow');
+    const caption = followBox.closest('label');
+    const arrows = latest.innerHTML;
+    const pin = icon('<path d="m14 3 7 7-3 1-4 5 1 3-10-10 3 1 5-4zM10 14l-7 7"/>');
+    const view = views[name];
+    view.setPinned = (value) => {
+      view.pinned = value;
+      latest.innerHTML = value ? pin : arrows;
+      latest.classList.toggle('follow-pinned', value);
+      caption.classList.toggle('follow-pinned', value);
+      latest.setAttribute('aria-pressed', String(value));
+      latest.title = L(value ? 'followPinned' : 'followHold');
+      latest.setAttribute('aria-label', latest.title);
+      caption.title = L(value ? 'followPinnedLabel' : 'followHold');
+    };
+    view.setPinned(false);
+    // 长按成功后拦截同一次松手产生的 click，避免 label 再次翻转复选框。
+    for (const target of [latest, caption]) {
+      let timer,
+        held = false,
+        pointer = null;
+      function cancel() {
+        clearTimeout(timer);
+        pointer = null;
+        target.classList.remove('follow-holding');
+      }
+      target.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        cancel();
+        held = false;
+        pointer = event.pointerId;
+        target.classList.add('follow-holding');
+        timer = setTimeout(() => {
+          held = true;
+          cancel();
+          view.setPinned(!view.pinned);
+          followBox.checked = true;
+          followBox.dispatchEvent(new Event('change', { bubbles: true }));
+
+          ux.play(
+            latest.querySelector('svg'),
+            [
+              { opacity: 0.35, translate: '0 -3px' },
+              { opacity: 1, translate: '0 0' },
+            ],
+            { duration: 160, easing: 'ease-out' },
+          );
+          window.showLogTip(L(view.pinned ? 'followPinOn' : 'followPinOff'));
+        }, 550);
+      });
+      for (const type of ['pointerleave', 'pointercancel', 'pointerup'])
+        target.addEventListener(type, (event) => {
+          if (pointer === event.pointerId) cancel();
+        });
+      window.addEventListener('blur', cancel);
+      target.addEventListener('contextmenu', (event) => {
+        if (held || pointer !== null) event.preventDefault();
+      });
+      target.addEventListener(
+        'click',
+        (event) => {
+          if (held && event.detail) {
+            held = false;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          } else if (target === latest && view.pinned) {
+            view.setPinned(false);
+            window.showLogTip(L('followPinOff'));
+          }
+        },
+        true,
+      );
+    }
   }
   document.querySelector('.top-controls').after($('rules'));
   $('rules').classList.add('rule-strip');

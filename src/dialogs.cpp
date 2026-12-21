@@ -43,9 +43,12 @@ Json pickOpen(HWND hwnd, const string& name, const Json& input, bool en) {
         opts = FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
                FOS_NOCHANGEDIR;
         title = en ? L"Open log folders (including subfolders)" : L"打开日志文件夹（包含子文件夹）";
+    } else if (name == "choose-cache" && str(input, "target") == "hilogTool") {
+        title = L"HarmonyOS SDK · hilogtool.exe";
+        label = pattern = L"hilogtool.exe";
     } else if (name == "export-all" || name == "choose-cache") {
         opts = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
-        if (name == "choose-cache")
+        if (name == "choose-cache" && str(input, "target") != "exportDir")
             title = en ? L"Choose project cache folder" : L"选择项目缓存目录";
         else
             title = en ? L"Choose export folder" : L"选择日志导出目录";
@@ -67,6 +70,13 @@ Json pickOpen(HWND hwnd, const string& name, const Json& input, bool en) {
     dialog->SetTitle(title.c_str());
     if (!(opts & FOS_PICKFOLDERS))
         dialog->SetFileTypes(2, filters);
+    // 导出位置仅作为文件夹选择器的起点，仍允许本次临时更换。
+    if (name == "export-all" && !str(input, "exportDir").empty()) {
+        ComPtr<IShellItem> folder;
+        if (SUCCEEDED(SHCreateItemFromParsingName(wide(str(input, "exportDir")).c_str(), nullptr,
+                                                  IID_PPV_ARGS(&folder))))
+            dialog->SetFolder(folder.Get());
+    }
     dialog->SetOptions(opts);
     if (FAILED(dialog->Show(hwnd)))
         return array;

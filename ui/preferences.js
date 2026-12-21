@@ -68,6 +68,41 @@
   searchHint.textContent = L('searchModeHint');
   manual.querySelector('select').setAttribute('aria-describedby', searchHint.id);
   panel.querySelector('form>div').before(manual, searchHint, cache, hint);
+  // 两种设备目录独立保存，避免 ADB 与 HDC 使用相同的落盘路径。
+  const paths = [
+    ['exportDir', en ? 'Export folder' : '电脑导出目录', en ? 'Ask each time' : '留空使用上次位置'],
+    ['adbLogs', 'Android · ADB', '/data/log/android_logs'],
+    ['hdcLogs', 'HarmonyOS NEXT · HDC', '/data/log/hilog'],
+    ['hilogTool', 'hilogtool.exe', en ? 'Find in SDK or PATH' : '自动查找 SDK 或 PATH'],
+  ];
+  for (const [key, title, placeholder] of paths) {
+    const row = document.createElement('label');
+    row.textContent = title;
+    row.className = 'export-path-pref';
+    const input = document.createElement('input');
+    input.id = 'pref-' + key;
+    input.type = 'text';
+    input.placeholder = placeholder;
+    row.append(input);
+    if (key === 'exportDir' || key === 'hilogTool') {
+      const choose = browse.cloneNode(true);
+      choose.onclick = async () => {
+        try {
+          const result = await api['choose-cache']({ target: key });
+          if (result) input.value = result;
+        } catch (error) {
+          $('preferences-status').textContent = error.message;
+        }
+      };
+      row.append(choose);
+    }
+    panel.querySelector('form>div').before(row);
+  }
+  const pathHint = document.createElement('small');
+  pathHint.textContent = en
+    ? 'Device folders are detected automatically when blank. NEXT encoded logs require the SDK hilogtool and device dictionary.'
+    : '手机目录留空时自动探测。NEXT 编码日志需要 SDK 的 hilogtool 和设备数据字典。';
+  panel.querySelector('form>div').before(pathHint);
   // 下次打开对话框时重新读取，文件导入弹窗也可以更改这两个选项。
   function policy(id, title, choices) {
     const row = document.createElement('label');
@@ -97,6 +132,7 @@
     $('toolbar-more').click();
     const limits = await api['capture-limits']();
     const prefs = await api.preferences();
+    for (const [key] of paths) $('pref-' + key).value = prefs.exportPaths[key];
     nonLog.value = prefs.nonLogPolicy || 'include';
     existing.value = prefs.importPolicy || 'ask';
     $('capture-hours').value = limits.hours;
@@ -118,6 +154,7 @@
       const language = $('preferences-language').value;
       window.manualSearch = $('manual-search').value === 'manual';
       await api.preferences({
+        ...Object.fromEntries(paths.map(([key]) => [key, $('pref-' + key).value.trim()])),
         language,
         manualSearch: window.manualSearch,
         nonLogPolicy: nonLog.value,

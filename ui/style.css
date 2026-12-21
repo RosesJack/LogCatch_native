@@ -6393,3 +6393,61 @@ dialog.import-report .report-head button {
   color: var(--ui-muted);
   font-size: 0.92em;
 }
+
+/* 手机导出说明与原有导出表单使用同一主题。 */
+#export-settings .phone-hint {
+  max-width: 370px;
+  line-height: 1.6;
+  color: var(--ui-muted);
+}
+
+/* 长按进度只占控件底部两像素，不改变按钮尺寸和焦点字号。 */
+body[data-theme] .panel-head .follow-pinned,
+body[data-theme] .panel-head label.follow-pinned:has([id$='-follow']),
+body[data-theme] .panel-head .follow-pinned svg {
+  color: var(--ui-accent) !important;
+}
+body[data-theme] .panel-head button.follow-pinned {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ui-accent) 13%, transparent) !important;
+}
+.panel-head .follow-holding {
+  position: relative;
+}
+.panel-head .follow-holding::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 8%;
+  right: 8%;
+  height: 2px;
+  background: var(--ui-accent);
+  border-radius: 2px;
+  pointer-events: none;
+  transform-origin: left;
+  animation: follow-hold 410ms 140ms linear both;
+}
+@keyframes follow-hold {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-head .follow-holding::after {
+    display: none;
+  }
+}
+
+/* 导出路径遵循偏好设置的两列布局，浏览按钮单独占位。 */
+#preferences-dialog label.export-path-pref {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+}
+#preferences-dialog .export-path-pref input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}

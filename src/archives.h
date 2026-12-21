@@ -2,11 +2,13 @@
 #pragma once
 #include "common.h"
 #include <functional>
+#include <set>
 
 namespace archives {
 inline bool supported(const fs::path& path) {
     auto ext = path.extension().wstring();
-    for (auto suffix : {L".zip", L".7z", L".rar", L".tar", L".gz", L".tgz", L".xz", L".bz2", L".zst"})
+    for (auto suffix :
+         {L".zip", L".7z", L".rar", L".tar", L".gz", L".tgz", L".xz", L".bz2", L".zst", L".zstd"})
         if (!_wcsicmp(ext.c_str(), suffix))
             return true;
     return false;
@@ -45,6 +47,7 @@ struct ReaderApi {
     }
 
     Op formats = symbol<Op>("archive_read_support_format_all");
+    Op tar = symbol<Op>("archive_read_support_format_tar");
     Op raw = symbol<Op>("archive_read_support_format_raw");
     int (*format)(Handle) = symbol<decltype(format)>("archive_format");
     Op count = symbol<Op>("archive_filter_count");
@@ -57,6 +60,79 @@ struct ReaderApi {
     int (*type)(Handle) = symbol<decltype(type)>("archive_entry_filetype");
     intptr_t (*read)(Handle, void*, size_t) = symbol<decltype(read)>("archive_read_data");
 };
+
+// 同一物理目录或同一归档层内的原始目录才允许配对。只接受 SDK 轮转命名。
+inline bool dictionaryName(const fs::path& file) {
+    auto name = file.filename().wstring();
+    if (!name.starts_with(L"hilog_dict.") || !name.ends_with(L".zip"))
+        return false;
+    auto stamp = name.substr(11, name.size() - 15);
+    if (stamp.size() != 8 && !(stamp.size() == 15 && stamp[8] == L'-'))
+        return false;
+    for (size_t i = 0; i < stamp.size(); ++i)
+        if (i != 8 && (stamp[i] < L'0' || stamp[i] > L'9'))
+            return false;
+    return true;
+}
+
+inline bool logName(const fs::path& file) {
+    auto name = file.filename().wstring();
+    if (!name.ends_with(L".gz") || name.starts_with(L"kmsg"))
+        return false;
+    name.resize(name.size() - 3);
+    auto dot = name.rfind(L'.');
+    if (dot == wstring::npos)
+        return false;
+    auto tail = name.substr(dot + 1);
+    if (tail.size() == 15 && tail[8] == L'-') {
+        for (size_t i = 0; i < tail.size(); ++i)
+            if (i != 8 && (tail[i] < L'0' || tail[i] > L'9'))
+                return false;
+        name.resize(dot);
+        dot = name.rfind(L'.');
+    } else if (!name.starts_with(L"hilog."))
+        return false;
+    return dot != wstring::npos && dot > 0 && name.size() == dot + 4 &&
+           name.find_first_not_of(L"0123456789", dot + 1) == wstring::npos;
+}
+
+inline bool dictionary(const fs::path& path) {
+    if (!dictionaryName(path))
+        return false;
+    char magic[4]{};
+    std::ifstream(path, std::ios::binary).read(magic, 4);
+    return std::string_view(magic, 4) == "PK\x03\x04";
+}
+
+// 只探测少量解压内容。普通明文 gzip 和 tar.gz 仍由通用解压器处理。
+inline bool binaryLog(const fs::path& path) {
+    static ReaderApi api;
+    std::unique_ptr<void, ReaderApi::Op> ar(api.create(), api.release);
+    if (!ar)
+        return false;
+    api.filters(ar.get());
+    api.tar(ar.get());
+    api.raw(ar.get());
+    void* entry = nullptr;
+    if (api.open(ar.get(), path.c_str(), 65536) != 0 || api.next(ar.get(), &entry) != 0 ||
+        api.format(ar.get()) != 0x90000 || api.count(ar.get()) <= 1)
+        return false;
+    char data[4096];
+    auto n = api.read(ar.get(), data, sizeof(data));
+    if (n <= 0)
+        return false;
+    if (n >= 2 && ((unsigned char)data[0] == 255 || (unsigned char)data[0] == 254))
+        return false;
+    size_t controls = 0;
+    for (intptr_t i = 0; i < n; ++i) {
+        unsigned char c = data[i];
+        if (!c)
+            return true;
+        if (c < 32 && c != 9 && c != 10 && c != 13 && c != 27)
+            ++controls;
+    }
+    return controls > size_t(n) / 32;
+}
 
 // 同一次导入共享预算，包括中间嵌套包。分块写盘，避免把整个文件读进内存。
 struct Batch {
@@ -99,6 +175,45 @@ struct Batch {
             }
     }
 
+    std::function<void(const fs::path&, const fs::path&, const fs::path&)> parse;
+
+    // SDK 每次只接收一个已配对的文件。只将验证过的明文移入项目，失败不回退到二进制导入。
+    void decode(const fs::path& file, const fs::path& dict, const fs::path& root, const string& display,
+                std::vector<wstring>& output) {
+        auto tmp = root / uuid();
+        try {
+            require(fs::create_directory(tmp), "Cannot create output folder");
+            parse(file, dict, tmp);
+            bool any = false;
+            for (const auto& item : fs::recursive_directory_iterator(tmp)) {
+                if (item.is_symlink() || !item.is_regular_file() || supported(item.path()))
+                    continue;
+                char sample[4096];
+                std::ifstream in(item.path(), std::ios::binary);
+                in.read(sample, sizeof(sample));
+                if (!in.gcount() || std::memchr(sample, 0, in.gcount()))
+                    continue;
+                in.close();
+                auto size = item.file_size();
+                require(size <= remaining && ++entries <= 50000, "HiLog output limit");
+                auto key = std::to_string(entries);
+                auto target = root / key / (file.stem().wstring() + L".log");
+                fs::create_directory(target.parent_path());
+                fs::rename(item.path(), target);
+                remaining -= size;
+                members[key] = display;
+                output.push_back(target.native());
+                any = true;
+            }
+            require(any, english ? "No decoded text. Check SDK and dictionary."
+                                 : "未解析出明文，请核对 SDK 和字典。");
+        } catch (const std::exception& e) {
+            fail(display, "HiLog · " + string(e.what()));
+        }
+        std::error_code ec;
+        fs::remove_all(tmp, ec);
+    }
+
     void unpack(const fs::path& file, const fs::path& root, unsigned depth, std::vector<wstring>& output,
                 const string& prefix = {}) {
         static ReaderApi api;
@@ -107,8 +222,17 @@ struct Batch {
         auto ar = reader.get();
         require(ar != nullptr, "Archive unavailable");
         api.filters(ar);
-        api.formats(ar);
+
         auto ext = file.extension().wstring();
+        const bool stream = !_wcsicmp(ext.c_str(), L".gz") || !_wcsicmp(ext.c_str(), L".xz") ||
+                            !_wcsicmp(ext.c_str(), L".bz2") || !_wcsicmp(ext.c_str(), L".zst") ||
+                            !_wcsicmp(ext.c_str(), L".zstd");
+        // 通用格式探测会将单词行误认成 mtree。压缩流只识别 TAR 和原始数据。
+        if (stream) {
+            api.tar(ar);
+            api.raw(ar);
+        } else
+            api.formats(ar);
         // 未标记 UTF-8 的旧 ZIP 通常按本机代码页保存文件名，显式 UTF-8 标记仍优先。
         if (!_wcsicmp(ext.c_str(), L".zip") && GetACP() != CP_UTF8) {
             using Option = int (*)(void*, const char*, const char*, const char*);
@@ -117,11 +241,14 @@ struct Batch {
             if (option)
                 reinterpret_cast<Option>(option)(ar, "zip", "hdrcharset", charset.c_str());
         }
-        const bool stream = !_wcsicmp(ext.c_str(), L".gz") || !_wcsicmp(ext.c_str(), L".xz") ||
-                            !_wcsicmp(ext.c_str(), L".bz2") || !_wcsicmp(ext.c_str(), L".zst");
-        if (stream)
-            api.raw(ar);
         require(api.open(ar, file.c_str(), 65536) == 0, "Cannot open archive");
+
+        struct Candidate {
+            fs::path file, original;
+            string display;
+        };
+
+        std::vector<Candidate> pending;
         void* entry = nullptr;
         auto buffer = std::make_unique<char[]>(131072);
         for (;;) {
@@ -134,7 +261,7 @@ struct Batch {
             if (status != 0 || ++entries > 50000) {
                 fail(prefix.empty() ? "" : prefix.substr(0, prefix.rfind(" › ")),
                      reason(status ? "Invalid archive" : "limit"));
-                return;
+                break;
             }
             if (api.type(entry) != 0100000)
                 continue;
@@ -177,7 +304,9 @@ struct Batch {
                 }
                 writer.reset();
                 consumed = true;
-                if (supported(target)) {
+                if (parse && (logName(target) || dictionaryName(target))) {
+                    pending.push_back({target, fs::path(raw), display});
+                } else if (supported(target)) {
                     unpack(target, root, depth + 1, output, display + " › ");
                     std::error_code ec;
                     fs::remove(target, ec);
@@ -202,13 +331,50 @@ struct Batch {
                 if (!consumed && api.skip(ar) < 0) {
                     fail(prefix.empty() ? "" : prefix.substr(0, prefix.rfind(" › ")),
                          english ? "Cannot continue reading remaining entries" : "无法继续读取剩余条目");
-                    return;
+                    break;
                 }
             }
         }
+        // 归档条目无顺序保证。先收齐候选，再按本层的原始父目录配对，禁止跨包匹配。
+        std::map<fs::path, fs::path> dictionaries;
+        std::set<fs::path> paired;
+        for (const auto& item : pending) {
+            auto parent = item.original.parent_path();
+            if (dictionary(item.file) && item.file.filename() > dictionaries[parent].filename())
+                dictionaries[parent] = item.file;
+        }
+        for (const auto& item : pending) {
+            auto it = dictionaries.find(item.original.parent_path());
+            if (it != dictionaries.end() && logName(item.file) && binaryLog(item.file))
+                paired.insert(item.file);
+        }
+        std::set<fs::path> used;
+        for (const auto& item : pending) {
+            if (closing)
+                return;
+            if (paired.contains(item.file)) {
+                auto dict = dictionaries.at(item.original.parent_path());
+                used.insert(dict);
+                decode(item.file, dict, root, item.display, output);
+            }
+        }
+        for (const auto& item : pending) {
+            if (closing)
+                return;
+            if (!paired.contains(item.file) && !used.contains(item.file)) {
+                try {
+                    unpack(item.file, root, depth + 1, output, item.display + " › ");
+                } catch (const std::exception& ex) {
+                    fail(item.display, reason(ex.what()));
+                }
+            }
+            std::error_code ec;
+            fs::remove(item.file, ec);
+            fs::remove(item.file.parent_path(), ec);
+        }
     }
 
-    std::vector<wstring> extract(const fs::path& file) {
+    std::vector<wstring> extract(const fs::path& file, const fs::path& dict = {}) {
         source = pathText(file);
         auto root = project / ("archive-" + uuid());
         require(fs::create_directory(root), "Cannot create archive cache");
@@ -217,7 +383,10 @@ struct Batch {
             writeJson(root / "origin.json", {{"path", pathText(fs::absolute(file))}});
             std::vector<wstring> output;
             members.clear();
-            unpack(file, root, 1, output);
+            if (dict.empty())
+                unpack(file, root, 1, output);
+            else
+                decode(file, dict, root, "", output);
             if (output.empty()) {
                 fs::remove_all(root);
                 return output;

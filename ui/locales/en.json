@@ -1,4 +1,12 @@
 {
+  "tipLocalHiLog": "Select the matching hilog_dict archive alongside encoded NEXT logs. Set hilogtool.exe in Preferences.",
+  "followHold": "Follow latest · Hold to pin",
+  "followPinned": "Pinned · Click to unpin",
+  "followPinnedLabel": "Pinned · Hold to unpin or click to stop following",
+  "followPinOn": "Pinned. Scrolling up keeps following enabled.",
+  "followPinOff": "Unpinned. Still following latest.",
+  "tipFollowPin": "Hold » or Follow latest to keep following while scrolling up. Click the pin to unpin.",
+  "tipDeviceExport": "Connect a device and select Device logs in All Logs export settings to export persisted logs by time.",
   "tipArchiveCache": "Project management shows extracted cache size. Clearing a project keeps the original archive.",
   "unpackingArchive": "Extracting ",
   "tipImportReport": "Click the file count below to check imported files, line counts and archive paths.",

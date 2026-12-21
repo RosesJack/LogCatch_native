@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <fstream>
 #include <iostream>
 #include <thread>
 
@@ -33,6 +34,34 @@ static int fake(int argc, wchar_t** argv) {
     }
     if (args.size() < 3)
         return 11;
+    // 模拟 SDK 解析器，校验输入目录、输出位置和字典参数，输出可按时间筛选的日志。
+    if (args.size() == 7 && args[0] == L"parse" && args[1] == L"-i" && args[3] == L"-o" && args[5] == L"-d") {
+        if ((!fs::exists(fs::path(args[2]) / L"hilog.001.gz") &&
+             fs::path(args[2]).filename() != L"hilog.001.20260101-120000.gz") ||
+            fs::path(args[6]).filename() != L"hilog_dict.20260101.zip")
+            return 17;
+        std::ofstream out(fs::path(args[4]) / "decoded.log");
+        out << "2025-01-01 09:00:00.000 before\n2025-01-03 12:00:00.000 decoded\nstack\n2025-01-06 "
+               "12:00:00.000 after\n";
+        return 0;
+    }
+    // 两种协议的参数不可混用。模拟安卓厂商目录不存在，回退到标准目录。
+    if ((args.size() == 5 && args[0] == L"-s" && args[1] == L"usb1" && args[2] == L"pull" &&
+         args[3] == L"/data/misc/logd") ||
+        (args.size() == 6 && args[0] == L"-t" && args[1] == L"鸿蒙1" && args[2] == L"file" &&
+         args[3] == L"recv" && args[4] == L"/data/log/hilog")) {
+        if (args[0] == L"-t") {
+            auto parent = fs::path(args.back()) / L"hilog";
+            fs::create_directory(parent);
+            std::ofstream(parent / L"hilog.001.gz") << "encoded";
+            std::ofstream(parent / L"hilog_dict.20260101.zip") << "dictionary";
+            return 0;
+        }
+        std::ofstream out(fs::path(args.back()) / "device.log");
+        out << "2025-01-01 09:00:00.000 before\n2025-01-03 12:00:00.000 picked\nstack\n2025-01-06 "
+               "12:00:00.000 after\n";
+        return 0;
+    }
     if (args[2] == L"shell") {
         if (args[1] == L"bad") {
             write("failed", STD_ERROR_HANDLE);
@@ -111,6 +140,7 @@ int wmain(int argc, wchar_t** argv) {
 
     fs::copy_file(argv[0], base / "adb.exe");
     fs::copy_file(argv[0], dir / "hdc.exe");
+    fs::copy_file(argv[0], dir / "hilogtool.exe");
     SetEnvironmentVariableW(L"PATH", base.c_str());
     SetEnvironmentVariableW(L"HDC_HOME", sdk.c_str());
     for (auto key : {L"ANDROID_HOME", L"ANDROID_SDK_ROOT", L"DEVECO_SDK_HOME", L"OHOS_SDK_HOME"})
@@ -146,6 +176,20 @@ int wmain(int argc, wchar_t** argv) {
     assert(harmony.at("label") == "HarmonyOS NEXT · 鸿蒙1");
     auto processes = api.call("processes", android, settings);
     assert(processes.size() == 2 && processes[0]["pid"] == "1200" && processes[1]["name"] == "system_server");
+    std::atomic<bool> closing{false};
+    for (bool adb : {true, false}) {
+        Json phone = {{"kind", adb ? "adb" : "hdc"}, {"id", adb ? "usb1" : "鸿蒙1"}};
+        auto dest = (base / "output.log").u8string();
+        Json opts = {{"phone", phone},
+                     {"from", 1735776000000ULL},
+                     {"to", 1736035200000ULL},
+                     {"destination", std::string(dest.begin(), dest.end())},
+                     {"autoName", true}};
+        auto result = api.exportLogs(opts, settings, [](auto, auto) {}, closing);
+        assert(result["count"] == 2 && result["parts"] == 1);
+        assert(result["remote"] == (adb ? "/data/misc/logd" : "/data/log/hilog"));
+    }
+    std::cout << "PASS persisted device logs with time range and continuation lines\n";
     auto dev = [](std::string id) { return Json{{"kind", "adb"}, {"id", id}}; };
     assert(api.call("processes", dev("字 \" & \\\"x\\"), settings) == processes);
     for (auto id : {"-s", "bad", "huge", "", "bad\nid"})

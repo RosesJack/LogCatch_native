@@ -129,7 +129,8 @@
         revision = result.revision;
         views.all.data = views.hit.data = null;
         views.all.page = views.hit.page = 1;
-        $('all-follow').checked = $('hit-follow').checked = false;
+        stopFollowing('all');
+        stopFollowing('hit');
         lastFetchKey = '';
         paused = false;
         result = { pending: true };

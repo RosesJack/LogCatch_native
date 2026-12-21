@@ -441,7 +441,7 @@
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       views[name].page = page.page;
-      $(name + '-follow').checked = false;
+      stopFollowing(name);
       state.byId = new Map([[match.id, [{ ...match, index: 0 }]]]);
       state.matches = [match];
       state.index = 0;

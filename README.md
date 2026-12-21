@@ -80,7 +80,7 @@ foreach ($millions in 1, 10) {
 也可以从命令行打开文件。以下示例使用 PowerShell，将程序名和文件路径换成本机实际值。
 
 ~~~powershell
-& ".\LogCatchNative-1.18.22-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.23-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 ## 示例：排查请求超时与重试

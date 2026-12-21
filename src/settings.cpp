@@ -293,11 +293,32 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
             else
                 data[key] = importChoice(shared, key);
         }
+        // 跨项目共享导出路径，未传入时读取其他窗口刚保存的值。
+        Json paths = object;
+        for (auto key : {"exportDir", "adbLogs", "hdcLogs", "hilogTool"}) {
+            auto value = str(input.contains(key) ? input : shared, key);
+            if (input.contains(key)) {
+                if (!value.empty() && string(key) == "hilogTool") {
+                    fs::path tool(wide(value));
+                    require(tool.is_absolute() && !_wcsicmp(tool.filename().c_str(), L"hilogtool.exe") &&
+                                fs::is_regular_file(tool),
+                            "请选择 HarmonyOS SDK 中的 hilogtool.exe");
+                }
+                changes[key] = value;
+            }
+            paths[key] = value;
+            if (!input.contains(key))
+                data[key] = value;
+        }
         if (!changes.empty())
             save(changes);
-        return {{"language", data["language"]},         {"randomColor", data["randomColor"]},
-                {"nonLogPolicy", data["nonLogPolicy"]}, {"importPolicy", data["importPolicy"]},
-                {"manualSearch", data["manualSearch"]}, {"queryColor", data["queryColor"]}};
+        return {{"exportPaths", paths},
+                {"language", data["language"]},
+                {"randomColor", data["randomColor"]},
+                {"nonLogPolicy", data["nonLogPolicy"]},
+                {"importPolicy", data["importPolicy"]},
+                {"manualSearch", data["manualSearch"]},
+                {"queryColor", data["queryColor"]}};
     }
     if (name == "capture-limits") {
         if (input.is_object())

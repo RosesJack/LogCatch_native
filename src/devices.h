@@ -1,6 +1,7 @@
 // 设备服务接口。将设备探测与长期采集分开，避免刷新列表打断日志流。
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -21,7 +22,9 @@ public:
     Devices(const Devices&) = delete;
     Devices& operator=(const Devices&) = delete;
 
-    Json call(const std::string& name, const Json& data, Json& settings);
+    Json call(const std::string& name, const Json& data, Json& settings,
+              const std::atomic<bool>* closing = nullptr);
+    Json exportLogs(const Json& options, Json tools, Send send, const std::atomic<bool>& closing);
     void language(bool english);
     Json stats() const;
     bool running() const;

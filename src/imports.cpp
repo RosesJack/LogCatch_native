@@ -143,6 +143,7 @@ void Workbench::selectImport(const string& id, Json paths) {
     auto snapshot = std::make_shared<std::packaged_task<Json()>>([this] {
         Json prefs = settings.handle("preferences", object);
         auto stats = engine ? engine->call("stats") : object;
+        prefs["hdc"] = str(settings.data, "hdc");
         prefs["running"] = devices.running();
         prefs["occupied"] = !engine || devices.running() || !project.meta["files"].empty() ||
                             stats.value("total", uint64_t{}) != 0 || flag(stats, "scanning");
@@ -239,6 +240,35 @@ void Workbench::selectImport(const string& id, Json paths) {
                               report();
                           },
                           failed, en};
+    Json tools = {{"hdc", context["hdc"]},
+                  {"hilogTool", context["exportPaths"]["hilogTool"]},
+                  {"language", en ? "en" : "zh-CN"}};
+    batch.parse = [&](const fs::path& input, const fs::path& dict, const fs::path& out) {
+        archive = "HiLog · " + pathText(input.filename());
+        report(false, true);
+        devices.call("parse-hilog",
+                     {{"input", pathText(input)}, {"dict", pathText(dict)}, {"output", pathText(out)}}, tools,
+                     &closing);
+    };
+    // 只在用户选中的集合中匹配，单独选文件时不扫描同目录的其他内容。
+    std::map<fs::path, fs::path> dictionaries, pairs;
+    for (const auto& path : found) {
+        fs::path file(path);
+        if (archives::dictionary(file)) {
+            auto& best = dictionaries[file.parent_path()];
+            if (best.filename() < file.filename())
+                best = file;
+        }
+    }
+    if (!dictionaries.empty())
+        for (const auto& path : found) {
+            fs::path file(path);
+            auto it = dictionaries.find(file.parent_path());
+            if (it != dictionaries.end() && archives::logName(file) && archives::binaryLog(file))
+                pairs[file] = it->second;
+        }
+    for (const auto& [file, dict] : pairs)
+        found.erase(dict.native());
     std::vector<wstring> expanded;
     for (auto it = found.begin(); it != found.end();) {
         if (!archives::supported(*it)) {
@@ -250,7 +280,8 @@ void Workbench::selectImport(const string& id, Json paths) {
         try {
             pending = 0;
             archive = pathText(fs::path(*it).filename());
-            auto members = batch.extract(*it);
+            auto pair = pairs.find(*it);
+            auto members = batch.extract(*it, pair == pairs.end() ? fs::path{} : pair->second);
             unpacked += members.size();
             expanded.insert(expanded.end(), members.begin(), members.end());
         } catch (const std::exception& error) {

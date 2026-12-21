@@ -359,23 +359,28 @@ struct Child {
     }
 };
 
-string runTool(const fs::path& exe, const std::vector<wstring>& args) {
+string runTool(const fs::path& exe, const std::vector<wstring>& args, bool transfer = false,
+               const std::atomic<bool>* closing = nullptr) {
     try {
         auto child = std::make_unique<Child>(exe, args);
         string output[2];
-        auto expires = GetTickCount64() + 8000;
+        auto expires = GetTickCount64() + (transfer ? 600000 : 8000);
         auto code = child->run(
             nullptr,
             [&](int i, string_view chunk) {
+                if (transfer && output[i].size() > 65536)
+                    output[i].clear();
                 if (output[i].size() + chunk.size() > 1048576)
                     fail(ERROR_BUFFER_OVERFLOW);
                 output[i].append(chunk);
             },
             [&]() {
                 auto now = GetTickCount64();
+                if (closing && *closing)
+                    fail(ERROR_CANCELLED);
                 if (now >= expires)
                     fail(ERROR_TIMEOUT);
-                return static_cast<DWORD>(expires - now);
+                return static_cast<DWORD>(std::min<ULONGLONG>(expires - now, closing ? 250 : 8000));
             });
         if (code)
             throw runtime_error(output[1].empty() ? "exit " + std::to_string(code) : utf8(wide(output[1])));
@@ -758,7 +763,7 @@ void Devices::stop() {
     impl_->stop();
 }
 
-Json Devices::call(const string& name, const Json& data, Json& settings) {
+Json Devices::call(const string& name, const Json& data, Json& settings, const std::atomic<bool>* closing) {
     const bool en =
         settings.contains("language") ? field(settings, "language") == "en" : impl_->english.load();
     if (name == "stop") {
@@ -772,7 +777,41 @@ Json Devices::call(const string& name, const Json& data, Json& settings) {
     }
     if (name == "devices")
         return listDevices(impl_->find(settings, false), en);
-    if (name != "start" && name != "processes")
+    // NEXT 的编码日志必须使用 SDK 解析。只从已配置的 SDK 或绝对 PATH 目录寻找工具。
+    if (name == "parse-hilog") {
+        fs::path tool(wide(field(settings, "hilogTool")));
+        if (tool.empty()) {
+            const auto hdc = fs::path(wide(field(settings, "hdc"))).parent_path();
+            auto probe = [&](const fs::path& dir) {
+                auto candidate = dir / L"hilogtool.exe";
+                if (tool.empty() && executable(candidate))
+                    tool = candidate;
+            };
+            probe(hdc);
+            probe(hdc.parent_path().parent_path() / L"hms/toolchains");
+            for (auto key : {L"DEVECO_SDK_HOME", L"OHOS_SDK_HOME"}) {
+                probe(fs::path(env(key)) / L"default/hms/toolchains");
+                probe(fs::path(env(key)) / L"hms/toolchains");
+            }
+            auto paths = env(L"PATH");
+            for (size_t i = 0; i < paths.size() && tool.empty();) {
+                auto end = paths.find(L';', i);
+                probe(paths.substr(i, end - i));
+                if (end == wstring::npos)
+                    break;
+                i = end + 1;
+            }
+        }
+        if (!executable(tool) || _wcsicmp(tool.filename().c_str(), L"hilogtool.exe"))
+            throw runtime_error(en ? "Select the SDK hilogtool.exe in Preferences."
+                                   : "请在偏好设置中选择 HarmonyOS SDK 的 hilogtool.exe。");
+        runTool(tool,
+                {L"parse", L"-i", wide(field(data, "input")), L"-o", wide(field(data, "output")), L"-d",
+                 wide(field(data, "dict"))},
+                true, closing);
+        return true;
+    }
+    if (name != "start" && name != "processes" && name != "pull-logs")
         throw runtime_error(en ? "Invalid tool" : "无效工具");
     auto kind = field(data, "kind");
     auto id = field(data, "id");
@@ -794,6 +833,22 @@ Json Devices::call(const string& name, const Json& data, Json& settings) {
     const auto& exe = adb ? tools.adb : tools.hdc;
     if (exe.empty())
         throw runtime_error(kind + (en ? ".exe not found" : ".exe 未找到"));
+    // 按连接协议选择工具。设备参数和路径分别传递，不拼接设备端 shell 命令。
+    if (name == "pull-logs") {
+        auto remote = field(data, "remote");
+        auto dest = wide(field(data, "local"));
+        if (!(remote == "/data/misc/logd" || remote.starts_with("/data/log/")) ||
+            remote.find("..") != string::npos || remote.size() > 240 ||
+            remote.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") !=
+                string::npos)
+            throw runtime_error(en ? "Invalid device log path" : "手机日志路径无效");
+        auto args = adb ? std::vector<wstring>{L"-s", wide(id), L"pull", wide(remote), dest}
+                        : std::vector<wstring>{L"-t", wide(id), L"file", L"recv", wide(remote), dest};
+        auto output = runTool(exe, args, true, closing);
+        if (output.find("[Fail]") != string::npos || output.find("Permission denied") != string::npos)
+            throw runtime_error(output.substr(0, 300));
+        return true;
+    }
     if (name == "processes") {
         return parseProcesses(
             runTool(exe, {adb ? L"-s" : L"-t", wide(id), L"shell", L"ps", L"-A", L"-o", L"PID,NAME"}));
