@@ -67,9 +67,15 @@
   );
   more.id = 'toolbar-more';
   header.append(more);
+  const recent = document.createElement('button');
+  recent.id = 'recent-projects';
+  recent.textContent =
+    document.documentElement.lang === 'en' ? 'Open recent projects' : '打开最近项目';
+  recent.onclick = () => $('project-cache-manager').click();
   const open = dropdown(L('text0280'), '<path d="M3 6h7l2 3h9v12H3ZM16 4l3 3 3-3"/>', [
     $('open-files'),
     $('open-directory'),
+    recent,
   ]);
   open.id = 'toolbar-open';
   window.toggleLogOpenMenu = menus.find((m) => m.button === open).toggle;

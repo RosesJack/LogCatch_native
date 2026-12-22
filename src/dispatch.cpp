@@ -96,21 +96,9 @@ void Workbench::asyncDispatch(const string& id, const string& name, Json data, J
             if (name == "export-all") {
                 checkTarget(wide(files[0].get<string>()));
                 data["destination"] = files[0];
-                if (data.contains("phone")) {
-                    require(!flag(data, "filtered") && flag(data, "autoName"), "text0216");
-                    Json tools = {{"adb", settings.data["adb"]},
-                                  {"hdc", settings.data["hdc"]},
-                                  {"language", settings.data["language"]}};
-                    tools["hilogTool"] = str(settings.data, "hilogTool");
-                    exports.post([this, id, data, tools] {
-                        try {
-                            result(id, devices.exportLogs(data, tools, send, closing));
-                        } catch (const std::exception& e) {
-                            failure(id, e);
-                        }
-                    });
-                    return;
-                }
+                // 暂停手机落盘日志导出，旧界面请求也不能触发设备拉取。
+                require(!data.contains("phone"),
+                        english ? "Device log export is unavailable." : "暂不支持手机落盘日志导出。");
             }
             // 记录请求对应的引擎，执行时在共享锁下复核，避免把排队中的旧请求交给重建后的引擎。
             auto& queue = name == "mark-favorites"        ? marking

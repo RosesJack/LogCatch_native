@@ -68,11 +68,8 @@
   searchHint.textContent = L('searchModeHint');
   manual.querySelector('select').setAttribute('aria-describedby', searchHint.id);
   panel.querySelector('form>div').before(manual, searchHint, cache, hint);
-  // 两种设备目录独立保存，避免 ADB 与 HDC 使用相同的落盘路径。
   const paths = [
     ['exportDir', en ? 'Export folder' : '电脑导出目录', en ? 'Ask each time' : '留空使用上次位置'],
-    ['adbLogs', 'Android · ADB', '/data/log/android_logs'],
-    ['hdcLogs', 'HarmonyOS NEXT · HDC', '/data/log/hilog'],
     ['hilogTool', 'hilogtool.exe', en ? 'Find in SDK or PATH' : '自动查找 SDK 或 PATH'],
   ];
   for (const [key, title, placeholder] of paths) {
@@ -121,7 +118,7 @@
   ]);
   const existing = policy(
     'import-policy',
-    en ? 'Import into a populated window' : '已有日志时导入',
+    en ? 'Import with local files open' : '已有本地日志时导入',
     [
       ['append', en ? 'Append to current project' : '追加到当前项目'],
       ['new', en ? 'New project' : '新建项目'],

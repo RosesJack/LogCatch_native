@@ -8,10 +8,10 @@
     L('tipPanelFind'),
     L('tipDeviceToggle'),
     L('tipLocalHiLog'),
-    L('tipDeviceExport'),
     L('tipArchive'),
     L('tipArchiveCache'),
     L('tipImportReport'),
+    L('tipFavoriteChain'),
     L('tipScrollFollow'),
     L('tipFollowPin'),
     L('text0472'),
@@ -56,12 +56,20 @@
         'Non-log files are included by default. Choose Ask or Skip in Preferences. A toast reports skipped files.',
       ],
       [
+        '点击底部铃铛查看当前项目最近 80 条通知。',
+        'Click the bell below to view the last 80 notifications for this project.',
+      ],
+      [
+        '打开菜单中的“打开最近项目”可直接进入项目管理。',
+        'Choose Open recent projects from the Open menu to manage projects.',
+      ],
+      [
         '用打开菜单扫描整个文件夹，也可将文件拖入窗口。',
         'Scan a folder from Open or drop files into a window.',
       ],
       [
-        '追加文件按起始时间排序，追加到实时日志会先停止采集。',
-        'Files are ordered by first timestamp. Appending stops capture.',
+        '查看实时日志时，打开本地文件可新建项目保留采集，或覆盖当前窗口。',
+        'Open files in a new project to keep capture running, or replace the live view.',
       ],
       [
         '偏好设置中可重置非日志文件和新建或追加项目的选择。',

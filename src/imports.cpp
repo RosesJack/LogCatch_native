@@ -4,6 +4,7 @@
 #include "dialogs.h"
 #include <array>
 #include <future>
+#include <map>
 #include <set>
 
 namespace {
@@ -127,6 +128,44 @@ Json Workbench::askUser(Json options) {
     return answer.get();
 }
 
+static std::pair<wstring, string> sourceIdentity(const fs::path& project, const Json& row,
+                                                 std::map<fs::path, Json>& manifests) {
+    fs::path file = wide(row.get_ref<const string&>());
+    auto member = file.parent_path(), root = member.parent_path();
+    if (root.parent_path() == project && root.filename().wstring().starts_with(L"archive-")) {
+        auto& manifest = manifests[root];
+        if (manifest.is_null()) {
+            manifest = readJson(root / "origin.json");
+            manifest["members"] = readJson(root / "members.json");
+        }
+        auto origin = wide(str(manifest, "path"));
+        auto name = str(manifest["members"], pathText(member.filename()).c_str());
+        if (!origin.empty() && !name.empty())
+            return {origin, name};
+    }
+    return {file.lexically_normal().native(), ""};
+}
+
+// 解压缓存目录每次不同，追加同一压缩包时按原包路径和内部名称恢复勾选。
+Json inactiveAfterImport(const fs::path& project, const Json& idle, const Json& sources) {
+    if (idle.empty())
+        return array;
+    std::map<fs::path, Json> manifests;
+    std::map<wstring, std::set<string>, PathLess> loaded;
+    for (const auto& file : sources) {
+        auto [path, name] = sourceIdentity(project, file, manifests);
+        loaded[path].insert(name);
+    }
+    Json result = array;
+    for (const auto& file : idle) {
+        auto [path, name] = sourceIdentity(project, file, manifests);
+        auto it = loaded.find(path);
+        if (it == loaded.end() || !it->second.contains(name))
+            result.push_back(file);
+    }
+    return result;
+}
+
 Json mergePaths(const Json& current, const Json& added) {
     Json result = array;
     Paths seen;
@@ -144,7 +183,8 @@ void Workbench::selectImport(const string& id, Json paths) {
         Json prefs = settings.handle("preferences", object);
         auto stats = engine ? engine->call("stats") : object;
         prefs["hdc"] = str(settings.data, "hdc");
-        prefs["running"] = devices.running();
+        prefs["loaded"] = std::move(stats["files"]);
+        prefs["live"] = devices.running() || flag(stats, "includeLive");
         prefs["occupied"] = !engine || devices.running() || !project.meta["files"].empty() ||
                             stats.value("total", uint64_t{}) != 0 || flag(stats, "scanning");
         return prefs;
@@ -176,14 +216,15 @@ void Workbench::selectImport(const string& id, Json paths) {
     };
 
     string action;
-    if (flag(context, "occupied")) {
-        auto details = flag(context, "running")
-                           ? (en ? L"Appending stops capture and combines captured logs with the selected "
-                                   L"files in time order."
-                                 : L"追加将停止实时采集，已采集的日志会保留，并与所选文件按时间合并。")
-                           : (en ? L"Appending keeps existing logs and orders files by their first timestamp."
-                                 : L"追加会保留当前日志，并按各文件的起始时间合并显示。");
-        action = choose("importPolicy", details);
+    // 采集记录可能来自重启恢复；本地文件的“始终追加”不能替用户决定覆盖。
+    if (flag(context, "live")) {
+        action = str(askUser({{"kind", "replace-live"}}), "value");
+        if (action != "new" && action != "current")
+            return result(id, nullptr);
+    } else if (flag(context, "occupied")) {
+        action = choose("importPolicy",
+                        en ? L"Appending keeps existing logs and orders files by their first timestamp."
+                           : L"追加会保留当前日志，并按各文件的起始时间合并显示。");
         if (action.empty())
             return result(id, nullptr);
     }
@@ -229,6 +270,20 @@ void Workbench::selectImport(const string& id, Json paths) {
         collect(fs::path(wide(item.get_ref<const string&>())).lexically_normal(), found, skipped, closing,
                 report);
         report();
+    }
+    // 追加前按 Windows 路径去重。归档按原包和内部路径区分，不依赖每次生成的新缓存目录。
+    size_t duplicates = 0;
+    std::map<wstring, std::set<string>, PathLess> previous;
+    if (action == "append") {
+        std::map<fs::path, Json> manifests;
+        for (const auto& row : context["loaded"]) {
+            fs::path file = wide(row.get_ref<const string&>());
+            if (found.erase(file.lexically_normal().native()))
+                ++duplicates;
+            auto [origin, name] = sourceIdentity(project.dir, row, manifests);
+            if (!name.empty() && found.contains(origin))
+                previous[origin].insert(name);
+        }
     }
     // 已同意一并加载时跳过文件样本读取。
     const bool trusted = str(context, "nonLogPolicy") == "include";
@@ -283,7 +338,20 @@ void Workbench::selectImport(const string& id, Json paths) {
             auto pair = pairs.find(*it);
             auto members = batch.extract(*it, pair == pairs.end() ? fs::path{} : pair->second);
             unpacked += members.size();
-            expanded.insert(expanded.end(), members.begin(), members.end());
+            auto old = previous.find(*it);
+            for (auto& member : members) {
+                if (old != previous.end()) {
+                    auto dir = fs::path(member).parent_path();
+                    if (old->second.contains(str(batch.members, pathText(dir.filename()).c_str()))) {
+                        ++duplicates;
+                        std::error_code ec;
+                        fs::remove(member, ec);
+                        fs::remove(dir, ec);
+                        continue;
+                    }
+                }
+                expanded.push_back(std::move(member));
+            }
         } catch (const std::exception& error) {
             batch.fail("", batch.reason(error.what()));
         }
@@ -321,6 +389,13 @@ void Workbench::selectImport(const string& id, Json paths) {
         return;
     if (!trusted)
         report(true, true);
+    if (duplicates && candidates.empty() && selected.empty() && failed.empty() && skipped.empty()) {
+        send("project-load", {{"scanEnded", true}});
+        send("import-notice",
+             en ? "Already loaded. Skipped " + std::to_string(duplicates) + " duplicate files."
+                : "文件已在项目中，跳过 " + std::to_string(duplicates) + " 个重复文件。");
+        return result(id, nullptr);
+    }
     if (candidates.empty() && selected.empty() && failed.empty() && skipped.empty())
         throw std::runtime_error(en ? "No files found. Check the folder and read permissions."
                                     : "没有找到可读取的文件，请检查文件夹是否为空或缺少读取权限。");
@@ -374,7 +449,8 @@ void Workbench::selectImport(const string& id, Json paths) {
         }
     // 记录本次未送入引擎的项目。空导入也可查看原因，保留已有项目。
     send("project-load", {{"importPlan", true},
-                          {"found", selected.size() + skipped.size() + failed.size()},
+                          {"found", selected.size() + skipped.size() + failed.size() + duplicates},
+                          {"duplicates", duplicates},
                           {"skipped", std::move(skipped)},
                           {"unpacked", unpacked},
                           {"append", action == "append"},
@@ -393,9 +469,12 @@ void Workbench::selectImport(const string& id, Json paths) {
             return;
         try {
             require(engine != nullptr, lastError);
-            // 等待扫描时若用户开始了采集，也不能覆盖新到达的日志。
-            if (action.empty() && (devices.running() || !project.meta["files"].empty() ||
-                                   engine->call("stats").value("total", uint64_t{}) != 0))
+            // 扫描期间若启动采集，不能沿用先前的本地导入决定。
+            auto stats = engine->call("stats");
+            require(action == "current" || (!devices.running() && !flag(stats, "includeLive")),
+                    english ? "Capture changed. Please open the files again."
+                            : "采集状态已变化，请重新打开文件。");
+            if (action.empty() && (!project.meta["files"].empty() || stats.value("total", uint64_t{}) != 0))
                 action = "append";
             result(id, openFiles(selected, action == "append", false, std::move(failed)));
         } catch (const std::exception& e) {

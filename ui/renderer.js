@@ -1781,6 +1781,30 @@ copyMenu.setAttribute('role', 'menu');
 copyMenu.hidden = true;
 document.body.append(copyMenu);
 // 来源标签与日志行共用相同的移除确认流程。
+// 单文件与清单批量移除共用一次原生索引重建。
+async function detachProjectFiles(paths, options = {}) {
+  const result = await api['detach-source']({ paths, ...options });
+  if (result.missing) return result;
+  if (result.listOnly) {
+    await tick();
+    return result;
+  }
+  for (const path of paths) sourceFilters.delete(path);
+  if (result.lastSource) sourceFilters.clear();
+  if (!dirtyRules) committedSummary = filterSummary();
+  renderFilterChips();
+  if (
+    result.lastSource ||
+    (!hasFields() &&
+      !hasSources() &&
+      !rules.some((r) => !r.disabled) &&
+      !activePids().length &&
+      !$('query-level').value)
+  )
+    applyDisplay({ ...displayOptions, layout: 'all' });
+  await showOpenedLogs(result);
+  return result;
+}
 function sourceMenuItems(path) {
   const reveal = document.createElement('button');
   const archived = /[\\/]archive-[\da-f-]+[\\/]\d+[\\/]/i.test(path);
@@ -1813,21 +1837,7 @@ function sourceMenuItems(path) {
             : '移除该文件在当前项目中的日志及对应文件筛选条件，磁盘上的原文件会保留。'),
       );
       if (answer.value !== 'yes') return;
-      const result = await api['detach-source']({ path });
-      sourceFilters.delete(path);
-      if (result.lastSource) sourceFilters.clear();
-      if (!dirtyRules) committedSummary = filterSummary();
-      renderFilterChips();
-      if (
-        result.lastSource ||
-        (!hasFields() &&
-          !hasSources() &&
-          !rules.some((r) => !r.disabled) &&
-          !activePids().length &&
-          !$('query-level').value)
-      )
-        applyDisplay({ ...displayOptions, layout: 'all' });
-      await showOpenedLogs(result);
+      await detachProjectFiles([path]);
       window.showLogTip(
         (filterEn ? 'Removed from project: ' : '已从项目移除：') + path.split(/[\\/]/).at(-1),
       );
@@ -2006,7 +2016,10 @@ document.addEventListener(
       e.altKey ||
       e.shiftKey ||
       !['a', 'c'].includes(e.key.toLowerCase()) ||
-      e.target.closest('input,textarea,select,dialog,[contenteditable=true]:not(.log-body)')
+      // plaintext-only 条件编辑器也应由浏览器处理全选与复制。
+      e.target.closest(
+        'input,textarea,select,dialog,[contenteditable]:not([contenteditable=false]):not(.log-body)',
+      )
     )
       return;
     let body =
@@ -2105,9 +2118,10 @@ favoritesButton.onclick = () =>
     ux.open(panel);
     getSelection().removeAllRanges();
     favoriteItems = await api.favorites({ type: 'list' });
-    $('favorite-name').value = (
-      $('keyword').value.trim() || rules.map((r) => r.text).join(' + ')
-    ).slice(0, 80);
+    const terms = rules.map((r) => r.text),
+      pending = $('keyword').value.trim();
+    if (pending && !terms.includes(pending)) terms.push(pending);
+    $('favorite-name').value = terms.join(' + ').slice(0, 80);
     $('favorite-description').value = '';
     $('favorite-status').textContent = '';
     renderFavorites();
@@ -2230,7 +2244,7 @@ function renderFavorites() {
           $('query-level').value = item.level;
         }
         renderRules();
-        ux.close($('favorites-panel'));
+        // 连续应用收藏时保留面板、搜索词和列表滚动位置。
         await apply(!append);
         notice(L('text0363') + item.name + L('text0364'));
       });
@@ -2331,6 +2345,7 @@ $('favorite-save').onclick = () =>
       level: $('query-level').value,
     });
     $('favorite-search').value = '';
+    $('favorite-name').value = favoriteItems[0].name;
     renderFavorites();
     $('favorite-status').textContent = L('text0372');
   });
@@ -2562,28 +2577,18 @@ for (const name of ['all', 'hit']) {
         );
         if (result) {
           const en = document.documentElement.lang === 'en';
-          if (result.remote) {
-            const summary =
-              result.remote +
+          const summary = result.count
+            ? L('text0390') +
+              result.count +
+              L('text0391') +
               ' · ' +
-              result.count.toLocaleString() +
-              (en ? ' lines' : ' 行') +
-              (result.failed ? (en ? ' · Failed ' : ' · 失败 ') + result.failed : '');
-            window.showLogTip(summary);
-          }
-          notice(
-            result.count
-              ? L('text0390') +
-                  result.count +
-                  L('text0391') +
-                  ' · ' +
-                  result.parts +
-                  (en ? ' files' : ' 个文件')
-              : en
-                ? 'No matching logs. No file created.'
-                : '没有符合时间范围的日志，未生成文件。',
-            false,
-          );
+              result.parts +
+              (en ? ' files' : ' 个文件')
+            : en
+              ? 'No matching logs. No file created.'
+              : '没有符合时间范围的日志，未生成文件。';
+          notice(summary, false);
+          window.showLogTip(summary);
         }
       } finally {
         buttons.forEach((b) => (b.disabled = false));
@@ -2609,39 +2614,6 @@ function exportSettings(name, paths = {}) {
   document.body.append(dialog);
   const form = dialog.querySelector('form'),
     { period, hours, start, end, mode, mb } = form.elements;
-  // 设备列表会定时刷新。弹窗固定本次设备标识，避免热插拔导致选错手机。
-  const device = name === 'all' && devices[$('devices').value];
-  const phone = device && ['adb', 'hdc'].includes(device.kind) ? { ...device } : null;
-  if (phone) {
-    const adb = phone.kind === 'adb';
-    const heading = form.querySelector('strong');
-    heading.insertAdjacentHTML(
-      'afterend',
-      `<label>${t('导出来源', 'Source')}<select name="origin"><option value="current">${t('当前窗口', 'Current pane')}</option><option value="phone"></option></select></label>
-    <label>${t('手机目录', 'Device folder')}<select name="remote">
-      <option value="">${t('自动探测', 'Automatic')}</option>
-      ${adb ? '<option>/data/log/android_logs</option><option>/data/log/hilogs</option><option>/data/misc/logd</option>' : '<option>/data/log/hilog</option>'}
-      <option value="custom">${t('自定义目录', 'Custom folder')}</option></select></label>
-    <label>${t('目录路径', 'Path')}<input name="custom" placeholder="/data/log/…" required></label>
-    <small class="phone-hint"></small>`,
-    );
-    const remotePath = adb ? paths.adbLogs : paths.hdcLogs;
-    if (remotePath) {
-      form.elements.remote.value = [...form.elements.remote.options].some(
-        (o) => o.value === remotePath,
-      )
-        ? remotePath
-        : 'custom';
-      form.elements.custom.value = remotePath;
-    }
-    form.elements.origin.options[1].textContent =
-      t('手机落盘日志 · ', 'Device logs · ') + phone.label;
-    form.elements.origin.options[1].title = phone.label;
-    form.querySelector('.phone-hint').textContent = t(
-      '只读取已落盘且有权限的日志。先拉取目录，再按日志时间筛选。',
-      'Reads accessible persisted logs. Downloads the folder before filtering by log time.',
-    );
-  }
   mb.value = localStorage.getItem('export-mb') || 100;
   const local = (date) =>
     new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
@@ -2654,23 +2626,6 @@ function exportSettings(name, paths = {}) {
           ? mode.value !== 'many'
           : period.value !== (input === hours ? 'recent' : 'range');
     }
-    if (phone) {
-      const active = form.elements.origin.value === 'phone';
-      const { remote, custom } = form.elements;
-      remote.parentElement.hidden = !active;
-      custom.setCustomValidity('');
-      if (
-        active &&
-        remote.value === 'custom' &&
-        (!/^\/data\/log\/[a-zA-Z0-9_.-][a-zA-Z0-9_.\/-]*$/.test(custom.value.trim()) ||
-          custom.value.includes('..'))
-      )
-        custom.setCustomValidity(
-          t('请输入 /data/log/ 下的日志目录', 'Enter a log folder under /data/log/'),
-        );
-      custom.disabled = custom.parentElement.hidden = !active || remote.value !== 'custom';
-      form.querySelector('.phone-hint').hidden = !active;
-    }
     end.min = start.value;
   }
   form.oninput = update;
@@ -2680,14 +2635,6 @@ function exportSettings(name, paths = {}) {
     let options = null;
     form.onsubmit = () => {
       options = { autoName: true, exportDir: paths.exportDir || '' };
-      if (phone && form.elements.origin.value === 'phone') {
-        const path = form.elements.remote.value;
-        options.phone = {
-          kind: phone.kind,
-          id: phone.id,
-          remote: path === 'custom' ? form.elements.custom.value.trim() : path,
-        };
-      }
       if (mode.value === 'many') {
         options.partBytes = Number(mb.value) * 1048576;
         localStorage.setItem('export-mb', mb.value);

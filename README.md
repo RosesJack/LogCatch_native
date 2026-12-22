@@ -1,60 +1,20 @@
+# LogCatch Native
+
 **简体中文** · [English](README.en.md)
 
-# LogCatch Native
+[![Release](https://img.shields.io/github/v/release/RosesJack/LogCatch_native?label=Release)](https://github.com/RosesJack/LogCatch_native/releases/latest) ![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4) ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C) [![Apache 2.0](https://img.shields.io/badge/License-Apache--2.0-467042)](LICENSE)
 
 在 Windows 上采集 Android 和 HarmonyOS NEXT 日志，或直接分析本地 UTF-8 文件。左侧保留完整日志，右侧只看命中结果。点击命中行号，就能回到原文查看前后发生了什么。
 
-**[下载最新版本](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [版本记录](https://github.com/RosesJack/LogCatch_native/releases) · [反馈问题](https://github.com/RosesJack/LogCatch_native/issues) · [性能实测](#大日志性能实测) · [构建与测试](#架构与构建)
+**[下载最新版本](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [版本记录](https://github.com/RosesJack/LogCatch_native/releases) · [反馈问题](https://github.com/RosesJack/LogCatch_native/issues)
+
+[下载](#download) · [快速上手](#start) · [排查示例](#walkthrough) · [项目管理](#projects) · [性能实测](#performance) · [构建与测试](#build) · [参与贡献](#contributing)
 
 ![左右分屏展示 600 行原始日志和 90 行超时或重试记录](docs/media/zh-overview.png)
 
 > 截图和动图来自 v1.18.16 开发版，使用模拟日志。已发布版本的功能以对应的发布说明为准。
 
-## 大日志性能实测
-
-在 **1,000 万行**日志中忽略大小写搜索 `ERROR`，引擎用 **122.0 ms** 找到 10 万条记录。文件和查询条件都没变时，重开可复用索引和命中结果，本次实测耗时 **15.2 ms**。
-
-| 日志规模 | 首次建索引 | 搜索 `ERROR` | 复用缓存重开 | 读取 200 行 |
-| --- | ---: | ---: | ---: | ---: |
-| 100 万行（99.86 MB） | 23.1 ms | 17.5 ms | 3.7 ms | 0.85 ms |
-| 1,000 万行（998.6 MB） | 136.5 ms | 122.0 ms | 15.2 ms | 0.88 ms |
-
-引擎按块并行扫描文件，按原始顺序合并结果。浏览时按索引读取日志，窗口只渲染可见区域附近的行。测试中，日志量增加到 10 倍，建索引和搜索耗时随之增加，但读取 200 行仍在 1 ms 以内。
-
-<details>
-<summary>测试环境与复现方法</summary>
-
-Windows 11 专业版，Intel Core i5-13490F，LogCatch Native v1.18.16 Release x64。[测试程序](tests/engine.cpp) 每轮生成含中文的 UTF-8 日志，每 100 行有 1 行包含 `ERROR`。每种规模运行 5 次，表中取中位数。读取 200 行的耗时先在每轮取 50 次平均值，包含行标识和 JSON 构造。
-
-文件刚写入，可能命中系统缓存。计时不含程序启动、界面传输和绘制。冷盘读取、复杂正则和日志行长度都会影响结果。按[构建说明](#架构与构建)完成 `-Tests` 构建后，在仓库根目录运行以下 PowerShell 命令。
-
-```powershell
-foreach ($millions in 1, 10) {
-    1..5 | ForEach-Object { ./build/release/engine-test.exe $millions }
-}
-```
-
-</details>
-
-### 千万行日志实测，Notepad++ 慢在哪里？
-
-反复排查大日志时，最影响节奏的是每次改关键词后都要等结果。对同一份接近 1 GB 的日志，Notepad++ 列出 10 万条匹配需要约 **3.2 秒**，LogCatch 用约 **0.24 秒**完成筛选并显示首屏，查询耗时约为 Notepad++ 的 **1/13**。
-
-| 操作 | LogCatch Native 1.18.16 | Notepad++ 8.8.7 | LogCatch 节省的时间 |
-| --- | ---: | ---: | ---: |
-| 启动应用并加载 1,000 万行 | **820 ms** | 1,261 ms | 35% |
-| 忽略大小写查找 `error`，命中 10 万行 | **244 ms** | 3,210 ms | 92% |
-
-<details>
-<summary>两款应用如何计时</summary>
-
-在同一台 Windows 11 电脑上交替测试，每款应用各启动 3 次，取中位数。使用同一份 998.6 MB 的 UTF-8 合成日志，未清空系统文件缓存。LogCatch 每次使用新项目，Notepad++ 使用独立实例，禁用插件和会话恢复。
-
-- **加载**从启动进程开始。LogCatch 计到索引完成、总行数正确且首屏已有日志行；Notepad++ 计到编辑器可见且载入字节数与文件一致。
-- **查询**从提交已输入的关键词开始。Notepad++ 执行“在当前文件中查找”，等待全部匹配写入结果窗口。LogCatch 建立完整命中索引，显示命中总数和首屏高亮，后续按需渲染。上表衡量这两种实际操作的等待时间，包含界面自动化开销。
-- 结果随文件大小和命中数量变化。例如在 300 万行的预试中，LogCatch 启动加载没有表现出同样的优势。
-
-</details>
+<a id="download"></a>
 
 ## 选择 Windows x64 版本
 
@@ -68,20 +28,36 @@ foreach ($millions in 1, 10) {
 
 安装版可选择目录、创建快捷方式，并支持从资源管理器右键打开多个文件或文件夹。免安装版也会在用户目录保存数据。在线引导程序的进度不包括微软安装器后续的下载，失败可重试。卸载应用会保留共享运行库。
 
+<a id="start"></a>
+
 ## 打开日志或开始采集
 
 可通过打开文件、拖放或资源管理器右键导入 ZIP、7z、TAR、GZ 等压缩包。可用格式取决于 Windows 系统解压组件，不支持密码输入。单次最多 8 层、5 万个条目、累计解压 8 GiB。解压文件保存在项目缓存中，清理项目时删除。右键内部日志可打开最外层原包。
 
 - **先试用**。没有设备时，打开「更多」菜单启动演示，练习暂停、筛选和定位。
-- **本地文件**。点击文件夹图标选择文件或递归扫描文件夹，也可直接拖入文件。疑似非日志文件默认先询问。已有日志时可新建项目或追加，追加会停止正在进行的采集并保留已采集内容。记住的选择可在偏好设置中重置。应用按各文件首行时间排列文件，底部显示文件数。右键日志可隐藏文件名、显示简短文件名或完整文件名。重新打开时可复用磁盘索引，文件追加后可增量扫描。
+- **本地文件**。从打开菜单选择文件或递归扫描文件夹，也可拖入文件。非日志文件默认一起加载，可在偏好设置改为询问或跳过。已有本地日志时可新建项目或追加，文件按首行时间排序。右键日志可设置文件名显示方式。
 - **设备采集**。打开设备工具栏，选择已连接的 Android 或 HarmonyOS NEXT 设备，点击开始采集。应用可自动寻找 `adb.exe` 或 `hdc.exe`，也可在「更多」中手动指定。暂停显示期间，采集和计时仍会继续。
-- **跟随最新**。向上滚动不会取消跟随，收到新日志时会回到底部。要停留在历史记录，取消勾选「跟随最新」或暂停显示。
+- **跟随最新**。快速上滚暂停跟随，点击 **»** 恢复。长按 **»** 或「跟随最新」固定跟随，点击图钉解除。
 
 也可以从命令行打开文件。以下示例使用 PowerShell，将程序名和文件路径换成本机实际值。
 
 ~~~powershell
-& ".\LogCatchNative-1.18.23-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.24-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
+
+> **保留采集记录**　查看实时或已恢复的采集记录时，选择 **新建项目** 可保留当前窗口。**覆盖并打开** 会停止采集并替换当前视图。这里不使用本地文件的追加偏好。
+
+### HarmonyOS NEXT 日志
+
+实时采集使用 HDC。导入本地编码日志时，请同时选择同目录的 `hilog_dict` 字典包。可在偏好设置指定 `hilogtool.exe`。当前支持导出工作台内的日志，暂停从手机直接拉取落盘日志。
+
+### 管理项目文件
+
+点击底部文件数，查看路径、行数以及跳过和失败的文件。支持搜索、拖选、Shift 连选和全选搜索结果。点击 **重载** 应用选择。取消勾选后，文件保留在列表和磁盘中。再次勾选时，若源文件已丢失，可确认移除失效记录。
+
+追加时按 Windows 路径去重，压缩包成员按原包路径和内部路径区分。相同内容复制到另一目录仍视为新文件。
+
+<a id="walkthrough"></a>
 
 ## 示例：排查请求超时与重试
 
@@ -94,7 +70,7 @@ foreach ($millions in 1, 10) {
 - **组合条件**。AND 和 OR 从左到右计算。例如 `timeout OR retry AND Network` 等价于 `(timeout OR retry) AND Network`。正则模式下也可用 `timeout|retry|HTTP 5[0-9]{2}` 查找多种异常。
 - **单独调整规则**。每条条件独立保存颜色、大小写、正则和全词匹配选项。右键条件可一次调整多个选项，也可以排除或临时禁用条件。
 - **按进程和级别缩小范围**。进程列表可多选 10 项，收起时统一应用，按 **Esc** 放弃改动。已选进程在下次展开时置顶。采集期间会按名称重新查找重启后的进程。进程和日志级别筛选只影响命中结果。
-- **控制执行时机**。偏好设置中，自动模式在追加或修改筛选条件后执行，手动模式允许先调整多条条件，再按 **Enter** 或点击搜索。常用组合可以加入收藏、填写描述或通过 JSON 分享。导入时默认追加并按关键词去重，保留原有设置。覆盖会替换整个收藏库。
+- **控制执行时机**。偏好设置中，自动模式在追加或修改筛选条件后执行，手动模式允许先调整多条条件，再按 **Enter** 或点击搜索。常用组合可以加入收藏、填写描述或通过 JSON 分享。导入时默认追加并按关键词去重，保留原有设置。覆盖会替换整个收藏库。 直接使用或追加条件后收藏面板保持打开，按 **Esc** 关闭。
 
 ### 2. 在窗口内查找并回看原文
 
@@ -129,8 +105,11 @@ foreach ($millions in 1, 10) {
 - 可生成单个文件或多个文件。默认每卷 100 MiB，可修改。分卷保留完整日志行，因此单行超出上限时文件可能更大。
 - 文件按首行的本地时间命名，重名自动追加序号。全部时间导出时，首行无法确定时间则使用导出时间。
 
+<a id="projects"></a>
+
 ## 项目、存储与升级
 
+- 从打开菜单选择「打开最近项目」进入项目管理。底部铃铛保留当前项目最近 80 条通知，清理项目时一并删除。
 - 每个窗口独立使用一个项目。新建项目会保留原项目，在项目管理中可按名称、文件或设备搜索，支持重命名、多选打开和批量清理。通过「更多 → 使用引导」可重看包括右键菜单在内的 13 步引导。**请保留本地源文件**，项目索引依赖它们。
 - 默认每轮累计采集 2 小时，每项目 10 GiB，先到达的上限生效。时长到限后手动开始新一轮可保留旧日志。空间到限后可新建项目或调整偏好设置。
 - 默认用户目录为 `%APPDATA%\LogCatchNative`，可用 `--user-data-dir="D:\LogCatchData"` 指定独立目录。偏好设置中的项目缓存路径对新窗口生效。旧项目保留在原目录，切回原路径并重新打开窗口即可访问，留空恢复默认。
@@ -138,6 +117,77 @@ foreach ($millions in 1, 10) {
 - 应用检查本仓库最新正式版。免安装版另存新版 EXE，保留原程序。普通和离线安装版共用安装更新渠道，确认后运行安装向导。离线电脑需手动复制新离线包。1.18.11 指向旧仓库，需先手动升级一次。
 - 发布使用 `v主版本.次版本.修订号` 标签，文件名版本不带 `v`。同一正式版应提供免安装和普通安装文件，另可附加离线包。更新器按安装类型选择文件，校验长度和 GitHub 提供的 SHA-256。
 
+<a id="performance"></a>
+
+## 大日志性能实测
+
+在 **1,000 万行**日志中忽略大小写搜索 `ERROR`，引擎用 **122.0 ms** 找到 10 万条记录。文件和查询条件都没变时，重开可复用索引和命中结果，本次实测耗时 **15.2 ms**。
+
+| 日志规模 | 首次建索引 | 搜索 `ERROR` | 复用缓存重开 | 读取 200 行 |
+| --- | ---: | ---: | ---: | ---: |
+| 100 万行（99.86 MB） | 23.1 ms | 17.5 ms | 3.7 ms | 0.85 ms |
+| 1,000 万行（998.6 MB） | 136.5 ms | 122.0 ms | 15.2 ms | 0.88 ms |
+
+引擎按块并行扫描文件，按原始顺序合并结果。浏览时按索引读取日志，窗口只渲染可见区域附近的行。测试中，日志量增加到 10 倍，建索引和搜索耗时随之增加，但读取 200 行仍在 1 ms 以内。
+
+<details>
+<summary>测试环境与复现方法</summary>
+
+Windows 11 专业版，Intel Core i5-13490F，LogCatch Native v1.18.16 Release x64。[测试程序](tests/engine.cpp) 每轮生成含中文的 UTF-8 日志，每 100 行有 1 行包含 `ERROR`。每种规模运行 5 次，表中取中位数。读取 200 行的耗时先在每轮取 50 次平均值，包含行标识和 JSON 构造。
+
+文件刚写入，可能命中系统缓存。计时不含程序启动、界面传输和绘制。冷盘读取、复杂正则和日志行长度都会影响结果。按[构建说明](#架构与构建)完成 `-Tests` 构建后，在仓库根目录运行以下 PowerShell 命令。
+
+```powershell
+foreach ($millions in 1, 10) {
+    1..5 | ForEach-Object { ./build/release/engine-test.exe $millions }
+}
+```
+
+</details>
+
+### 千万行日志对比测试
+
+反复排查大日志时，最影响节奏的是每次改关键词后都要等结果。对同一份接近 1 GB 的日志，Notepad++ 列出 10 万条匹配需要约 **3.2 秒**，LogCatch 用约 **0.24 秒**完成筛选并显示首屏，查询耗时约为 Notepad++ 的 **1/13**。
+
+| 操作 | LogCatch Native 1.18.16 | Notepad++ 8.8.7 | LogCatch 节省的时间 |
+| --- | ---: | ---: | ---: |
+| 启动应用并加载 1,000 万行 | **820 ms** | 1,261 ms | 35% |
+| 忽略大小写查找 `error`，命中 10 万行 | **244 ms** | 3,210 ms | 92% |
+
+<details>
+<summary>两款应用如何计时</summary>
+
+在同一台 Windows 11 电脑上交替测试，每款应用各启动 3 次，取中位数。使用同一份 998.6 MB 的 UTF-8 合成日志，未清空系统文件缓存。LogCatch 每次使用新项目，Notepad++ 使用独立实例，禁用插件和会话恢复。
+
+- **加载**从启动进程开始。LogCatch 计到索引完成、总行数正确且首屏已有日志行；Notepad++ 计到编辑器可见且载入字节数与文件一致。
+- **查询**从提交已输入的关键词开始。Notepad++ 执行“在当前文件中查找”，等待全部匹配写入结果窗口。LogCatch 建立完整命中索引，显示命中总数和首屏高亮，后续按需渲染。上表衡量这两种实际操作的等待时间，包含界面自动化开销。
+- 结果随文件大小和命中数量变化。例如在 300 万行的预试中，LogCatch 启动加载没有表现出同样的优势。
+
+</details>
+
+<a id="build"></a>
+
+## 架构与构建
+
+Win32 和 C++20 管理窗口、设备、扫描、项目及更新。ui 包含原版渲染模块与 WebView2 消息桥。页面资源编译进 EXE，从本地内存提供。WebView2 使用系统运行时，快速重启时可能使用备用配置目录。RE2 静态链接，Unicode 处理使用系统 ICU。文件按块并行处理，按原顺序发布结果。行偏移和命中索引映射到磁盘，实时数据写入项目的 logs.bin。
+
+在 VS 2022 桌面 C++ 工作负载、Windows SDK、PowerShell 7 和 NSIS 3 环境中执行。首次构建下载并校验固定版本的 WebView2 SDK 与 RE2。构建无需 Electron 或 Node.js。
+
+~~~powershell
+./build.ps1 -Tests -Millions 10 -Package
+./tests/startup.ps1 -Runs 2
+~~~
+
+执行 `./build.ps1 -Tests -Offline` 可同时生成三种文件。构建离线包会从微软获取完整的 x64 运行库，普通构建无需下载它。随后可运行 `./build/release/runtime-test.exe --live` 联网校验引导程序并验证离线文件签名，测试不会安装运行库。
+
+可选的差分和窗口测试使用 Node.js、Playwright 和相邻的原版项目及其已安装依赖。窗口测试仅为测试进程启用临时调试端口和独立配置目录。
+
+~~~powershell
+node tests/query-diff.cjs build/release/query-test.exe
+node tests/ui.cjs
+~~~
+
+真机采集和实际安装升级仍需实机验证。
 
 ## 源码阅读指南
 
@@ -165,26 +215,14 @@ clang-format --dry-run --Werror $nativeFiles.FullName
 prettier --check 'ui/*.js' 'ui/*.css' 'ui/*.html' 'tests/*.cjs'
 ~~~
 
-## 架构与构建
+<a id="contributing"></a>
 
-Win32 和 C++20 管理窗口、设备、扫描、项目及更新。ui 包含原版渲染模块与 WebView2 消息桥。页面资源编译进 EXE，从本地内存提供。WebView2 使用系统运行时，快速重启时可能使用备用配置目录。RE2 静态链接，Unicode 处理使用系统 ICU。文件按块并行处理，按原顺序发布结果。行偏移和命中索引映射到磁盘，实时数据写入项目的 logs.bin。
+## 参与贡献
 
-在 VS 2022 桌面 C++ 工作负载、Windows SDK、PowerShell 7 和 NSIS 3 环境中执行。首次构建下载并校验固定版本的 WebView2 SDK 与 RE2。构建无需 Electron 或 Node.js。
+请先搜索 [已有问题](https://github.com/RosesJack/LogCatch_native/issues)。报告问题时请提供应用版本、Windows 版本、日志来源、复现步骤以及预期和实际结果。优先使用模拟日志，分享前移除设备标识、账号和令牌。
 
-~~~powershell
-./build.ps1 -Tests -Millions 10 -Package
-./tests/startup.ps1 -Runs 2
-~~~
+提交改动时请附测试步骤。界面变更请附截图，同步维护中英文文案和操作技巧。发布检查见 [AGENTS.md](AGENTS.md)。
 
-执行 `./build.ps1 -Tests -Offline` 可同时生成三种文件。构建离线包会从微软获取完整的 x64 运行库，普通构建无需下载它。随后可运行 `./build/release/runtime-test.exe --live` 联网校验引导程序并验证离线文件签名，测试不会安装运行库。
+## 许可证
 
-可选的差分和窗口测试使用 Node.js、Playwright 和相邻的原版项目及其已安装依赖。窗口测试仅为测试进程启用临时调试端口和独立配置目录。
-
-~~~powershell
-node tests/query-diff.cjs build/release/query-test.exe
-node tests/ui.cjs
-~~~
-
-真机采集和实际安装升级仍需实机验证。
-
-Apache-2.0，见 LICENSE、NOTICE 及 third_party 中的许可文件。
+本项目使用 [Apache License 2.0](LICENSE)。版权声明见 [NOTICE](NOTICE)，第三方许可见 [third_party](third_party)。

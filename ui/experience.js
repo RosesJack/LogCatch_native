@@ -12,16 +12,146 @@
   tip.setAttribute('role', 'status');
   tip.hidden = true;
   document.body.append(tip);
-  let timer, queuedTip;
+  // 每个项目独立保存。被遮挡或排队的 Toast 重新显示时不会重复写入。
+  const bell = el('button');
+  bell.id = 'project-notices';
+  bell.setAttribute('aria-haspopup', 'dialog');
+  bell.innerHTML =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 20a2.5 2.5 0 0 0 4 0"/></svg>';
+  document.querySelector('.statusbar').append(bell);
+  const title = t('项目通知', 'Project notifications');
+  function unread(value) {
+    bell.classList.toggle('unread', !!value);
+    bell.title = title + (value ? t(' · 有未读消息', ' · Unread') : '');
+    bell.setAttribute('aria-label', bell.title);
+  }
+  const notices = (op, data = {}) => api['project-notices']({ op, ...data });
+  unread(false);
+  notices('status')
+    .then((state) => unread(state.unread))
+    .catch(console.warn);
+  api.onNoticesCleared(() => unread(false));
+  function record(message) {
+    unread(true);
+    notices('push', { message: String(message).slice(0, 1500), time: Date.now() }).catch(
+      console.warn,
+    );
+  }
+  bell.onclick = async () => {
+    const box = el('dialog', '', 'app-question import-report notice-center');
+    const header = el('div', '', 'report-head'),
+      clear = el('button', t('清空记录', 'Clear history')),
+      close = el('button', '×');
+    close.setAttribute('aria-label', t('关闭', 'Close'));
+    const list = el('div', '', 'notice-history');
+    header.append(el('strong', title), clear, close);
+    box.append(
+      header,
+      el('small', t('仅保留当前项目最近 80 条通知', 'Last 80 notifications for this project')),
+      list,
+    );
+    box.onclose = () => {
+      box.remove();
+      if (queuedTip) {
+        const message = queuedTip;
+        queuedTip = null;
+        displayTip(message);
+      }
+    };
+    box.onkeydown = (e) => e.stopPropagation();
+    close.onclick = () => box.close();
+    document.body.append(box);
+    box.showModal();
+    ux.play(
+      box,
+      [
+        { opacity: 0, translate: '0 6px' },
+        { opacity: 1, translate: '0 0' },
+      ],
+      { duration: 160 },
+    );
+    async function load(op) {
+      clear.disabled = true;
+      try {
+        const { rows } = await notices(op);
+        unread(false);
+        list.replaceChildren();
+        if (!rows.length) list.append(el('p', t('本项目暂无通知', 'No notifications yet')));
+        const format = new Intl.DateTimeFormat(en ? 'en' : 'zh-CN', {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        });
+        for (const row of rows.reverse()) {
+          const item = el('article');
+          item.append(el('small', format.format(row.time)), el('div', row.message));
+          list.append(item);
+        }
+        clear.disabled = !rows.length;
+        clear.textContent = t('清空记录', 'Clear history');
+        clear.onclick = () => {
+          clear.textContent = t('确认清空', 'Confirm clear');
+          clear.onclick = () => load('clear');
+        };
+      } catch (error) {
+        list.textContent = error.message;
+      }
+    }
+    await load('read');
+  };
+  let timer,
+    queuedTip,
+    sequence = 0,
+    pendingTip;
+  // 完全不可见时等窗口重新激活，再展示最新一条，避免在后台悄悄过期。
+  function resumeTip() {
+    if (pendingTip && !document.hidden) displayTip(pendingTip);
+  }
+  window.addEventListener('focus', resumeTip);
+  document.addEventListener('visibilitychange', resumeTip);
   window.showLogTip = (message) => {
+    record(message);
+    return displayTip(message);
+  };
+  async function displayTip(message) {
     if (document.querySelector('.app-question[open]')) {
       queuedTip = message;
       return;
     }
+    const ticket = ++sequence;
+    pendingTip = null;
+    const scale = devicePixelRatio;
+    const areas = await api['toast-area']().catch(() => [
+      [0, 0, innerWidth * scale, innerHeight * scale],
+    ]);
+    if (ticket !== sequence) return;
     clearTimeout(timer);
     tip.getAnimations().forEach((a) => a.cancel());
     tip.textContent = message;
     tip.hidden = false;
+    tip.style.visibility = 'hidden';
+    // 优先底部可容纳整条消息的区域，狭窄时允许折行。
+    const visible = (areas || [])
+      .map((r) => r.map((n) => n / scale))
+      .filter((r) => r[2] >= 120 && r[3] >= 48)
+      .sort((a, b) => b[1] + b[3] - a[1] - a[3] || b[2] - a[2]);
+    for (const [x, y, w, h] of visible) {
+      tip.style.maxWidth = Math.min(560, w - 16) + 'px';
+      if (tip.offsetHeight + 8 > h) continue;
+      tip.style.left = x + w / 2 + 'px';
+      tip.style.bottom =
+        Math.max(0, innerHeight - y - h) + Math.min(16, (h - tip.offsetHeight) / 2) + 'px';
+      tip.style.visibility = 'visible';
+      break;
+    }
+    if (tip.style.visibility === 'hidden') {
+      tip.hidden = true;
+      pendingTip = message;
+      return;
+    }
     const frames = [
       { opacity: 0, translate: '0 8px' },
       { opacity: 1, translate: '0 0' },
@@ -35,7 +165,7 @@
       },
       Math.min(6000, 2400 + message.length * 26),
     );
-  };
+  }
   api.onImportNotice(window.showLogTip);
   // 状态栏只保留摘要。打开明细时再取索引统计，大目录每次仅绘制 80 行。
   const summary = el('button', '', 'import-summary');
@@ -46,16 +176,19 @@
   $('metrics').before(summary);
   let plan = {},
     current = 0,
+    inactive = 0,
     ready = false;
   const num = (n) => n.toLocaleString();
   const loaded = () => t('已加载 ', 'Loaded ') + num(current);
   const skipped = () => plan.skipped?.length || 0;
   const failures = () => plan.failed?.length || 0;
   function updateSummary() {
-    summary.hidden = !ready && !skipped() && !failures();
+    summary.hidden = !ready && !inactive && !skipped() && !failures();
     const label =
       [
-        ready ? loaded() + t(' 个文件', ' files') : t('导入明细', 'Import details'),
+        ready || inactive
+          ? loaded() + (inactive ? ' / ' + num(current + inactive) : '') + t(' 个文件', ' files')
+          : t('导入明细', 'Import details'),
         skipped() ? t('跳过 ', 'Skipped ') + num(skipped()) : '',
         failures() ? t('失败 ', 'Failed ') + num(failures()) : '',
       ]
@@ -70,7 +203,9 @@
   window.updateImportSummary = (stats) => {
     const done = stats.fileMode && stats.filesComplete;
     if (ready && !stats.fileMode && !shellScan) plan = {};
-    if (ready === done && current === (done ? stats.files.length : 0)) return;
+    const idle = stats.inactiveCount || 0;
+    if (inactive === idle && ready === done && current === (done ? stats.files.length : 0)) return;
+    inactive = idle;
     ready = done;
     current = done ? stats.files.length : 0;
     updateSummary();
@@ -87,6 +222,9 @@
       window.showLogTip(
         title +
           summary.textContent.slice(0, -3) +
+          (plan.duplicates
+            ? t(' · 跳过重复文件 ', ' · Duplicates skipped ') + num(plan.duplicates)
+            : '') +
           t('，点击底部文件数查看', '. Click the file count for details.'),
       );
     }
@@ -112,7 +250,7 @@
       const more = el('button');
       const rows = [Object.keys(counts), plan.skipped || [], plan.failed || []];
       const labels = [
-        t('项目已加载', 'In project'),
+        t('项目文件', 'Project files'),
         t('本次跳过', 'Skipped'),
         t('本次失败', 'Failed'),
       ];
@@ -124,6 +262,157 @@
       let active = failures() ? 2 : skipped() ? 1 : 0,
         matches,
         shown;
+      // 空值表示停用，0 则是已加载的空文件。只提交修改过的来源。
+      const initial = new Set(rows[0].filter((path) => counts[path] === null));
+      const removed = new Set(initial),
+        changed = new Set();
+      const hint = el(
+        'small',
+        t(
+          '勾选要在窗口显示的文件，点击“重载”生效。取消勾选会保留列表记录和原文件，可随时勾回。支持拖选和 Shift 连选。',
+          'Select files to show and click Reload. Unchecked files stay listed and on disk. Drag or Shift-click to select a range.',
+        ),
+        'report-hint',
+      );
+      const controls = el('div', '', 'report-selection'),
+        all = el('input'),
+        caption = el('label'),
+        status = el('span'),
+        save = el('button', t('重载', 'Reload'));
+      all.type = 'checkbox';
+      all.id = 'report-select-all';
+      caption.append(all, document.createTextNode(t('全选', 'Select all')));
+      save.id = 'report-save';
+      controls.append(caption, status, save);
+      let anchor = -1,
+        drag = null,
+        frame = 0,
+        selected = 0;
+      function sync() {
+        all.checked = matches.length > 0 && selected === matches.length;
+        all.indeterminate = selected > 0 && selected < matches.length;
+        all.disabled = !matches.length;
+        status.textContent =
+          t('已选 ', 'Selected ') +
+          num(rows[0].length - removed.size) +
+          ' / ' +
+          num(rows[0].length);
+        save.disabled = !changed.size;
+      }
+      function setRange(a, b, checked) {
+        for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+          const path = matches[i];
+          if (removed.has(path) !== checked) continue;
+          if (checked) removed.delete(path);
+          else removed.add(path);
+          if (initial.has(path) === checked) changed.add(path);
+          else changed.delete(path);
+          selected += checked ? 1 : -1;
+          const input = list.children[i]?.querySelector('input');
+          if (input) input.checked = checked;
+        }
+        sync();
+      }
+      all.onchange = () => {
+        anchor = -1;
+        if (matches.length) setRange(0, matches.length - 1, all.checked);
+      };
+      save.onclick = async () => {
+        save.disabled = true;
+        const paths = [...changed].filter((path) => removed.has(path));
+        const restore = [...changed].filter((path) => !removed.has(path));
+        try {
+          const options = { restore, keep: true };
+          let result = await detachProjectFiles(paths, options);
+          if (result.missing) {
+            const answer = await window.askLog(
+              'missing-source',
+              t(
+                '以下源文件已不存在，是否从项目文件列表中删除这些记录？',
+                'These source files no longer exist. Remove their entries from this project?',
+              ) +
+                '\n\n' +
+                result.missing.map(display).join('\n'),
+            );
+            if (answer.value !== 'yes') {
+              sync();
+              return;
+            }
+            result = await detachProjectFiles(paths, { ...options, forget: result.missing });
+            if (result.missing) {
+              sync();
+              return;
+            }
+          }
+          box.close();
+          window.showLogTip(
+            result.listOnly
+              ? t('已删除失效记录', 'Missing entries removed')
+              : t('已更新文件选择', 'File selection updated'),
+          );
+        } catch (error) {
+          sync();
+          window.showLogTip(error.message);
+        }
+      };
+      function endDrag() {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        drag = null;
+      }
+      // 仅拖选靠近边缘时逐帧滚动，跨过未显示部分时继续载入下一批。
+      function extend() {
+        frame = 0;
+        if (!drag) return;
+        const r = list.getBoundingClientRect(),
+          y = drag.y;
+        const step = y < r.top + 20 ? -12 : y > r.bottom - 20 ? 12 : 0;
+        if (
+          step > 0 &&
+          shown < matches.length &&
+          list.scrollTop + list.clientHeight >= list.scrollHeight - 24
+        )
+          page();
+        if (step) list.scrollTop += step;
+        const row = document
+          .elementFromPoint(r.left + 25, Math.max(r.top + 2, Math.min(y, r.bottom - 2)))
+          ?.closest('.report-row');
+        if (row && list.contains(row)) {
+          const index = Number(row.dataset.index);
+          if (index !== drag.last) {
+            setRange(drag.last, index, drag.checked);
+            anchor = drag.last = index;
+          }
+        }
+        if (step) frame = requestAnimationFrame(extend);
+      }
+      list.onpointerdown = (event) => {
+        const row = event.target.closest('.report-row');
+        if (active || !row || event.button !== 0 || !event.isPrimary) return;
+        event.preventDefault();
+        const index = Number(row.dataset.index),
+          checked = removed.has(matches[index]);
+        const range = event.shiftKey && anchor >= 0;
+        const value = range ? !removed.has(matches[anchor]) : checked;
+        setRange(range ? anchor : index, index, value);
+        if (!range) anchor = index;
+        list.setPointerCapture(event.pointerId);
+        drag = { last: index, checked: value, y: event.clientY };
+      };
+      list.onpointermove = (event) => {
+        if (!drag) return;
+        drag.y = event.clientY;
+        if (!frame) frame = requestAnimationFrame(extend);
+      };
+      list.onlostpointercapture = endDrag;
+      list.onpointercancel = endDrag;
+      list.onpointerup = () => {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          extend();
+        }
+        endDrag();
+      };
       function page() {
         const until = Math.min(shown + 80, matches.length);
         const fragment = document.createDocumentFragment();
@@ -133,9 +422,33 @@
           const item = el('div', '', 'report-row');
           item.append(
             el('span', full.split(' › ').pop().split(/[\\/]/).pop()),
-            el('span', active ? labels[active] : num(counts[path]) + t(' 行', ' lines')),
+            el(
+              'span',
+              active
+                ? labels[active]
+                : initial.has(path)
+                  ? t('未加载', 'Not loaded')
+                  : num(counts[path]) + t(' 行', ' lines'),
+            ),
             el('small', full),
           );
+          if (!active) {
+            const index = shown,
+              check = el('input');
+            check.type = 'checkbox';
+            check.checked = !removed.has(path);
+            check.setAttribute('aria-label', full);
+            check.onclick = (event) => {
+              if (event.detail) {
+                event.preventDefault();
+                return;
+              }
+              setRange(index, index, check.checked);
+              anchor = index;
+            };
+            item.dataset.index = index;
+            item.prepend(check);
+          }
           fragment.append(item);
         }
         list.append(fragment);
@@ -150,6 +463,18 @@
         matches = key
           ? rows[active].filter((path) => display(path).toLowerCase().includes(key))
           : rows[active];
+        endDrag();
+        hint.hidden = active !== 0;
+        anchor = -1;
+        controls.hidden = active !== 0;
+        selected = matches.length;
+        if (!active) {
+          for (const path of matches) if (removed.has(path)) selected--;
+          caption.lastChild.textContent = key
+            ? t('全选搜索结果', 'Select matches')
+            : t('全选', 'Select all');
+          sync();
+        }
         shown = 0;
         list.replaceChildren();
         list.scrollTop = 0;
@@ -173,6 +498,8 @@
       box.append(header);
       if (plan.importPlan) {
         const totals = [t('本次扫描 ', 'Scanned ') + num(plan.found) + t(' 项', ' entries')];
+        if (plan.duplicates)
+          totals.push(t('跳过重复文件 ', 'Duplicates skipped ') + num(plan.duplicates));
         if (plan.unpacked) totals.push(t('其中包内文件 ', 'In archives ') + num(plan.unpacked));
         if (plan.append)
           totals.push(
@@ -183,8 +510,11 @@
           );
         box.append(el('p', totals.join(' · ')));
       }
-      box.append(tabs, search, list, more);
-      box.onclose = () => box.remove();
+      box.append(tabs, search, hint, controls, list, more);
+      box.onclose = () => {
+        endDrag();
+        box.remove();
+      };
       document.body.append(box);
       render();
       box.showModal();
@@ -207,6 +537,12 @@
   // 使用现有主题对话框，长路径清单仅在加载完成后展示一次。
   api.onImportFailures((paths) => {
     const failed = [...new Set(paths)];
+    record(
+      t('文件打开失败，已跳过 ', 'Could not open files: ') +
+        failed.length +
+        '\n' +
+        failed.slice(0, 10).join('\n'),
+    );
     plan.failed = failed;
     updateSummary();
     window.askLog(
@@ -225,6 +561,12 @@
     switch (kind) {
       case 'import-failures':
         return [t('文件打开失败', 'Files skipped'), details, []];
+      case 'missing-source':
+        return [
+          t('源文件已不存在', 'Source file missing'),
+          details,
+          [['yes', t('从列表删除', 'Remove from list')]],
+        ];
       case 'detach-source':
         return [t('移除文件？', 'Remove file?'), details, [['yes', t('移除', 'Remove')]]];
       case 'delete-favorites':
@@ -248,6 +590,18 @@
             ['include', t('一并加载', 'Include')],
           ],
           true,
+        ];
+      case 'replace-live':
+        return [
+          t('在哪里打开本地日志？', 'Where should local logs open?'),
+          t(
+            '新建项目会保留当前窗口和采集记录。覆盖将停止采集，用本地日志替换当前窗口的实时日志。',
+            'A new project keeps this window and its captured logs. Replacing stops capture and replaces the live logs here with local files.',
+          ),
+          [
+            ['new', t('新建项目', 'New project')],
+            ['current', t('覆盖并打开', 'Replace and open')],
+          ],
         ];
       case 'importPolicy':
         return [
@@ -338,7 +692,7 @@
         if (queuedTip) {
           const text = queuedTip;
           queuedTip = null;
-          window.showLogTip(text);
+          displayTip(text);
         }
         resolve({ value, remember: !!value && check.checked });
       };
@@ -408,8 +762,8 @@
       '#toolbar-open|#toolbar-more',
       '打开文件与文件夹',
       'Open files and folders',
-      '可多选文件、递归打开文件夹，或直接拖入。已有日志时可新建项目或按时间追加，记住的选择可在偏好设置中重置。',
-      'Select files, scan a folder including subfolders, or drop files here. Append in time order or open a new project. Reset remembered choices in Preferences.',
+      '可多选文件、递归打开文件夹或拖入文件。打开最近项目可进入项目管理。本地日志可按时间追加，实时日志可新建项目或覆盖。',
+      'Open files, folders or recent projects. Append local files in time order. For live logs, open a new project or replace the current view.',
     ],
     [
       '#devices|#device-toggle|#toolbar-more',

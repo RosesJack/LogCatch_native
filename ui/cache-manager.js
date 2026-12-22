@@ -249,8 +249,9 @@
       $('toolbar-more').focus();
     }
   };
+  // 打开菜单与更多菜单共用项目管理，不额外展开另一层菜单。
   button.onclick = async () => {
-    $('toolbar-more').click();
+    if ($('toolbar-more').getAttribute('aria-expanded') === 'true') $('toolbar-more').click();
     overlay.hidden = false;
     search.value = '';
     await run(load);

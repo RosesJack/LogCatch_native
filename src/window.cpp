@@ -214,7 +214,8 @@ struct Window {
                     text.resize(fit);
                     text += L"…";
                 }
-                text += L"  ";
+                // 标题与编辑图标之间保留一个窄空格。
+                text += L"\u2009";
                 GetTextExtentPoint32W(dc, text.c_str(), int(text.size()), &prefix);
                 SelectObject(dc, old);
             }

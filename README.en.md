@@ -1,60 +1,20 @@
+# LogCatch Native
+
 [简体中文](README.md) · **English**
 
-# LogCatch Native
+[![Release](https://img.shields.io/github/v/release/RosesJack/LogCatch_native?label=Release)](https://github.com/RosesJack/LogCatch_native/releases/latest) ![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4) ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C) [![Apache 2.0](https://img.shields.io/badge/License-Apache--2.0-467042)](LICENSE)
 
 Capture Android and HarmonyOS NEXT logs on Windows or open local UTF-8 files. Keep the full log on the left and matching lines on the right. Click a match’s line number to see what happened before and after it.
 
-**[Download the latest release](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [Release notes](https://github.com/RosesJack/LogCatch_native/releases) · [Report an issue](https://github.com/RosesJack/LogCatch_native/issues) · [Benchmarks](#large-log-benchmarks) · [Build and test](#build-and-test)
+**[Download the latest release](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [Release notes](https://github.com/RosesJack/LogCatch_native/releases) · [Report an issue](https://github.com/RosesJack/LogCatch_native/issues)
+
+[Downloads](#download) · [Quick start](#start) · [Walkthrough](#walkthrough) · [Projects](#projects) · [Benchmarks](#performance) · [Build](#build) · [Contributing](#contributing)
 
 ![All 600 log lines on the left and 90 timeout or retry matches on the right](docs/media/en-overview.png)
 
 > The screenshots and recordings use synthetic logs in the v1.18.16 development build. Check the release notes for features available in published builds.
 
-## Large log benchmarks
-
-A case-insensitive search for `ERROR` found 100,000 matches in **10 million lines** in **122.0 ms**. With the file and query unchanged, the engine reused the index and matches in **15.2 ms**.
-
-| Log size | Initial index | Search for `ERROR` | Reopen with cache | Read 200 rows |
-| --- | ---: | ---: | ---: | ---: |
-| 1 million lines (99.86 MB) | 23.1 ms | 17.5 ms | 3.7 ms | 0.85 ms |
-| 10 million lines (998.6 MB) | 136.5 ms | 122.0 ms | 15.2 ms | 0.88 ms |
-
-The engine scans chunks in parallel and merges results in file order. The viewer uses the index to retrieve rows and renders only those near the viewport. With ten times as many lines, indexing and searching took longer, while reading 200 indexed rows still took less than 1 ms in this test.
-
-<details>
-<summary>Test environment and reproduction steps</summary>
-
-Windows 11 Pro, Intel Core i5-13490F, LogCatch Native v1.18.16 Release x64. The [benchmark](tests/engine.cpp) generates a UTF-8 log with Chinese text and one `ERROR` every 100 lines. Each value is the median of five runs per size. Each run averages 50 reads of 200 rows, including row keys and JSON construction.
-
-Windows may cache the freshly written file. Timings exclude startup, UI transfer and rendering. Cold disk reads, complex regular expressions and different line lengths can change the results. After [building with `-Tests`](#build-and-test), run these PowerShell commands from the repository root.
-
-```powershell
-foreach ($millions in 1, 10) {
-    1..5 | ForEach-Object { ./build/release/engine-test.exe $millions }
-}
-```
-
-</details>
-
-### Where Notepad++ slows down on 10 million lines
-
-When you refine a query repeatedly, waiting for the results interrupts the investigation. On the same nearly 1 GB log, Notepad++ took **3.2 seconds** to list 100,000 matches. LogCatch indexed all matches and showed the first screen in **0.24 seconds**, about **1/13** of the wait.
-
-| Operation | LogCatch Native 1.18.16 | Notepad++ 8.8.7 | Time saved with LogCatch |
-| --- | ---: | ---: | ---: |
-| Launch and load 10 million lines | **820 ms** | 1,261 ms | 35% |
-| Find `error` ignoring case, 100,000 matching lines | **244 ms** | 3,210 ms | 92% |
-
-<details>
-<summary>How we timed the applications</summary>
-
-We alternated applications on the same Windows 11 PC and took the median of three runs per application. Both opened the same 998.6 MB synthetic UTF-8 log without flushing the OS file cache. LogCatch used a fresh project each time. Notepad++ ran in a separate instance with plugins and session restore disabled.
-
-- **Loading** started at process launch. For LogCatch, timing ended when indexing finished, the total line count was correct and the first rows were present. For Notepad++, timing ended when the editor was visible and the loaded byte count matched the file size.
-- **Searching** started when submitting the prefilled keyword. Notepad++ ran Find All in Current Document and populated the results pane. LogCatch indexed all matches and displayed the count and first highlighted rows, rendering further rows on demand. These timings include UI automation overhead.
-- Results depend on file size and match count. In a preliminary test with 3 million lines, LogCatch did not show the same loading advantage.
-
-</details>
+<a id="download"></a>
 
 ## Choose a Windows x64 download
 
@@ -68,20 +28,36 @@ Windows 10 22H2 or Windows 11 is recommended. Under **Assets** on the release pa
 
 Both installers let you choose the destination, create shortcuts and open files or folders from File Explorer’s context menu. The portable edition also saves data in your user profile. The bootstrapper progress indicator covers the initial download only. You can retry failed setup, and uninstalling LogCatch leaves the shared runtime in place.
 
+<a id="start"></a>
+
 ## Open logs or start capturing
 
 Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other archives. Format support depends on the Windows archive component. Password prompts are unavailable. Each import allows 8 levels, 50,000 entries and 8 GiB of cumulative output. Extracted files stay in the project cache until cleared. Right-click a log to open the outermost archive.
 
 - **Try the demo.** Open the **More** menu and start the demo to practice filtering and navigating logs without a device.
-- **Open local files.** Choose files, scan a folder recursively or drop files into the window. LogCatch asks about suspected non-log files by default. If logs are open, start a new project or append. Appending stops capture and keeps the collected records. Reset saved choices in Preferences. LogCatch orders files by the timestamp on each file’s first line. The status bar shows the file count. Right-click the log to hide file names or show short or full names. Reopening a project can reuse the disk index and scan appended data.
+- **Local files.** Select files, scan a folder recursively or drop files into the window. Non-log files are included by default. Choose Ask or Skip in Preferences. Start a new project or append to local logs in timestamp order. Right-click to change file name display.
 - **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable in **More**. Pausing the display keeps capture and its timer running.
-- **Follow the live stream.** Scrolling up leaves **Follow latest** on. New lines bring you back to the bottom. To stay on an older entry, turn off following or pause the display.
+- **Follow latest.** Scroll up quickly to stop following. Click **»** to resume. Hold **»** or **Follow latest** to pin following. Click the pin to release it.
 
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.23-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.24-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
+
+> **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and replaces the view. The local append preference does not apply.
+
+### HarmonyOS NEXT logs
+
+Use HDC for live capture. For encoded local logs, select the adjacent `hilog_dict` archive along with the logs. Set the path to `hilogtool.exe` in Preferences if needed. Export from the workspace remains available. Direct retrieval of persisted device logs is suspended.
+
+### Manage project files
+
+Click the file count to review paths, line counts, skipped files and failures. Search, drag, Shift-click or select all matches, then click **Reload**. Unchecked files stay in the list and on disk. When restoring a missing source, you can confirm removal of its entry.
+
+Appending checks Windows paths. Archive members are identified by the original archive path and internal path. Copies in different folders count as separate files.
+
+<a id="walkthrough"></a>
 
 ## Walkthrough: investigate a timeout and retry
 
@@ -94,7 +70,7 @@ Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color
 - **Combine conditions.** AND and OR evaluate from left to right. For example, `timeout OR retry AND Network` means `(timeout OR retry) AND Network`. With regex enabled, try `timeout|retry|HTTP 5[0-9]{2}` to catch several failure patterns.
 - **Tune each rule.** Rules keep their own color, case sensitivity, regex and whole-word settings. Right-click a rule to change several options together, exclude it or temporarily disable it.
 - **Narrow results by process and severity.** Check up to 10 processes. Close the list to apply the selection or press **Esc** to discard changes. Selected processes appear first when you reopen the list. During capture, LogCatch periodically looks up selected names to follow restarted processes. Process and severity filters affect **Matches** only.
-- **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON. Import defaults to appending unique keywords and keeping existing settings. Replace overwrites the collection.
+- **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON. Import defaults to appending unique keywords and keeping existing settings. Replace overwrites the collection. Favorites stays open after Use now or Append. Press **Esc** to close it.
 
 ### 2. Find a line and inspect its context
 
@@ -129,14 +105,67 @@ Export from **All logs** for full context or from **Matches** for filtered recor
 - Save a single file or split the output into parts. The default is 100 MiB per part. Each line stays intact, so a single oversized line can exceed the target size.
 - Each file uses the local timestamp of its first line. Duplicate names receive a numeric suffix. An all-time export falls back to the export time if the first timestamp is unavailable.
 
+<a id="projects"></a>
+
 ## Projects, storage and updates
 
+- Choose **Open recent projects** from Open to manage projects. The bell in the status bar keeps the last 80 notifications per project. Clearing the project removes them.
 - Each window owns one project. Start a new project to keep the current one for later. Search by project, file or device, rename a project, or open and clear projects in batches. Replay the 13-step guide, including context menus, under **More → Product tour**. **Keep the original local files** because their indexes refer to those files.
 - Capture stops after two cumulative hours per cycle or at 10 GiB per project by default, whichever comes first. Starting another cycle after the time limit keeps earlier logs. At the storage limit, start a new project or adjust the limit in Preferences.
 - User data defaults to `%APPDATA%\LogCatchNative`. Pass `--user-data-dir="D:\LogCatchData"` to isolate a profile. Changing the project cache folder in Preferences affects new windows. Old projects stay in their original folder. Switch back and open a new window to access them, or clear the field to restore the default.
 - This project builds on [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11. Its data is separate from the Electron edition. SQLite caches do not migrate automatically. Exchange themes and favorites through JSON.
 - The updater checks this repository’s latest stable release. Portable users choose a new EXE location and keep the previous copy. Both installed editions use the standard installer update channel. For disconnected machines, transfer a new offline installer manually. Version 1.18.11 still checks the original repository and needs a one-time manual upgrade.
 - For releases, tag `vMAJOR.MINOR.PATCH` and omit the leading `v` in asset names. Publish the portable EXE and standard installer together, optionally including the offline installer. The updater selects the matching package type and verifies the file length and GitHub SHA-256 digest.
+
+<a id="performance"></a>
+
+## Large log benchmarks
+
+A case-insensitive search for `ERROR` found 100,000 matches in **10 million lines** in **122.0 ms**. With the file and query unchanged, the engine reused the index and matches in **15.2 ms**.
+
+| Log size | Initial index | Search for `ERROR` | Reopen with cache | Read 200 rows |
+| --- | ---: | ---: | ---: | ---: |
+| 1 million lines (99.86 MB) | 23.1 ms | 17.5 ms | 3.7 ms | 0.85 ms |
+| 10 million lines (998.6 MB) | 136.5 ms | 122.0 ms | 15.2 ms | 0.88 ms |
+
+The engine scans chunks in parallel and merges results in file order. The viewer uses the index to retrieve rows and renders only those near the viewport. With ten times as many lines, indexing and searching took longer, while reading 200 indexed rows still took less than 1 ms in this test.
+
+<details>
+<summary>Test environment and reproduction steps</summary>
+
+Windows 11 Pro, Intel Core i5-13490F, LogCatch Native v1.18.16 Release x64. The [benchmark](tests/engine.cpp) generates a UTF-8 log with Chinese text and one `ERROR` every 100 lines. Each value is the median of five runs per size. Each run averages 50 reads of 200 rows, including row keys and JSON construction.
+
+Windows may cache the freshly written file. Timings exclude startup, UI transfer and rendering. Cold disk reads, complex regular expressions and different line lengths can change the results. After [building with `-Tests`](#build-and-test), run these PowerShell commands from the repository root.
+
+```powershell
+foreach ($millions in 1, 10) {
+    1..5 | ForEach-Object { ./build/release/engine-test.exe $millions }
+}
+```
+
+</details>
+
+### Comparison on 10 million lines
+
+When you refine a query repeatedly, waiting for the results interrupts the investigation. On the same nearly 1 GB log, Notepad++ took **3.2 seconds** to list 100,000 matches. LogCatch indexed all matches and showed the first screen in **0.24 seconds**, about **1/13** of the wait.
+
+| Operation | LogCatch Native 1.18.16 | Notepad++ 8.8.7 | Time saved with LogCatch |
+| --- | ---: | ---: | ---: |
+| Launch and load 10 million lines | **820 ms** | 1,261 ms | 35% |
+| Find `error` ignoring case, 100,000 matching lines | **244 ms** | 3,210 ms | 92% |
+
+<details>
+<summary>How we timed the applications</summary>
+
+We alternated applications on the same Windows 11 PC and took the median of three runs per application. Both opened the same 998.6 MB synthetic UTF-8 log without flushing the OS file cache. LogCatch used a fresh project each time. Notepad++ ran in a separate instance with plugins and session restore disabled.
+
+- **Loading** started at process launch. For LogCatch, timing ended when indexing finished, the total line count was correct and the first rows were present. For Notepad++, timing ended when the editor was visible and the loaded byte count matched the file size.
+- **Searching** started when submitting the prefilled keyword. Notepad++ ran Find All in Current Document and populated the results pane. LogCatch indexed all matches and displayed the count and first highlighted rows, rendering further rows on demand. These timings include UI automation overhead.
+- Results depend on file size and match count. In a preliminary test with 3 million lines, LogCatch did not show the same loading advantage.
+
+</details>
+
+<a id="build"></a>
 
 ## Build and test
 
@@ -183,5 +212,15 @@ $nativeFiles = Get-ChildItem src, tests -Recurse -File -Include *.cpp, *.h
 clang-format --dry-run --Werror $nativeFiles.FullName
 prettier --check 'ui/*.js' 'ui/*.css' 'ui/*.html' 'tests/*.cjs'
 ~~~
+
+<a id="contributing"></a>
+
+## Contributing
+
+Search [existing issues](https://github.com/RosesJack/LogCatch_native/issues) first. Include the app and Windows versions, log source, steps to reproduce, expected outcome and actual behavior. Prefer synthetic logs. Remove device identifiers, accounts and tokens before sharing.
+
+Include test steps with your change. For UI changes, attach screenshots and update both translations and usage tips. See [AGENTS.md](AGENTS.md) for release checks.
+
+## License
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and the licenses in [third_party](third_party).

@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.23-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.24-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -69,6 +69,12 @@ async function open(args) {
   await p.waitForFunction(
     () => typeof views !== 'undefined' && !document.documentElement.hasAttribute('data-starting'),
   );
+  // 等待初始布局触发首次引导，避免下一次打开时与导入确认框重叠。
+  await p.evaluate(() => window.initialLayoutReady);
+  // 快速重启可能使用临时 WebView 配置，导入确认框会盖住已在首次启动验证过的引导。
+  if (args.length && ['report', 'recover'].includes(process.argv[3])) {
+    await p.evaluate(() => document.querySelector('.tour-card .question-actions button')?.click());
+  }
   if (await p.locator('.tour-card').count()) {
     await p.click('.tour-card .primary');
     await p.waitForFunction(() =>
@@ -300,14 +306,14 @@ async function checkImportUi() {
   });
   await p.locator('.favorite-append').first().click();
   await p.waitForFunction(
-    (n) => rules.length === n + 1 && !queryPending && $('favorites-panel').hidden,
+    (n) => rules.length === n + 1 && !queryPending && !$('favorites-panel').hidden,
     count,
   );
   assert.equal(await p.evaluate(() => rules[1].color), '#119922');
-  await p.evaluate(() => $('favorites-toggle').click());
-  await p.waitForSelector('.favorite-actions button');
   await p.locator('.favorite-use').first().click();
   await p.waitForFunction((n) => rules.length === n && !queryPending, count);
+  assert.ok(await p.isVisible('#favorites-panel'));
+  await p.click('#favorites-close');
   // 从磁盘取得真实 File，将拖放事件送入窗口，检查未知格式策略、去重与时间排序。
   const extra = path.join(root, 'early.log'),
     other = path.join(root, 'other.md');
@@ -872,6 +878,33 @@ async function checkHeaderFind() {
   }
 }
 
+// 通过 WebView 的文件投放入口追加真实磁盘文件。
+async function appendBatch(batch) {
+  await p.evaluate(async () => {
+    await api.preferences({ importPolicy: 'append', nonLogPolicy: 'include' });
+    const input = document.createElement('input');
+    input.id = 'drop-test';
+    input.type = 'file';
+    input.multiple = input.hidden = true;
+    document.body.append(input);
+  });
+  const session = await p.context().newCDPSession(p);
+  const doc = await session.send('DOM.getDocument');
+  const { nodeId } = await session.send('DOM.querySelector', {
+    nodeId: doc.root.nodeId,
+    selector: '#drop-test',
+  });
+  await session.send('DOM.setFileInputFiles', { nodeId, files: batch });
+  await session.detach();
+  await p.evaluate(() => {
+    const dataTransfer = new DataTransfer();
+    for (const file of $('drop-test').files) dataTransfer.items.add(file);
+    $('hit-body').dispatchEvent(
+      new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }),
+    );
+  });
+}
+
 // 压缩包经过正常启动路径导入，检查嵌套来源和原始包关联。
 async function checkArchive() {
   const pack = (name, ...inputs) => {
@@ -905,6 +938,14 @@ async function checkArchive() {
   await p.fill('#import-report input', 'stream.log');
   assert.equal(await p.locator('.report-row').count(), 1);
   assert.match(await p.innerText('.report-list'), /2 行/);
+  await p.click('.report-row input');
+  await p.click('#report-save');
+  await p.waitForFunction(() => views.all.data?.count === 4 && !projectLoading);
+  await appendBatch([file]);
+  await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+  await p.click('#import-summary');
+  assert.equal(await p.locator('.report-row input:checked').count(), 3);
+  assert.equal(await p.locator('.report-row').count(), 3);
   await p.click('#import-report .report-head button');
   await p.click('#all-export-all');
   await p.waitForSelector('#export-settings[open]', { timeout: 3000 });
@@ -1025,6 +1066,246 @@ async function checkLocalHiLog(mode) {
   console.log('PASS', mode);
 }
 async function run() {
+  if (process.argv[3] === 'focus-fields') {
+    await open(files.slice(0, 2));
+    await p.waitForFunction(() => views.all.data?.count === 4 && !projectLoading);
+    async function verify(field, wrapper) {
+      await p.click(field);
+      assert.ok(
+        await p.evaluate(
+          ([field, wrapper]) => {
+            const input = document.querySelector(field),
+              node = wrapper ? input.closest(wrapper) : input;
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--ui-accent)';
+            node.parentElement.append(probe);
+            const accent = getComputedStyle(probe).color;
+            probe.remove();
+            const style = getComputedStyle(node);
+            return (
+              input === document.activeElement &&
+              (wrapper
+                ? style.borderTopColor === accent && getComputedStyle(input).outlineStyle === 'none'
+                : style.outlineColor === accent && style.outlineStyle === 'solid')
+            );
+          },
+          [field, wrapper],
+        ),
+        field,
+      );
+    }
+    await verify('#keyword', '.search-capsule');
+    await p.click('#all-body');
+    await p.keyboard.press('Control+f');
+    await verify('#all-find-query', '.find-field');
+    await p.keyboard.press('Escape');
+    await p.click('#favorites-toggle');
+    await verify('#favorite-search');
+    await verify('#favorite-name');
+    assert.equal(
+      await p.locator('#favorite-search').evaluate((e) => getComputedStyle(e).outlineStyle),
+      'none',
+    );
+    console.log('PASS focused fields');
+    return;
+  }
+  if (process.argv[3] === 'favorite-stay') {
+    await open(files.slice(0, 2));
+    await p.waitForFunction(() => views.all.data?.count === 4 && !projectLoading);
+    await p.evaluate(async () => {
+      for (let i = 0; i < 12; i++)
+        await api.favorites({
+          type: 'save',
+          name: 'group' + i,
+          rules: [{ text: 'needle' + i, color: '#cd2244' }],
+          mode: 'any',
+        });
+      $('favorites-toggle').click();
+    });
+    await p.waitForSelector('.favorite-use');
+    await p.fill('#favorite-search', 'group');
+    const list = p.locator('#favorite-list');
+    await p.locator('#favorites-panel').evaluate(async (n) => {
+      await Promise.allSettled(n.getAnimations().map((a) => a.finished));
+    });
+    await list.evaluate((n) => (n.scrollTop = n.scrollHeight));
+    const offset = await list.evaluate((n) => n.scrollTop);
+    for (const [selector, n] of [
+      ['.favorite-use', 1],
+      ['.favorite-append', 2],
+      ['.favorite-use', 1],
+    ]) {
+      await p
+        .locator(selector)
+        .nth(n === 2 ? -2 : -1)
+        .click();
+      await p.waitForFunction((n) => rules.length === n && !queryPending, n);
+      assert.ok(await p.isVisible('#favorites-panel'));
+      assert.equal(await p.inputValue('#favorite-search'), 'group');
+      assert.equal(await list.evaluate((n) => n.scrollTop), offset);
+    }
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#favorites-panel', { state: 'hidden' });
+    console.log('PASS favorites stay open, preserve search and scroll, Escape closes');
+    return;
+  }
+  if (process.argv[3] === 'notices') {
+    await open([]);
+    for (const trigger of ['.empty-open', '#toolbar-open']) {
+      await p.click(trigger);
+      await p.click('[data-target="recent-projects"]');
+      await p.waitForSelector('.project-cache-overlay:visible');
+      await p.click('#project-cache-close');
+    }
+    await appendBatch(files.slice(0, 2));
+    await p.waitForFunction(() => views.all.data?.count === 4 && !projectLoading);
+    await p.fill('#keyword', 'needle');
+    await p.press('#keyword', 'Enter');
+    await p.click('#rules .rule-text', { button: 'right' });
+    const label = await p.evaluate(() => L('text0421'));
+    await p.locator('#rule-context-menu button').filter({ hasText: label }).first().click();
+    await p.waitForSelector('.rule-editing');
+    await p.keyboard.press('Control+a');
+    assert.equal(await p.evaluate(() => getSelection().toString()), 'needle');
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => window.showLogTip('test-notification'));
+    await p.waitForSelector('#project-notices.unread');
+    await close();
+    await open([]);
+    await p.click('#project-notices.unread');
+    await p.waitForSelector('.notice-history article');
+    assert.match(await p.innerText('.notice-history'), /test-notification/);
+    assert.equal(await p.locator('#project-notices.unread').count(), 0);
+    const clear = p.locator('.notice-center button').first();
+    await clear.click();
+    await clear.click();
+    await p.waitForSelector('.notice-history p');
+    console.log('PASS project notices, recent projects and rule selection');
+    return;
+  }
+  // 即使已记住追加，采集期间及停止之后仍需明确选择是否覆盖。
+  if (process.argv[3] === 'live-switch') {
+    await open([]);
+    await p.evaluate(() => $('demo').click());
+    await p.waitForFunction(() => views.all.data?.count > 0);
+    await appendBatch(files.slice(0, 2));
+    const box = p.locator('[data-kind="replace-live"]');
+    await box.waitFor();
+    assert.equal(await box.locator('[data-value="append"]').count(), 0);
+    await box.locator('.question-actions button').first().click();
+    assert.ok(await p.evaluate(async () => (await api.stats()).running));
+    await p.click('#stop');
+    await p.waitForFunction(async () => !(await api.stats()).running);
+    await p.evaluate(() => {
+      void api['drop-files']([...$('drop-test').files]).then(showOpenedLogs);
+    });
+    await box.locator('.question-actions button').first().click();
+    await close();
+    await open([]);
+    await p.waitForFunction(() => views.all.data?.count > 0);
+    await appendBatch(files.slice(0, 2));
+    await p.locator('[data-kind="replace-live"] [data-value="current"]').click();
+    await p.waitForFunction(() => views.all.data?.count === 4 && !projectLoading);
+    assert.equal(await p.evaluate(async () => (await api.stats()).includeLive), false);
+    await p.evaluate(() => window.showLogTip('位置测试'));
+    await p.waitForSelector('.import-tip:visible');
+    assert.ok(
+      await p.evaluate(() => {
+        const r = document.querySelector('.import-tip').getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.top >= 0;
+      }),
+    );
+    console.log('PASS live switch and toast');
+    return;
+  }
+  if (process.argv[3] === 'selection') {
+    await open(files.slice(0, 12));
+    const waitRows = (n) =>
+      p.waitForFunction((n) => views.all.data?.count === n && !projectLoading, n, {
+        timeout: 6000,
+      });
+    await waitRows(24);
+    assert.deepEqual(
+      await p.evaluate(async () => {
+        const rule = { text: 'alpha', color: '#ff0000', join: 'or' };
+        const data = { type: 'save', name: 'same', rules: [rule] };
+        await api.favorites(data);
+        await api.favorites({ ...data, rules: [rule, { ...rule, text: 'beta' }] });
+        return (await api.favorites({ type: 'list' })).map((x) => x.rules.length).sort();
+      }),
+      [1, 2],
+    );
+    await p.click('#import-summary');
+    const checks = p.locator('.report-row input'),
+      unchecked = p.locator('.report-row input:not(:checked)');
+    await checks.first().click({ timeout: 3000 });
+    await checks.nth(3).click({ modifiers: ['Shift'] });
+    assert.equal(await unchecked.count(), 4);
+    await p.click('#report-select-all');
+    assert.equal(await unchecked.count(), 0);
+    await p.locator('.report-list').evaluate((node) => (node.scrollTop = 0));
+    const rect = await p.locator('.report-row').first().boundingBox();
+    await p.mouse.move(rect.x + 40, rect.y + 15);
+    await p.mouse.down();
+    await p.mouse.move(rect.x + 40, rect.y + rect.height * 2 + 15, { steps: 8 });
+    await p.mouse.up();
+    const removed = await unchecked.count();
+    assert.ok(removed >= 2);
+    await p.click('#report-save');
+    await waitRows(24 - removed * 2);
+    await p.click('#import-summary');
+    assert.equal(await checks.count(), 12);
+    assert.equal(await unchecked.count(), removed);
+    await p.click('#report-select-all');
+    await p.click('#report-save');
+    await waitRows(24);
+    await p.click('#import-summary');
+    await p.click('#report-select-all');
+    await p.click('#report-save');
+    await waitRows(0);
+    await p.click('#import-summary');
+    assert.equal(await unchecked.count(), 12);
+    await checks.first().click();
+    await p.click('#report-save');
+    await waitRows(2);
+    // Re-append the whole batch, including the files still in the project.
+    await appendBatch(files.slice(0, 13));
+    await waitRows(26);
+    await p.evaluate(() => api['drop-files']([...$('drop-test').files]));
+    await p.waitForFunction(
+      () => document.querySelector('.import-tip').textContent.includes('13 个重复文件'),
+      null,
+      { timeout: 4000 },
+    );
+    await waitRows(26);
+    // A disabled entry must survive a restart, including when its original is gone.
+    await p.click('#import-summary');
+    const missingPath = await checks.first().getAttribute('aria-label');
+    assert.ok(files.includes(missingPath));
+    await checks.first().click();
+    await p.click('#report-save');
+    await waitRows(24);
+    await close();
+    fs.unlinkSync(missingPath);
+    await open([]);
+    await waitRows(24);
+    await p.click('#import-summary');
+    const disabled = p.locator('.report-row input:not(:checked)');
+    assert.equal(await disabled.count(), 1);
+    await disabled.click();
+    await p.click('#report-save');
+    const prompt = p.locator('[data-kind="missing-source"]');
+    await prompt.waitFor();
+    assert.ok((await prompt.innerText()).includes(missingPath));
+    await prompt.locator('.question-actions button').first().click();
+    await p.click('#report-save');
+    await prompt.locator('[data-value="yes"]').click();
+    await p.click('#import-summary');
+    assert.equal(await p.locator('.report-row input').count(), 12);
+    await waitRows(24);
+    console.log('PASS selection, append, favorites, restart and missing file');
+    return;
+  }
   if (process.argv[3]?.startsWith('local-')) return checkLocalHiLog(process.argv[3]);
   if (process.argv[3] === 'recover') return checkArchiveRecovery();
   if (process.argv[3] === 'report') {

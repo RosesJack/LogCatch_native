@@ -123,7 +123,12 @@ bool Project::claim(const string& key) {
     id = key;
     meta = std::move(info);
     try {
-        recoverArchives(dir, meta.at("files"));
+        // 未勾选的压缩包成员仍属于项目，重启时保留对应缓存。
+        auto retained = meta.at("files");
+        if (meta.contains("inactiveFiles"))
+            for (const auto& file : meta.at("inactiveFiles"))
+                retained.push_back(file);
+        recoverArchives(dir, retained);
     } catch (const std::exception&) { /* 清理失败不能阻止项目恢复。 */
     }
     return true;
@@ -346,11 +351,13 @@ static void clearArchives(const fs::path& dir) {
 void Project::erase(const string& key) {
     auto p = directory(key);
     if (key == id) {
+        DeleteFileW((dir / "notifications.json").c_str());
         clearArchives(dir);
         Engine::erase(dir);
         meta["cleared"] = true;
         meta["captureElapsed"] = 0;
         meta["files"] = array;
+        meta.erase("inactiveFiles");
         meta.erase("includeLive");
         meta.erase("query");
         save();
@@ -360,6 +367,7 @@ void Project::erase(const string& key) {
     require(handle != INVALID_HANDLE_VALUE, "text0260");
     try {
         require(str(readJson(p / "project.json"), "id") == key, "text0259");
+        DeleteFileW((p / "notifications.json").c_str());
         clearArchives(p);
         Engine::erase(p);
         require(DeleteFileW((p / "project.json").c_str()), "text0259");

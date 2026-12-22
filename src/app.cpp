@@ -2,6 +2,9 @@
 #include "app.h"
 #include "archives.h"
 #include "dialogs.h"
+#include <dwmapi.h>
+#include <map>
+#include <set>
 #include <psapi.h>
 #include <shellapi.h>
 
@@ -182,6 +185,11 @@ Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json
                                                {"failed", std::move(failed)},
                                                {"includeLive", includeLive},
                                                {"query", normalizeQuery(settings.data)}});
+        // 追加已停用的文件即重新启用。
+        if (project.meta.contains("inactiveFiles")) {
+            auto& idle = project.meta["inactiveFiles"];
+            idle = inactiveAfterImport(project.dir, idle, sources);
+        }
         project.meta["files"] = std::move(sources);
         project.meta["includeLive"] = includeLive;
         project.meta["source"] = localize(english, "text0167");
@@ -205,6 +213,7 @@ void Workbench::clearCurrent() {
     engine.reset();
     try {
         project.erase(project.id);
+        send("notices-cleared", nullptr);
         settings.data.update(normalizeQuery(object));
         settings.data["pausedFilters"] = object;
         settings.data["processNames"] = object;
@@ -238,6 +247,9 @@ void Workbench::checkTarget(const fs::path& path) {
                 !same(root / "cache-location.json") && !under(project.cache) && !under(root / "projects") &&
                 !under(root / "updates"),
             "text0267");
+    if (project.meta.contains("inactiveFiles"))
+        for (auto& file : project.meta.at("inactiveFiles"))
+            require(!same(wide(file.get<string>())), "text0125");
     for (auto& file : project.meta["files"])
         require(!same(wide(file.get<string>())), "text0125");
 }
@@ -248,6 +260,74 @@ static Json enabled(const Json& rules) {
         if (!flag(r, "disabled"))
             result.push_back(r);
     return result;
+}
+
+// 仅在 Toast 出现时计算可见区，不读取屏幕像素，也不在日志刷新循环中枚举窗口。
+static Json toastArea(HWND hwnd) {
+    if (IsIconic(hwnd))
+        return nullptr;
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&client), 2);
+
+    struct Area {
+        HWND self;
+        HRGN visible;
+        RECT client;
+    } area{hwnd, CreateRectRgn(0, 0, 0, 0), client};
+
+    EnumDisplayMonitors(
+        nullptr, nullptr,
+        [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
+            auto& a = *reinterpret_cast<Area*>(param);
+            MONITORINFO info{sizeof(info)};
+            RECT r{};
+            if (GetMonitorInfoW(monitor, &info) && IntersectRect(&r, &a.client, &info.rcWork)) {
+                auto part = CreateRectRgnIndirect(&r);
+                CombineRgn(a.visible, a.visible, part, RGN_OR);
+                DeleteObject(part);
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&area));
+    // 从顶层开始，只扣除排在本应用前面的可见窗口。
+    EnumWindows(
+        [](HWND other, LPARAM param) -> BOOL {
+            auto& a = *reinterpret_cast<Area*>(param);
+            if (other == a.self)
+                return FALSE;
+            if (!IsWindowVisible(other) || IsIconic(other) ||
+                (GetWindowLongPtrW(other, GWL_EXSTYLE) & WS_EX_TRANSPARENT))
+                return TRUE;
+            RECT bounds{}, r{};
+            DWORD cloaked = 0;
+            if (FAILED(DwmGetWindowAttribute(other, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))))
+                GetWindowRect(other, &bounds);
+            if (!IntersectRect(&r, &a.client, &bounds))
+                return TRUE;
+            DwmGetWindowAttribute(other, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+            if (!cloaked) {
+                auto cover = CreateRectRgnIndirect(&r);
+                CombineRgn(a.visible, a.visible, cover, RGN_DIFF);
+                DeleteObject(cover);
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&area));
+    DWORD size = GetRegionData(area.visible, 0, nullptr);
+    std::vector<DWORD> buffer((size + 3) / 4);
+    auto data = reinterpret_cast<RGNDATA*>(buffer.data());
+    bool valid = size && GetRegionData(area.visible, size, data);
+    DeleteObject(area.visible);
+    if (!valid)
+        return nullptr;
+    Json regions = array;
+    auto rects = reinterpret_cast<const RECT*>(data->Buffer);
+    for (DWORD i = 0; i < data->rdh.nCount; ++i) {
+        auto r = rects[i];
+        regions.push_back({r.left - client.left, r.top - client.top, r.right - r.left, r.bottom - r.top});
+    }
+    return regions;
 }
 
 Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
@@ -326,18 +406,62 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     }
     if (name == "detach-source") {
         // 仅修改当前项目的来源清单。按原有导入逻辑重建行号和命中索引，不写原文件。
-        const auto path = str(input, "path");
-        Json remaining = project.meta.at("files");
+        const auto paths = input.value("paths", Json::array({str(input, "path")}));
+        const auto restore = input.value("restore", array);
+        require(paths.is_array() && restore.is_array() && (!paths.empty() || !restore.empty()), "text0143");
+        auto inactive = project.meta.value("inactiveFiles", array);
+        auto available = inactive.get<std::set<string>>();
+        Json missing = array, added = array;
+        std::map<fs::path, fs::path> origins;
+        // 只允许恢复清单内的来源。先检查再提交，取消提示时不修改原来的勾选状态。
+        for (const auto& value : restore) {
+            const auto& path = value.get_ref<const string&>();
+            require(available.erase(path) == 1, "text0143");
+            auto file = fs::path(wide(path));
+            auto root = file.parent_path().parent_path();
+            auto [it, fresh] = origins.try_emplace(root);
+            if (fresh)
+                it->second = archives::original(project.dir, file);
+            const auto& original = it->second;
+            std::error_code ec;
+            auto source = original.empty() ? file : original;
+            auto status = fs::status(source, ec);
+            if (status.type() == fs::file_type::not_found) {
+                missing.push_back(path);
+                continue;
+            }
+            require(fs::is_regular_file(status) && (original.empty() || fs::is_regular_file(file, ec)),
+                    (english ? "Cannot read file: " : "无法读取文件：") + pathText(source));
+            added.push_back(path);
+        }
+        if (!missing.empty() && missing != input.value("forget", array))
+            return {{"missing", missing}};
+        const auto removed = paths.get<std::set<string>>();
+        Json remaining = engine->call("stats").at("files");
+        const auto before = remaining.size();
         auto removePath = [&](Json& list) {
-            list.erase(std::remove(list.begin(), list.end(), path), list.end());
+            list.erase(std::remove_if(list.begin(), list.end(),
+                                      [&](const Json& value) {
+                                          return removed.contains(value.get_ref<const string&>());
+                                      }),
+                       list.end());
         };
         removePath(remaining);
-        require(remaining.size() < project.meta.at("files").size(), "text0143");
+        require(before - remaining.size() == removed.size(), "text0143");
+        inactive = Json(available);
+        if (flag(input, "keep"))
+            inactive = mergePaths(inactive, paths);
+        if (paths.empty() && added.empty()) {
+            project.meta["inactiveFiles"] = inactive;
+            project.save();
+            return {{"listOnly", true}};
+        }
+        remaining = mergePaths(remaining, added);
         Json query = normalizeQuery(s), paused = s.at("pausedFilters");
         removePath(query["sourceFiles"]);
         if (paused.contains("sourceFiles"))
             removePath(paused["sourceFiles"]);
-        if (str(paused, "sourceFile") == path)
+        if (removed.contains(str(paused, "sourceFile")))
             paused.erase("sourceFile");
         const bool last = remaining.empty();
         Json result = last ? engine->call("live")
@@ -347,7 +471,10 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         s["sourceFiles"] = query["sourceFiles"];
         project.meta["query"] = std::move(query);
         s["pausedFilters"] = project.meta["pausedFilters"] = std::move(paused);
+        project.meta["inactiveFiles"] = std::move(inactive);
         project.meta["files"] = std::move(remaining);
+        if (!last)
+            project.meta["source"] = localize(english, "text0167");
         if (last) {
             project.meta.erase("includeLive");
             project.meta["source"] = "";
@@ -364,8 +491,10 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         require(std::find(sources.begin(), sources.end(), path) != sources.end(), "text0143");
         auto original = archives::original(project.dir, wide(path));
         if (!original.empty()) {
-            require(fs::is_regular_file(original) && INT_PTR(ShellExecuteW(hwnd, L"open", original.c_str(),
-                    nullptr, nullptr, SW_SHOWNORMAL)) > 32, english ? "Cannot open archive." : "无法打开原压缩包。");
+            require(fs::is_regular_file(original) &&
+                        INT_PTR(ShellExecuteW(hwnd, L"open", original.c_str(), nullptr, nullptr,
+                                              SW_SHOWNORMAL)) > 32,
+                    english ? "Cannot open archive." : "无法打开原压缩包。");
             return true;
         }
         auto folder = fs::path(wide(path)).parent_path();
@@ -432,8 +561,37 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
             checkTarget(file);
         return settings.handle(name, input, file);
     }
+    // 通知独立于日志索引和项目文件清单，只在消息变化时写入，避免大项目反复序列化。
+    if (name == "project-notices") {
+        const auto path = project.dir / "notifications.json";
+        auto state = readJson(path);
+        auto& rows = state["rows"];
+        if (!rows.is_array())
+            rows = array;
+        const auto op = str(input, "op");
+        if (op == "push") {
+            rows.push_back({{"time", input.at("time")}, {"message", input.at("message")}});
+            if (rows.size() > 80)
+                rows.erase(rows.begin(), rows.end() - 80);
+            state["unread"] = true;
+        } else if (op == "read" || op == "clear") {
+            if (op == "clear")
+                rows = array;
+            state["unread"] = false;
+        } else
+            return {{"unread", flag(state, "unread")}};
+        writeJson(path, state);
+        if (op == "push")
+            return true;
+        return state;
+    }
+    if (name == "toast-area")
+        return toastArea(hwnd);
     if (name == "import-details") {
         auto counts = engine->call(name);
+        if (project.meta.contains("inactiveFiles"))
+            for (const auto& path : project.meta.at("inactiveFiles"))
+                counts.emplace(path.get<string>(), nullptr);
         Json manifests = object;
         // 每个压缩包只读取一次成员清单，兼容没有清单的旧缓存。
         for (auto it = counts.begin(); it != counts.end(); ++it) {
@@ -449,6 +607,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     }
     if (name == "stats") {
         Json stats = engine->call(name);
+        stats["inactiveCount"] =
+            project.meta.contains("inactiveFiles") ? project.meta.at("inactiveFiles").size() : 0;
         auto state = devices.stats();
         if (flag(stats, "fileMode")) {
             state["source"] = localize(english, "text0168") + std::to_string(stats.at("files").size()) +
@@ -491,6 +651,7 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         devices.call(name, input, s);
         project.meta["captureElapsed"] = baseElapsed;
         project.meta["files"] = array;
+        project.meta.erase("inactiveFiles");
         project.meta.erase("includeLive");
         project.meta["cleared"] = false;
         project.meta["source"] = str(input, "kind") == "demo"

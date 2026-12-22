@@ -204,7 +204,22 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
     auto name = cut(str(input, "name"), 80), id = str(input, "id");
     if (type == "save" || type == "rename") {
         require(!name.empty(), "text0133");
-        require(!exists(name, type == "save" ? "" : id), "text0134");
+        if (type == "rename")
+            require(!exists(name, id), "text0134");
+        // 同名但条件不同的组合保留为独立收藏，不能覆盖之前的规则。
+        if (type == "save" && exists(name)) {
+            auto next = make(input, name);
+            auto base = cut(name, 70);
+            int n = 2;
+            while (exists(name)) {
+                for (const auto& item : items)
+                    if (wide(str(item, "name")) == wide(name))
+                        require(item.at("rules") != next.at("rules") ||
+                                    str(item, "level") != str(next, "level"),
+                                "text0134");
+                name = base + " (" + std::to_string(n++) + ")";
+            }
+        }
     }
     if (type == "save") {
         require(items.size() < 100, "text0139");
