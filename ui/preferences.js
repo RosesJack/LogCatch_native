@@ -100,7 +100,7 @@
     ? 'Device folders are detected automatically when blank. NEXT encoded logs require the SDK hilogtool and device dictionary.'
     : '手机目录留空时自动探测。NEXT 编码日志需要 SDK 的 hilogtool 和设备数据字典。';
   panel.querySelector('form>div').before(pathHint);
-  // 下次打开对话框时重新读取，文件导入弹窗也可以更改这两个选项。
+  // 下次打开对话框时重新读取，文件导入弹窗也可以更改非日志文件的处理方式。
   function policy(id, title, choices) {
     const row = document.createElement('label');
     row.textContent = title;
@@ -116,14 +116,6 @@
     ['include', en ? 'Include' : '一起加载'],
     ['skip', en ? 'Skip' : '跳过'],
   ]);
-  const existing = policy(
-    'import-policy',
-    en ? 'Import with local files open' : '已有本地日志时导入',
-    [
-      ['append', en ? 'Append to current project' : '追加到当前项目'],
-      ['new', en ? 'New project' : '新建项目'],
-    ],
-  );
   document.body.append(panel);
   button.onclick = async () => {
     $('toolbar-more').click();
@@ -131,7 +123,6 @@
     const prefs = await api.preferences();
     for (const [key] of paths) $('pref-' + key).value = prefs.exportPaths[key];
     nonLog.value = prefs.nonLogPolicy || 'include';
-    existing.value = prefs.importPolicy || 'ask';
     $('capture-hours').value = limits.hours;
     $('capture-gib').value = limits.gib;
     $('preferences-language').value = en ? 'en' : 'zh-CN';
@@ -155,7 +146,6 @@
         language,
         manualSearch: window.manualSearch,
         nonLogPolicy: nonLog.value,
-        importPolicy: existing.value,
       });
       panel.close();
     } catch (error) {

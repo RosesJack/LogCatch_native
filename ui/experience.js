@@ -269,8 +269,8 @@
       const hint = el(
         'small',
         t(
-          '勾选要在窗口显示的文件，点击“重载”生效。取消勾选会保留列表记录和原文件，可随时勾回。支持拖选和 Shift 连选。',
-          'Select files to show and click Reload. Unchecked files stay listed and on disk. Drag or Shift-click to select a range.',
+          '勾选要在窗口显示的文件，点击“重载”生效。取消勾选会保留列表记录和原文件，可随时勾回。支持拖选和 Shift 连选。双击已加载的文件可定位首行。',
+          'Select files to show and click Reload. Unchecked files stay listed and on disk. Drag or Shift-click to select a range. Double-click a loaded file to jump to its first line.',
         ),
         'report-hint',
       );
@@ -322,7 +322,7 @@
         const paths = [...changed].filter((path) => removed.has(path));
         const restore = [...changed].filter((path) => !removed.has(path));
         try {
-          const options = { restore, keep: true };
+          const options = { restore };
           let result = await detachProjectFiles(paths, options);
           if (result.missing) {
             const answer = await window.askLog(
@@ -396,7 +396,9 @@
         const value = range ? !removed.has(matches[anchor]) : checked;
         setRange(range ? anchor : index, index, value);
         if (!range) anchor = index;
-        list.setPointerCapture(event.pointerId);
+        // 行本身接收双击，拖选事件仍冒泡到列表。复选框只负责选择。
+        const capture = event.target.closest('input') ? list : row;
+        capture.setPointerCapture(event.pointerId);
         drag = { last: index, checked: value, y: event.clientY };
       };
       list.onpointermove = (event) => {
@@ -445,6 +447,12 @@
               }
               setRange(index, index, check.checked);
               anchor = index;
+            };
+            // 勾选只影响下一次重载。定位依据当前索引，未加载或空文件没有首行。
+            item.ondblclick = (event) => {
+              if (event.shiftKey || event.target === check || !counts[path]) return;
+              box.close();
+              action(() => locateLine({ sourcePath: path }));
             };
             item.dataset.index = index;
             item.prepend(check);
@@ -568,7 +576,11 @@
           [['yes', t('从列表删除', 'Remove from list')]],
         ];
       case 'detach-source':
-        return [t('移除文件？', 'Remove file?'), details, [['yes', t('移除', 'Remove')]]];
+        return [
+          t('取消勾选此文件？', 'Uncheck this file?'),
+          details,
+          [['yes', t('取消勾选并重载', 'Uncheck and reload')]],
+        ];
       case 'delete-favorites':
         return [
           t('删除选中收藏？', 'Delete selected favorites?'),
@@ -610,8 +622,9 @@
           [
             ['new', t('新建项目', 'New project')],
             ['append', t('追加到当前项目', 'Append here')],
+            ['replace', t('覆盖并打开', 'Replace and open')],
           ],
-          true,
+          false,
         ];
       case 'capture':
         return [
@@ -710,6 +723,8 @@
   window.askLog = (kind, details) => (pending = pending.then(() => question(kind, details)));
   api.onQuestion(async ({ token, kind, details }) => {
     const answer = await window.askLog(kind, details);
+    if (kind === 'clear' && answer.value === 'yes')
+      finishRangeWait = ux.beginWait(L('clearingLogs'));
     await api.answer({ token, ...answer });
   });
   // 新项目只允许采集重新枚举到的同一设备，避免设备拔出后误选其它设备。
@@ -762,8 +777,8 @@
       '#toolbar-open|#toolbar-more',
       '打开文件与文件夹',
       'Open files and folders',
-      '可多选文件、递归打开文件夹或拖入文件。打开最近项目可进入项目管理。本地日志可按时间追加，实时日志可新建项目或覆盖。',
-      'Open files, folders or recent projects. Append local files in time order. For live logs, open a new project or replace the current view.',
+      '可多选文件、递归打开文件夹或拖入文件。打开最近项目可进入项目管理。可新建项目或覆盖当前窗口，查看本地日志时还可按时间追加。',
+      'Open files, folders or recent projects. Start a new project or replace the current view. Local logs also support appending in time order.',
     ],
     [
       '#devices|#device-toggle|#toolbar-more',

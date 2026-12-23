@@ -174,21 +174,21 @@
     }
     update();
   }
-  async function load() {
-    rows = await api['project-caches']();
+  async function load(updated) {
+    rows = updated ?? (await api['project-caches']());
     $('project-cache-total').textContent =
       rows.length + L('text0064') + size(rows.reduce((n, r) => n + r.bytes, 0));
     selected.clear();
     render();
   }
   // 多窗口操作串行等待宿主确认，避免窗口请求令牌相互覆盖。
-  async function run(task) {
+  async function run(task, label = L('loadingProjects')) {
     if (busy) return;
     busy = true;
     overlay.querySelector('section').inert = true;
     status.textContent = '';
     try {
-      await task();
+      await ux.wait(label, task);
     } catch (e) {
       status.textContent = e.message;
     } finally {
@@ -217,7 +217,7 @@
       }
       await load();
       status.textContent = L('text0078');
-    });
+    }, L('text0077'));
   rename.onclick = () => {
     if (!editing) {
       resetEdit();
@@ -288,11 +288,11 @@
     run(async () => {
       if (!pending.length) return;
       status.textContent = L('text0086');
-      await api['project-cache-clear']({ ids: pending, confirmed: true });
+      const updated = await api['project-cache-clear']({ ids: pending, confirmed: true });
       await window.reloadAnnotations?.();
-      await load();
+      await load(updated);
       status.textContent = L('text0087');
-    });
+    }, L('text0086'));
   overlay.addEventListener('pointerdown', (e) => {
     if (e.target === overlay) close();
   });

@@ -251,17 +251,26 @@ struct Batch {
         std::vector<Candidate> pending;
         void* entry = nullptr;
         auto buffer = std::make_unique<char[]>(131072);
+        // libarchive 的 WARN 仍可带有效条目，RETRY 允许重新读取。限制重试以免坏包死循环。
+        constexpr int warning = -20, retry = -10;
         for (;;) {
+            entry = nullptr;
             int status = api.next(ar, &entry);
+            for (int attempt = 0; status == retry && attempt < 3 && !closing; ++attempt)
+                status = api.next(ar, &entry);
             if (status == 1)
                 break;
             // 目录头损坏后无法安全定位下一项，仅终止这一层，保留已完成成员。
             if (closing)
                 return;
-            if (status != 0 || ++entries > 50000) {
+            if ((status != 0 && status != warning) || !entry || ++entries > 50000) {
                 fail(prefix.empty() ? "" : prefix.substr(0, prefix.rfind(" › ")),
-                     reason(status ? "Invalid archive" : "limit"));
+                     reason(entries > 50000 ? "limit" : "Invalid archive"));
                 break;
+            }
+            if (status == warning && !api.name(entry)) {
+                fail(prefix + "#" + std::to_string(entries), reason("Invalid filename"));
+                continue;
             }
             if (api.type(entry) != 0100000)
                 continue;
@@ -328,7 +337,7 @@ struct Batch {
                     why = english ? "Password protected" : "文件已加密，需要密码";
                 fail(display, why);
                 // 内层压缩包失败时外层已读完该成员，不能再跳一次。
-                if (!consumed && api.skip(ar) < 0) {
+                if (!consumed && api.skip(ar) < warning) {
                     fail(prefix.empty() ? "" : prefix.substr(0, prefix.rfind(" › ")),
                          english ? "Cannot continue reading remaining entries" : "无法继续读取剩余条目");
                     break;

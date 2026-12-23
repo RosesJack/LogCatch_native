@@ -155,7 +155,7 @@ void Workbench::timer() {
     });
 }
 
-Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json failed) {
+Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json failed, bool replace) {
     send("project-load", {{"loading", true}});
     try {
         require(paths.is_array() && !paths.empty(), "text0216");
@@ -181,12 +181,27 @@ Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json
             includeLive = flag(stats, "includeLive") || flag(project.meta, "includeLive");
             sources = mergePaths(stats.at("files"), sources);
         }
+        // 覆盖只清理来源相关状态，保留关键词；新文件校验失败时不改旧清单。
+        auto query = normalizeQuery(settings.data);
+        if (replace)
+            query["sourceFiles"] = array;
         auto response = engine->call("files", {{"paths", sources},
                                                {"failed", std::move(failed)},
                                                {"includeLive", includeLive},
-                                               {"query", normalizeQuery(settings.data)}});
-        // 追加已停用的文件即重新启用。
-        if (project.meta.contains("inactiveFiles")) {
+                                               {"query", query}});
+        if (replace) {
+            project.meta.erase("inactiveFiles");
+            settings.data["sourceFiles"] = array;
+            settings.data.erase("sourceFile");
+            auto& paused = settings.data["pausedFilters"];
+            if (paused.is_object()) {
+                paused.erase("sourceFiles");
+                paused.erase("sourceFile");
+            }
+            project.meta["pausedFilters"] = paused;
+            project.meta["query"] = std::move(query);
+            response["replaced"] = true;
+        } else if (project.meta.contains("inactiveFiles")) {
             auto& idle = project.meta["inactiveFiles"];
             idle = inactiveAfterImport(project.dir, idle, sources);
         }
@@ -384,6 +399,9 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
             else
                 project.erase(key.get<string>());
         }
+        // 工具栏清理只刷新当前窗口，项目管理才需要重新统计全部项目。
+        if (name == "clear")
+            return true;
         return project.list();
     }
     if (name == "cache-location") {
@@ -449,8 +467,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         removePath(remaining);
         require(before - remaining.size() == removed.size(), "text0143");
         inactive = Json(available);
-        if (flag(input, "keep"))
-            inactive = mergePaths(inactive, paths);
+        // 右键移除和清单取消勾选都只停用来源，可从清单恢复。
+        inactive = mergePaths(inactive, paths);
         if (paths.empty() && added.empty()) {
             project.meta["inactiveFiles"] = inactive;
             project.save();

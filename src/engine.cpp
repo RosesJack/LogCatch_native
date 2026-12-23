@@ -1684,7 +1684,17 @@ struct Engine::Impl {
         auto id = number(data, "line", data.contains("line") ? UINT64_MAX : 0);
         if (id > 9007199254740991ULL)
             fail("text0243");
-        if (data.value("edge", string{}) == "oldest")
+        // 直接使用当前索引里的首个非空块，兼容重载后文件排序和行号的变化。
+        if (data.contains("sourcePath")) {
+            const auto& path = data.at("sourcePath").get_ref<const string&>();
+            id = 0;
+            for (const auto& block : state.blocks) {
+                if (block.count() && !block.source->live() && block.source->name == path) {
+                    id = block.first;
+                    break;
+                }
+            }
+        } else if (data.value("edge", string{}) == "oldest")
             id = state.at(0, filtered);
         else if (direction == "next" || direction == "prev") {
             if (!state.query->active())

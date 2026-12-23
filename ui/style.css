@@ -6590,3 +6590,41 @@ body .statusbar #project-notices.unread {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* 为本地日志的三种打开方式留出空间，小窗口允许按钮换行。 */
+dialog.app-question[data-kind='importPolicy'] {
+  width: min(570px, 92vw);
+}
+
+/* 仅在慢操作期间显示，不使用全屏模糊或常驻动画。 */
+dialog.task-wait[open] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 17px 22px;
+  max-width: min(420px, 85vw);
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px #0003;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  font: inherit;
+}
+dialog.task-wait::backdrop {
+  background: rgb(6 13 23 / 28%);
+}
+dialog.task-wait::before {
+  content: '';
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ui-accent) 20%, transparent);
+  border-top-color: var(--ui-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.motion-off) dialog.task-wait[open]::before {
+    animation: operation-spin 0.78s linear infinite;
+  }
+}

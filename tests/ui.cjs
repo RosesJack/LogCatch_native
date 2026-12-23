@@ -157,7 +157,7 @@ async function checkMultiFileQuery() {
     input.type = 'file';
     input.multiple = input.hidden = true;
     document.body.append(input);
-    await api.preferences({ importPolicy: 'append', nonLogPolicy: 'include' });
+    await api.preferences({ nonLogPolicy: 'include' });
     rules.push(
       ...Array.from({ length: 28 }, (_, i) => ({
         ...rules[0],
@@ -193,9 +193,10 @@ async function checkMultiFileQuery() {
     renderRules();
     await apply();
     const input = $('reopen-multiple');
-    await window.importDroppedLogs(input.files);
+    void window.importDroppedLogs(input.files);
     input.remove();
   });
+  await chooseAppend();
   await p.waitForFunction(
     () =>
       views.all.data?.count === 700 &&
@@ -209,7 +210,7 @@ async function checkMultiFileQuery() {
     const settings = await api.settings();
     if (settings.rules.length !== 30 || settings.rules[0].text !== 'error')
       throw Error('Wrong submitted query after importing files');
-    await api.preferences({ importPolicy: 'ask', nonLogPolicy: 'ask' });
+    await api.preferences({ nonLogPolicy: 'ask' });
     window.manualSearch = false;
     rules = settings.rules.slice(0, 1);
     renderRules();
@@ -239,7 +240,7 @@ async function checkImportUi() {
   });
   await p.waitForSelector('#preferences-dialog[open]');
   assert.equal(await p.inputValue('#non-log-policy'), 'ask');
-  assert.equal(await p.inputValue('#import-policy'), 'ask');
+  assert.equal(await p.locator('#import-policy').count(), 0);
   await p.evaluate(() => $('preferences-dialog').close());
   await p.evaluate(() => {
     $('toolbar-more').click();
@@ -340,7 +341,6 @@ async function checkImportUi() {
   ]) {
     await p.evaluate(async (nonLogPolicy) => {
       await api.preferences({
-        importPolicy: nonLogPolicy === 'skip' ? 'ask' : 'append',
         nonLogPolicy: nonLogPolicy === 'skip' ? 'ask' : nonLogPolicy,
       });
       const dataTransfer = new DataTransfer();
@@ -355,22 +355,25 @@ async function checkImportUi() {
         // 必须先决定项目，遍历完成后才询问文件格式。
         assert.equal(await p.evaluate(() => !!shellScan), value === 'skip');
         if (value === 'skip') assert.match(await p.innerText('#search-task-label'), /2 \/ 2/);
-        await p.click('.app-question input[type=checkbox]');
+        if (value === 'skip') await p.click('.app-question input[type=checkbox]');
         await p.click('.app-question [data-value="' + value + '"]');
       }
       await p.waitForSelector('.import-tip:not([hidden])');
-      await p.waitForFunction(async () => (await api.preferences()).importPolicy === 'append');
+      await p.waitForFunction(async () => (await api.preferences()).nonLogPolicy === 'skip');
       await p.waitForFunction(() => views.all.data?.count === 100001 && !views.all.data.indexing);
-      await p.evaluate(() => api['drop-files']([$('drop-test').files[1]]));
+      await p.evaluate(() => {
+        void api['drop-files']([$('drop-test').files[1]]);
+      });
+      await chooseAppend();
       await p.waitForFunction(() =>
         /Skipped 1|跳过 1/.test(document.querySelector('.import-tip').textContent),
       );
       assert.equal(await p.evaluate(() => views.all.data.count), 100001);
-    }
+    } else await chooseAppend();
     await p.waitForFunction((n) => views.all.data?.count === n && !views.all.data.indexing, total);
     assert.match(await p.evaluate(() => views.all.data.rows[0].text), /earlier/);
   }
-  await p.evaluate(() => api.preferences({ importPolicy: 'ask', nonLogPolicy: 'ask' }));
+  await p.evaluate(() => api.preferences({ nonLogPolicy: 'ask' }));
   console.log('Import preferences, project search, selection, random colors and favorites passed');
 }
 // 真实窗口交互验证 JSON 保真、两种换算共存、勾选和批量标注。
@@ -878,10 +881,17 @@ async function checkHeaderFind() {
   }
 }
 
+// 每次追加都必须明确选择，不能保存下一次的项目处理方式。
+async function chooseAppend() {
+  const dialog = p.locator('[data-kind="importPolicy"]');
+  await dialog.waitFor();
+  assert.equal(await dialog.locator('input').count(), 0);
+  await dialog.locator('[data-value="append"]').click();
+}
 // 通过 WebView 的文件投放入口追加真实磁盘文件。
 async function appendBatch(batch) {
   await p.evaluate(async () => {
-    await api.preferences({ importPolicy: 'append', nonLogPolicy: 'include' });
+    await api.preferences({ nonLogPolicy: 'include' });
     const input = document.createElement('input');
     input.id = 'drop-test';
     input.type = 'file';
@@ -942,6 +952,7 @@ async function checkArchive() {
   await p.click('#report-save');
   await p.waitForFunction(() => views.all.data?.count === 4 && !projectLoading);
   await appendBatch([file]);
+  await chooseAppend();
   await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
   await p.click('#import-summary');
   assert.equal(await p.locator('.report-row input:checked').count(), 3);
@@ -1049,8 +1060,17 @@ async function checkLocalHiLog(mode) {
     fs.mkdirSync(path.join(dir, 'other'));
     fs.writeFileSync(path.join(dir, 'other', encoded), gzip('unrelated\n'));
     const file = path.join(root, 'outer.zip');
-    pack('inner.zip', ...entries, 'other');
-    pack(file, 'inner.zip');
+    const harmony = path.join(dir, 'harmony');
+    fs.mkdirSync(harmony);
+    for (const entry of entries) fs.copyFileSync(path.join(dir, entry), path.join(harmony, entry));
+    // 多层压缩包内的普通文本目录与 HiLog 目录并列，覆盖同名文件和跨页清单。
+    fs.mkdirSync(path.join(dir, 'plain'));
+    for (let i = 0; i < 120; i++)
+      fs.writeFileSync(path.join(dir, 'plain', i + '.txt'), 'sibling' + i + '\n');
+    pack('inner.zip', 'harmony', 'other', 'plain');
+    pack('level.zip', 'inner.zip');
+    pack('nested.zip', 'level.zip');
+    pack(file, 'nested.zip');
     args = [file];
   }
   await open(args);
@@ -1062,10 +1082,141 @@ async function checkLocalHiLog(mode) {
   const rows = await p.evaluate(() => views.all.data.rows.map((r) => r.text));
   assert.equal(rows.filter((s) => s.includes('ordinary')).length, 2);
   assert.ok(rows.includes('plain text'));
-  if (mode === 'local-zip') assert.ok(rows.includes('unrelated'));
+  if (mode === 'local-zip') {
+    assert.ok(rows.includes('unrelated'));
+    assert.equal(rows.filter((r) => r.startsWith('sibling')).length, 120);
+  }
   console.log('PASS', mode);
 }
 async function run() {
+  // 只在测试窗口延迟宿主回复，验证慢操作、异常和快速完成三条路径。
+  if (process.argv[3] === 'batch-loading') {
+    await open(files.slice(0, 3));
+    await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.evaluate(() => {
+      const clear = api['project-cache-clear'];
+      api['project-cache-clear'] = async (data) => {
+        await new Promise((resolve) => (window.releaseBatch = resolve));
+        return clear(data);
+      };
+      $('project-cache-manager').click();
+    });
+    await p.check('#project-select-all');
+    await p.click('#project-cache-selected');
+    await p.click('#project-cache-accept');
+    await p.waitForSelector('dialog.task-wait[open]');
+    await p.evaluate(() => window.releaseBatch());
+    await p.waitForSelector('dialog.task-wait', { state: 'detached' });
+    await p.waitForFunction(() => $('project-cache-state').textContent === L('text0087'));
+    await p.click('#project-cache-close');
+    await p.waitForFunction(() => views.all.data?.count === 0);
+    console.log('PASS batch loading, cleanup and refresh');
+    return;
+  }
+  if (process.argv[3] === 'loading') {
+    await open([]);
+    const wait = p.locator('dialog.task-wait[open]');
+    await p.evaluate(async () => {
+      window.waitCount = 0;
+      new MutationObserver((records) => {
+        for (const r of records)
+          for (const n of r.addedNodes) if (n.matches?.('.task-wait')) window.waitCount++;
+      }).observe(document.body, { childList: true });
+      await ux.wait('fast', async () => true);
+      const clear = api.clear;
+      api.clear = async (data) => {
+        await new Promise((resolve) => (window.releaseClear = resolve));
+        return clear(data);
+      };
+      $('clear').click();
+    });
+    await p.click('#cache-confirm-accept');
+    await wait.waitFor();
+    assert.equal(await wait.innerText(), '正在清理项目缓存…');
+    await p.keyboard.press('Escape');
+    assert.ok(await wait.isVisible());
+    await p.evaluate(() => window.releaseClear());
+    await wait.waitFor({ state: 'detached' });
+    assert.equal(await p.evaluate(() => window.waitCount), 1);
+    await p.evaluate(() => {
+      const list = api['project-caches'];
+      api['project-caches'] = async () => {
+        api['project-caches'] = list;
+        await new Promise((resolve) => (window.releaseLoad = resolve));
+        throw Error('test recovery');
+      };
+      $('project-cache-manager').click();
+    });
+    await wait.waitFor();
+    await p.evaluate(() => window.releaseLoad());
+    await wait.waitFor({ state: 'detached' });
+    assert.match(await p.innerText('#project-cache-state'), /test recovery/);
+    await p.click('#project-cache-refresh');
+    await p.waitForFunction(() => !document.querySelector('.project-cache-overlay section').inert);
+    await p.click('#project-cache-close');
+    console.log('PASS slow clear, fast path, error and retry');
+    return;
+  }
+  if (process.argv[3] === 'replace') {
+    await checkMultiSources();
+    await p.click('#import-summary');
+    const checks = p.locator('.report-row input');
+    assert.equal(await checks.count(), 3);
+    assert.equal(await p.locator('.report-row input:checked').count(), 0);
+    await checks.first().click();
+    await p.click('#report-save');
+    await p.waitForFunction(() => views.all.data?.count === 2 && !projectLoading);
+    await p.locator('#all-body .file-source').first().click();
+    await p.waitForFunction(() => sourceFilters.size === 1 && !queryPending);
+    await appendBatch(files.slice(3, 5));
+    const dialog = p.locator('[data-kind="importPolicy"]');
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('input').count(), 0);
+    await dialog.locator('[data-value="replace"]').click();
+    await p.waitForFunction(
+      () => views.all.data?.count === 4 && !projectLoading && !sourceFilters.size,
+    );
+    assert.equal(await p.evaluate(async () => (await api.preferences()).importPolicy), undefined);
+    const listed = await p.evaluate(async () =>
+      Object.keys((await api['import-details']()).counts),
+    );
+    assert.deepEqual(listed.sort(), files.slice(3, 5).sort());
+    console.log('PASS right-click unload, restore and replace');
+    return;
+  }
+  // 校验首行定位、未加载文件禁用和重新勾选但尚未重载的情况。
+  if (process.argv[3] === 'jump') {
+    fs.writeFileSync(files[0], fs.readFileSync(files[0], 'utf8').repeat(300));
+    await open(files.slice(0, 3));
+    await p.waitForFunction(() => views.all.data?.count === 604 && !projectLoading);
+    const row = p.locator('.report-row').filter({ hasText: '1样本.log' });
+    await p.click('#import-summary');
+    // 取消勾选但未重载时，窗口中仍有该文件的首行。
+    await row.locator('input').click();
+    assert.ok(!(await row.locator('input').isChecked()));
+    await row.dblclick();
+    await p.waitForSelector('#all-body .located-row[data-id="601"]', { timeout: 3000 });
+    assert.ok(
+      await p.evaluate(() => {
+        const body = $('all-body').getBoundingClientRect(),
+          r = document.querySelector('#all-body .located-row').getBoundingClientRect();
+        return r.top >= body.top && r.bottom <= body.bottom;
+      }),
+    );
+    await p.click('#import-summary');
+    await row.locator('input').click();
+    await p.click('#report-save');
+    await p.waitForFunction(() => views.all.data?.count === 602 && !projectLoading);
+    await p.click('#import-summary');
+    await row.dblclick();
+    assert.ok(await row.isVisible());
+    assert.ok(!(await row.locator('input').isChecked()));
+    await row.locator('input').click();
+    await row.dblclick();
+    assert.ok(await row.isVisible());
+    console.log('PASS indexed file jump and inactive rows');
+    return;
+  }
   if (process.argv[3] === 'focus-fields') {
     await open(files.slice(0, 2));
     await p.waitForFunction(() => views.all.data?.count === 4 && !projectLoading);
@@ -1219,6 +1370,11 @@ async function run() {
     return;
   }
   if (process.argv[3] === 'selection') {
+    fs.mkdirSync(profile, { recursive: true });
+    fs.writeFileSync(
+      path.join(profile, 'settings.json'),
+      JSON.stringify({ importPolicy: 'append' }),
+    );
     await open(files.slice(0, 12));
     const waitRows = (n) =>
       p.waitForFunction((n) => views.all.data?.count === n && !projectLoading, n, {
@@ -1270,8 +1426,12 @@ async function run() {
     await waitRows(2);
     // Re-append the whole batch, including the files still in the project.
     await appendBatch(files.slice(0, 13));
+    await chooseAppend();
     await waitRows(26);
-    await p.evaluate(() => api['drop-files']([...$('drop-test').files]));
+    await p.evaluate(() => {
+      void api['drop-files']([...$('drop-test').files]);
+    });
+    await chooseAppend();
     await p.waitForFunction(
       () => document.querySelector('.import-tip').textContent.includes('13 个重复文件'),
       null,

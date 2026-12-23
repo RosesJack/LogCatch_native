@@ -84,8 +84,10 @@
   $('clear').onclick = () =>
     action(async () => {
       if (!(await window.confirmCacheClear())) return;
-      await api.clear({ confirmed: true });
-      await window.reloadAnnotations?.();
+      await ux.wait(L('text0086'), async () => {
+        await api.clear({ confirmed: true });
+        await window.reloadAnnotations?.();
+      });
       notice(L('text0101'));
       scheduleRefresh();
     });

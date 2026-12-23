@@ -185,8 +185,10 @@ void Workbench::selectImport(const string& id, Json paths) {
         prefs["hdc"] = str(settings.data, "hdc");
         prefs["loaded"] = std::move(stats["files"]);
         prefs["live"] = devices.running() || flag(stats, "includeLive");
-        prefs["occupied"] = !engine || devices.running() || !project.meta["files"].empty() ||
-                            stats.value("total", uint64_t{}) != 0 || flag(stats, "scanning");
+        prefs["occupied"] =
+            !engine || devices.running() || !project.meta["files"].empty() ||
+            (project.meta.contains("inactiveFiles") && !project.meta.at("inactiveFiles").empty()) ||
+            stats.value("total", uint64_t{}) != 0 || flag(stats, "scanning");
         return prefs;
     });
     auto complete = snapshot->get_future();
@@ -195,14 +197,15 @@ void Workbench::selectImport(const string& id, Json paths) {
     if (closing)
         return;
     auto choose = [&](const string& key, const wstring& details) {
-        string policy = str(context, key.c_str(), "ask");
+        // 仅文件格式处理允许记忆。已有日志的项目每次都要用户明确选择。
+        string policy = key == "nonLogPolicy" ? str(context, key.c_str(), "ask") : "ask";
         if (policy != "ask")
             return policy;
         auto answer = askUser({{"kind", key}, {"details", utf8(details)}});
         auto value = str(answer, "value");
         if (value.empty())
             return string{};
-        if (flag(answer, "remember"))
+        if (key == "nonLogPolicy" && flag(answer, "remember"))
             control.post([this, key, choice = value, en] {
                 try {
                     settings.handle("preferences", {{key, choice}});
@@ -216,15 +219,16 @@ void Workbench::selectImport(const string& id, Json paths) {
     };
 
     string action;
-    // 采集记录可能来自重启恢复；本地文件的“始终追加”不能替用户决定覆盖。
+    // 恢复的采集记录同样只提供新建和覆盖。
     if (flag(context, "live")) {
         action = str(askUser({{"kind", "replace-live"}}), "value");
         if (action != "new" && action != "current")
             return result(id, nullptr);
     } else if (flag(context, "occupied")) {
-        action = choose("importPolicy",
-                        en ? L"Appending keeps existing logs and orders files by their first timestamp."
-                           : L"追加会保留当前日志，并按各文件的起始时间合并显示。");
+        action = choose("importPolicy", en ? L"Append keeps existing logs. Replace swaps the entire file "
+                                             L"list, including unchecked files. Originals stay on disk."
+                                           : L"追加会保留当前日志并按文件起始时间排序。覆盖会替换整个文件列表"
+                                             L"（含未勾选文件），磁盘原文件会保留。");
         if (action.empty())
             return result(id, nullptr);
     }
@@ -476,7 +480,8 @@ void Workbench::selectImport(const string& id, Json paths) {
                             : "采集状态已变化，请重新打开文件。");
             if (action.empty() && (!project.meta["files"].empty() || stats.value("total", uint64_t{}) != 0))
                 action = "append";
-            result(id, openFiles(selected, action == "append", false, std::move(failed)));
+            result(id, openFiles(selected, action == "append", false, std::move(failed),
+                                 action == "replace" || action == "current"));
         } catch (const std::exception& e) {
             send("project-load", {{"scanEnded", true}});
             failure(id, e);

@@ -17,6 +17,7 @@ const $ = (id) => document.getElementById(id),
 const busyOperations = new Set([
   'open-files',
   'refresh',
+  'clear',
   'start',
   'discover-tools',
   'all-export-all',
@@ -916,7 +917,8 @@ function renderView(name, data, force = false) {
       continue;
     }
     const line = document.createElement('div');
-    line.className = 'log-row';
+    // 定位后虚拟列表可能立即重建当前行，保留定位高亮。
+    line.className = name === 'all' && row.id === historyCursor ? 'log-row located-row' : 'log-row';
     const level = LogCatchLevels.logLevel(row.text);
     if (level) line.dataset.level = level;
     line.dataset.id = row.id;
@@ -1368,16 +1370,7 @@ $('pause').onclick = () => {
   window.updateDeviceIcons?.();
   tick();
 };
-$('clear').onclick = () =>
-  action(async () => {
-    if (!(await window.askLog('clear', L('text0337'))).value) return;
-    const result = await api.clear();
-    revision = result.revision;
-    views.all.page = views.hit.page = 'last';
-    views.all.data = views.hit.data = null;
-    notice(L('text0338'));
-    tick();
-  });
+// 清理按钮由 compact-layout.js 统一绑定，确认后再启动等待提示。
 for (const kind of ['adb', 'hdc'])
   $(kind).onclick = () =>
     action(async () => {
@@ -1455,6 +1448,11 @@ api.onFullscreen(focusMode);
 // 选文件、打开目录和拖入都在原生端确认成功后切换。保留已提交的筛选和未提交的手动草稿。
 async function showOpenedLogs(result) {
   if (!result) return;
+  if (result.replaced) {
+    sourceFilters.clear();
+    if (!dirtyRules) committedSummary = filterSummary();
+    renderFilterChips();
+  }
   document.body.classList.remove('show-device');
   paused = false;
   window.updateDeviceIcons?.();
@@ -1685,7 +1683,14 @@ function logCopyRequest(body) {
   return null;
 }
 async function copyLogRange(request) {
-  const copied = await api['copy-range'](request);
+  // 大选区复制只在状态栏提示，不抢走日志焦点或改变选区。
+  const timer = setTimeout(() => notice(L('copyingLogs')), 160);
+  let copied;
+  try {
+    copied = await api['copy-range'](request);
+  } finally {
+    clearTimeout(timer);
+  }
   const message = copied
     ? L('text0344')
     : document.documentElement.lang === 'en'
@@ -1783,7 +1788,9 @@ document.body.append(copyMenu);
 // 来源标签与日志行共用相同的移除确认流程。
 // 单文件与清单批量移除共用一次原生索引重建。
 async function detachProjectFiles(paths, options = {}) {
-  const result = await api['detach-source']({ paths, ...options });
+  const result = await ux.wait(L('reloadingSources'), () =>
+    api['detach-source']({ paths, ...options }),
+  );
   if (result.missing) return result;
   if (result.listOnly) {
     await tick();
@@ -1823,7 +1830,7 @@ function sourceMenuItems(path) {
   };
   const detach = document.createElement('button');
   detach.className = 'detach-source';
-  detach.textContent = filterEn ? 'Remove this file from project…' : '从当前项目移除此文件…';
+  detach.textContent = filterEn ? 'Unload this file…' : '取消勾选并重载…';
   detach.setAttribute('role', 'menuitem');
   detach.onclick = () => {
     closeCopyMenu();
@@ -1833,14 +1840,12 @@ function sourceMenuItems(path) {
         path +
           '\n\n' +
           (filterEn
-            ? 'Remove its lines and file filter from this project? The file on disk will be kept.'
-            : '移除该文件在当前项目中的日志及对应文件筛选条件，磁盘上的原文件会保留。'),
+            ? 'Unload this file and remove its filter. Select it in the file list and reload to restore it.'
+            : '重载后将移除此文件的日志和对应筛选条件。文件保留在列表中，可重新勾选并重载。'),
       );
       if (answer.value !== 'yes') return;
       await detachProjectFiles([path]);
-      window.showLogTip(
-        (filterEn ? 'Removed from project: ' : '已从项目移除：') + path.split(/[\\/]/).at(-1),
-      );
+      window.showLogTip((filterEn ? 'Unchecked: ' : '已取消勾选：') + path.split(/[\\/]/).at(-1));
     });
   };
 
@@ -1965,7 +1970,7 @@ for (const name of ['all', 'hit']) {
         action(async () => {
           const rev = revision;
           // clear-range 在宿主端统一确认范围，避免重复弹窗。
-          const result = await api['clear-range']({
+          const result = await clearLogRange({
             filtered: name === 'hit',
             scope: 'window',
             revision: rev,
@@ -2734,7 +2739,7 @@ $('clean-close').onclick = () => ux.close(cleanBar);
 $('clean-run').onclick = () =>
   action(async () => {
     const name = $('clean-panel').value;
-    const result = await api['clear-range']({
+    const result = await clearLogRange({
       filtered: name === 'hit',
       continuous: true,
       scope: $('clean-scope').value,
@@ -2746,6 +2751,16 @@ $('clean-run').onclick = () =>
     await finishLogClear(result);
   });
 
+// 清理范围由宿主异步确认。用户点击确认后才显示等待层，取消不闪烁。
+let finishRangeWait;
+async function clearLogRange(request) {
+  try {
+    return await api['clear-range'](request);
+  } finally {
+    finishRangeWait?.();
+    finishRangeWait = null;
+  }
+}
 async function finishLogClear(result) {
   if (!result) return;
   cancelResultAnimations();

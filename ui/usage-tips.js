@@ -72,8 +72,8 @@
         'Open files in a new project to keep capture running, or replace the live view.',
       ],
       [
-        '偏好设置中可重置非日志文件和新建或追加项目的选择。',
-        'Reset file type and append choices in Preferences.',
+        '已有日志时每次打开文件都会询问。非日志文件的处理方式可在偏好设置中修改。',
+        'Opening files with existing logs always prompts. Configure non-log handling in Preferences.',
       ],
       [
         '彩虹色块会避开已有条件的颜色，右下角预览下一种颜色。',

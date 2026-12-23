@@ -61,7 +61,7 @@
           : '将永久删除 ' + keys.length + ' 条标注，原始日志会保留。此操作无法撤销。',
       );
       if (answer.value !== 'yes') return;
-      const count = await api['annotation-delete']({ keys });
+      const count = await ux.wait(L('deletingNotes'), () => api['annotation-delete']({ keys }));
       if (keys.includes(pendingKey)) {
         jumpToken++;
         pendingKey = null;

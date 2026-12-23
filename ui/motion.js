@@ -126,7 +126,57 @@
       return;
     play(button, [{ transform: 'scale(.97)' }, { transform: 'scale(1)' }], { duration: 110 });
   });
+  // 短任务不创建弹窗。重叠任务共用一个等待层，各自完成后只撤销自己的提示。
+  const waits = new Map();
+  let waiting;
+  function beginWait(label) {
+    const key = Symbol();
+    const timer = setTimeout(() => {
+      waits.set(key, label);
+      if (!waiting) {
+        waiting = document.createElement('dialog');
+        waiting.className = 'task-wait';
+        waiting.setAttribute('role', 'status');
+        waiting.setAttribute('aria-live', 'polite');
+        waiting.oncancel = (event) => event.preventDefault();
+        waiting.onkeydown = (event) => event.stopPropagation();
+        document.body.append(waiting);
+        waiting.showModal();
+        play(
+          waiting,
+          [
+            { opacity: 0, translate: '0 4px' },
+            { opacity: 1, translate: '0 0' },
+          ],
+          { duration: 130 },
+        );
+      }
+      waiting.textContent = label;
+    }, 160);
+    return () => {
+      clearTimeout(timer);
+      if (!waits.delete(key)) return;
+      if (waits.size) {
+        waiting.textContent = Array.from(waits.values()).at(-1);
+        return;
+      }
+      cancel(waiting);
+      waiting.close();
+      waiting.remove();
+      waiting = null;
+    };
+  }
+  async function wait(label, task) {
+    const finish = beginWait(label);
+    try {
+      return await task();
+    } finally {
+      finish();
+    }
+  }
   window.ux = {
+    wait,
+    beginWait,
     play,
     open,
     close,

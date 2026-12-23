@@ -35,7 +35,7 @@ Both installers let you choose the destination, create shortcuts and open files 
 Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other archives. Format support depends on the Windows archive component. Password prompts are unavailable. Each import allows 8 levels, 50,000 entries and 8 GiB of cumulative output. Extracted files stay in the project cache until cleared. Right-click a log to open the outermost archive.
 
 - **Try the demo.** Open the **More** menu and start the demo to practice filtering and navigating logs without a device.
-- **Local files.** Select files, scan a folder recursively or drop files into the window. Non-log files are included by default. Choose Ask or Skip in Preferences. Start a new project or append to local logs in timestamp order. Right-click to change file name display.
+- **Local files.** Select files, scan a folder recursively or drop files into the window. Non-log files are included by default. Choose Ask or Skip in Preferences. Start a new project, append in timestamp order or replace the entire list, including unchecked files. Right-click to change file name display.
 - **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable in **More**. Pausing the display keeps capture and its timer running.
 - **Follow latest.** Scroll up quickly to stop following. Click **»** to resume. Hold **»** or **Follow latest** to pin following. Click the pin to release it.
 
@@ -45,7 +45,7 @@ You can also pass file paths on the command line. In PowerShell, replace the exe
 & ".\LogCatchNative-1.18.24-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
-> **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and replaces the view. The local append preference does not apply.
+> **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and replaces the view. When logs are present, you are prompted each time you open files.
 
 ### HarmonyOS NEXT logs
 
@@ -53,7 +53,7 @@ Use HDC for live capture. For encoded local logs, select the adjacent `hilog_dic
 
 ### Manage project files
 
-Click the file count to review paths, line counts, skipped files and failures. Search, drag, Shift-click or select all matches, then click **Reload**. Unchecked files stay in the list and on disk. When restoring a missing source, you can confirm removal of its entry.
+Click the file count to review paths, line counts, skipped files and failures. Search, drag, Shift-click or select all matches, then click **Reload**. Right-click a file to unload it. Unchecked files stay in the list and on disk. When restoring a missing source, you can confirm removal of its entry.
 
 Appending checks Windows paths. Archive members are identified by the original archive path and internal path. Copies in different folders count as separate files.
 

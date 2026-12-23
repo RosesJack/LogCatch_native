@@ -31,14 +31,13 @@ Json limits(const Json& input) {
     return {{"hours", number("hours", 2, 168)}, {"gib", number("gib", 10, 1024)}};
 }
 
-string importChoice(const Json& settings, const char* key) {
+string nonLogChoice(const Json& settings) {
+    constexpr auto key = "nonLogPolicy";
     // 仅缺省时直接加载，显式选择的 ask 和 skip 继续有效。
-    if (std::string_view(key) == "nonLogPolicy" && !settings.contains(key))
+    if (!settings.contains(key))
         return "include";
     const auto choice = str(settings, key);
-    const bool valid = std::string_view(key) == "nonLogPolicy" ? choice == "include" || choice == "skip"
-                                                               : choice == "new" || choice == "append";
-    return valid ? choice : "ask";
+    return choice == "include" || choice == "skip" ? choice : "ask";
 }
 } // namespace
 
@@ -104,8 +103,8 @@ Settings::Settings(const fs::path& root) : root(root) {
         {"searchHistory", array}};
     auto stored = readJson(root / "settings.json");
     data.update(stored);
-    for (auto key : {"nonLogPolicy", "importPolicy"})
-        data[key] = importChoice(data, key);
+    data.erase("importPolicy"); // 忽略旧版本保存的项目打开方式。
+    data["nonLogPolicy"] = nonLogChoice(data);
     // 旧版本只有手动选色才会将 queryColor 写入共享配置。
     if (!data.contains("randomColor"))
         data["randomColor"] = !stored.contains("queryColor");
@@ -302,12 +301,10 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
             changes["randomColor"] = flag(input, "randomColor");
         // 两种导入选择由所有项目共用。在任意窗口重置后，下一次导入就应重新询问。
         const auto shared = readJson(root / "settings.json");
-        for (auto key : {"nonLogPolicy", "importPolicy"}) {
-            if (input.contains(key))
-                changes[key] = importChoice(input, key);
-            else
-                data[key] = importChoice(shared, key);
-        }
+        if (input.contains("nonLogPolicy"))
+            changes["nonLogPolicy"] = nonLogChoice(input);
+        else
+            data["nonLogPolicy"] = nonLogChoice(shared);
         // 跨项目共享导出路径，未传入时读取其他窗口刚保存的值。
         Json paths = object;
         for (auto key : {"exportDir", "adbLogs", "hdcLogs", "hilogTool"}) {
@@ -331,7 +328,6 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
                 {"language", data["language"]},
                 {"randomColor", data["randomColor"]},
                 {"nonLogPolicy", data["nonLogPolicy"]},
-                {"importPolicy", data["importPolicy"]},
                 {"manualSearch", data["manualSearch"]},
                 {"queryColor", data["queryColor"]}};
     }
