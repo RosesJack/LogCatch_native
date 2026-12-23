@@ -17,6 +17,7 @@
   root.style.setProperty('--log-row-height', Math.ceil(data.size * 1.6) + 5 + 'px');
   root.style.setProperty('--log-line-height', Math.ceil(data.size * 1.6) + 4 + 'px');
   root.style.setProperty('--log-background', data.background);
+  root.classList.toggle('hide-log-dividers', data.rowDividers === false);
   root.style.setProperty(
     '--log-foreground',
     data.palette.scheme === 'light' ? '#263445' : '#a8bed4',

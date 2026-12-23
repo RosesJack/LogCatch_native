@@ -4,6 +4,10 @@
   const tips = [
     L('tipEmptyStart'),
     L('tipEmptySwitch'),
+    L('tipInline'),
+    L('tipResults'),
+    L('tipLoaded'),
+    L('tipReplace'),
     L('tipTimeFilter'),
     L('tipPanelFind'),
     L('tipDeviceToggle'),
@@ -117,8 +121,8 @@
         'Start capture in a new project to keep local files open.',
       ],
       [
-        '历史定位的上下箭头跳到相邻命中，也可按 Shift+F3 或 F3。',
-        'Use History arrows or Shift+F3 and F3 to navigate matches.',
+        '跳转到行菜单中的上下箭头跳到相邻命中，也可按 Shift+F3 或 F3。',
+        'Use the Go to line menu arrows or Shift+F3 and F3 to navigate matches.',
       ],
     ].map((pair) => pair[api.initialTheme.language === 'en' ? 1 : 0]),
     L('text0480'),

@@ -590,6 +590,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
     renderFilterChips();
     return;
   }
+  window.resultReview?.beforeQuery();
   window.searchStartedAt = performance.now();
   queryAutoSwitch = false;
   const hasConditions = !!(
@@ -668,6 +669,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
   views.all.data = null;
   views.hit.data = null;
   historyCursor = 0;
+  if (hasConditions && !refreshPid) window.resultReview?.submitted();
   notice(L('text0298'));
   await tick();
 }
@@ -943,6 +945,7 @@ function renderView(name, data, force = false) {
     highlight(content, row.text, row.highlights);
     window.decorateFindRow?.(name, row, content);
     line.append(no, content);
+    if (name === 'hit') window.resultReview?.row(line);
     window.decorateAnnotation?.(row, line);
     fragment.append(line);
   }
@@ -969,6 +972,7 @@ function renderView(name, data, force = false) {
     restoreLogSelection(name);
     if (!logDrag.frame) logDrag.frame = requestAnimationFrame(extendLogDrag);
   }
+  if (name === 'hit') window.resultReview?.rendered();
   window.trackLog?.(name);
 }
 const resultAnimations = new Set();
@@ -1122,6 +1126,7 @@ async function tick() {
       );
     }
     if (!stats.indexing && !querySubmitting) {
+      window.resultReview?.complete(stats);
       queryCompletedRevision = stats.revision;
       showQueryState(false);
     }
@@ -1333,6 +1338,7 @@ async function beginCapture(device) {
       return api['project-new']({ capture: { kind: device.kind, id: device.id } });
   }
   const result = await api.start(device);
+  window.resultReview?.reset();
   if (result?.storageFull || result?.projectUnavailable) {
     const prompt = result.storageFull
       ? L('captureFullProject')
@@ -1448,6 +1454,7 @@ api.onFullscreen(focusMode);
 // 选文件、打开目录和拖入都在原生端确认成功后切换。保留已提交的筛选和未提交的手动草稿。
 async function showOpenedLogs(result) {
   if (!result) return;
+  window.resultReview?.reset();
   if (result.replaced) {
     sourceFilters.clear();
     if (!dirtyRules) committedSummary = filterSummary();
@@ -1882,6 +1889,7 @@ for (const name of ['all', 'hit']) {
   $(name + '-export-all').before(button);
   body.addEventListener('pointerdown', (event) => {
     focusedLog = name;
+    if (name === 'all' && event.button === 0) window.resultReview?.leaveForAll();
     if (event.button === 0) {
       fullPageSelection = null;
       virtualSelection = null;
@@ -1889,7 +1897,8 @@ for (const name of ['all', 'hit']) {
     // 原生滚动条也可能触发 pointerdown，只有按住日志正文才锁定选区。
     if (
       event.button === 0 &&
-      !event.target.closest('.file-source') &&
+      !event.altKey &&
+      !event.target.closest('.file-source,.gap-toggle') &&
       event.target.closest('.log-row')
     ) {
       selecting = true;
@@ -1958,7 +1967,7 @@ for (const name of ['all', 'hit']) {
     window.appendSelectionSearch?.(copyMenu, selected);
     window.appendAnnotationAction?.(copyMenu, target);
     if (document.body.classList.contains('file-mode')) window.appendFilenameMenu(copyMenu);
-    else if (views[name].data?.count) {
+    else if (views[name].data?.count && !window.resultReview?.active) {
       // 实时窗口仅删除该窗口当前的记录，不删除项目，也不停止后台采集。
       const clearLog = document.createElement('button');
       clearLog.textContent =
@@ -2390,6 +2399,7 @@ async function locateLine(query, remember = true) {
     revision = result.revision;
     views.all.data = views.hit.data = null;
   }
+  window.resultReview?.leaveForAll();
   const before = visibleLogs('all')[0];
   if (remember && before) {
     browseHistory.push({
@@ -2503,6 +2513,7 @@ readingTools.append($('fullscreen'));
 function applyDisplay(options, swapping = false) {
   if (!swapping) endPanelSwap();
   const layoutChanged = displayOptions.layout !== options.layout;
+  if (layoutChanged && options.layout === 'all') window.resultReview?.leaveForAll();
   cancelResultAnimations();
   selecting = false;
   getSelection().removeAllRanges();
@@ -2763,6 +2774,7 @@ async function clearLogRange(request) {
 }
 async function finishLogClear(result) {
   if (!result) return;
+  window.resultReview?.reset();
   cancelResultAnimations();
   getSelection().removeAllRanges();
   selecting = false;
@@ -2837,6 +2849,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 api.onExternalFiles((result) => {
+  window.resultReview?.reset();
   if (result.cleared) {
     dimensions = {};
     sourceFilters.clear();

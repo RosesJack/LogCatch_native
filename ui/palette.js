@@ -22,6 +22,7 @@ function normalizeTheme(data = {}) {
         : /^#[0-9a-f]{6}$/i.test(data.background)
           ? data.background
           : '#0e151f',
+    rowDividers: data.rowDividers !== false,
     levelColors: normalizeLevelColors(data.levelColors),
   };
 }

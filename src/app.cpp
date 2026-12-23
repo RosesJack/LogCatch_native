@@ -603,6 +603,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
             return true;
         return state;
     }
+    if (name == "result-history")
+        return engine->call(name, input);
     if (name == "toast-area")
         return toastArea(hwnd);
     if (name == "import-details") {

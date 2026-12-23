@@ -109,7 +109,8 @@
   const summary = document.createElement('summary');
   summary.title = L('text0286');
   summary.setAttribute('aria-label', summary.title);
-  summary.innerHTML = icon('<path d="M3 4v5h5M3 9a9 9 0 1 1 2 9M12 7v5l3 2"/>');
+  // 箭头指向三行中的目标行，和命中结果的历史时钟区分开。
+  summary.innerHTML = icon('<path d="M11 5h10M11 12h10M11 19h10M2 12h5m-3-3 3 3-3 3"/>');
   details.append(summary, history);
   $('all-panel').querySelector('.panel-head>div').append(details);
   document.addEventListener(

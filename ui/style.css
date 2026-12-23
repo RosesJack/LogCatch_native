@@ -6628,3 +6628,282 @@ dialog.task-wait::before {
     animation: operation-spin 0.78s linear infinite;
   }
 }
+/* 结果历史与悬浮预览共用应用主题。 */
+body button.result-clock,
+body button.review-back,
+body .result-menu button,
+body .around button {
+  border: 0 !important;
+  background: transparent;
+  box-shadow: none;
+  min-width: 0;
+  padding: 0 5px;
+  color: var(--ui-muted);
+  cursor: pointer;
+  border-radius: 5px;
+  height: 26px;
+  font: inherit;
+}
+body button.result-clock {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+}
+body button.review-back,
+body button.result-clock.has-records,
+body .result-menu b,
+body .result-menu .save-result,
+body .around-bar button {
+  color: var(--ui-accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+body button.review-back,
+body .result-menu .selected,
+body .result-menu button:hover,
+body button.result-clock:hover,
+body .around button:hover {
+  background: color-mix(in srgb, var(--ui-accent) 11%, transparent);
+}
+.result-menu {
+  margin: 0;
+  inset: auto;
+  width: min(365px, 95vw);
+  max-height: 75vh;
+  padding: 12px;
+  border-radius: 12px;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  box-shadow: 0 10px 38px #0002;
+  font-size: 13px;
+}
+.result-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.result-head,
+.review-actions:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.result-head strong {
+  flex: 1;
+  font-size: 14px;
+}
+.result-search {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--ui-input);
+  color: inherit;
+  border: 1px solid var(--ui-border);
+  padding: 6px 9px;
+}
+.result-list {
+  overflow: auto;
+  max-height: 45vh;
+}
+.result-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px;
+  align-items: center;
+  border-bottom: 1px solid var(--ui-border);
+}
+body .result-menu .review-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-align: left;
+  height: auto;
+  padding: 9px;
+  color: inherit;
+  gap: 4px;
+}
+.review-summary,
+.review-item small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.review-summary {
+  border-left: 3px solid var(--stripe);
+  padding-left: 7px;
+}
+.review-actions,
+.review-item small {
+  grid-column: 1/-1;
+  padding-left: 10px;
+}
+.result-menu small,
+.result-empty {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+.result-empty {
+  padding: 20px;
+  text-align: center;
+}
+/* 原位展开时仅保留预览中的高亮行，外层仍是一个命中节点。 */
+body #hit-body.log-body .log-row.context-open {
+  height: auto !important;
+  padding: 0;
+  border: 0;
+  cursor: auto;
+  overflow-anchor: none;
+}
+body #hit-body .context-open > :not(.around) {
+  display: none !important;
+}
+body #hit-body:has(.context-open) {
+  overflow-anchor: none;
+}
+
+.around:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  left: 0;
+  flex: none;
+  z-index: 2;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--log-background);
+  color: var(--log-foreground);
+  border-block: 1px solid color-mix(in srgb, var(--ui-accent) 48%, var(--ui-border));
+  border-left: 2px solid var(--ui-accent);
+}
+.around-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+  color: var(--ui-ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.around-bar strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.around-caption {
+  color: var(--ui-muted);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body .around-bar button:last-child {
+  font-size: 18px;
+  width: 26px;
+}
+.around-scroll {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  min-height: 0;
+  font: var(--log-font-size)/var(--log-row-height) var(--log-font);
+  user-select: text;
+}
+.around-canvas {
+  position: relative;
+}
+.around-line {
+  display: flex;
+  position: absolute;
+  width: max-content;
+  min-width: 100%;
+  height: var(--log-row-height);
+  white-space: pre;
+}
+.around-line:hover {
+  background: color-mix(in srgb, var(--ui-accent) 7%, transparent);
+}
+.around-line.around-target {
+  background: color-mix(in srgb, var(--ui-accent) 16%, transparent);
+}
+body .around button.around-id {
+  width: var(--number-width);
+  flex: none;
+  height: var(--log-row-height);
+  position: sticky;
+  left: 0;
+  background: var(--log-background);
+  border-radius: 0;
+  z-index: 1;
+}
+body .around-target button.around-id {
+  color: var(--ui-accent);
+  box-shadow: inset 3px 0 var(--ui-accent);
+}
+.around-text {
+  padding: 0 6px;
+}
+.around-text .file-source {
+  cursor: default;
+}
+
+/* 保留边框占位，切换横线时不改变虚拟列表行高。 */
+html.hide-log-dividers body .log-body .log-row {
+  border-bottom-color: transparent;
+}
+/* 只在悬停行显示箭头和竖线，固定占位避免行号跳动。 */
+body #hit-body .gap-toggle {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-width: 24px;
+  flex: 0 0 24px;
+  height: calc(var(--log-row-height) - 1px);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--log-background);
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+body #hit-body .gap-toggle::before {
+  opacity: 0;
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.6px 1.6px 0;
+  transform: translateX(-2px) rotate(-45deg);
+  transition:
+    transform 0.15s,
+    color 0.15s;
+}
+body #hit-body .gap-toggle::after {
+  opacity: 0;
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 18%;
+  bottom: 18%;
+  width: 1px;
+  background: color-mix(in srgb, var(--ui-muted) 50%, transparent);
+}
+body #hit-body .log-row:hover .gap-toggle::before,
+body #hit-body .log-row:hover .gap-toggle::after {
+  opacity: 1;
+}
+body #hit-body .log-row:hover .gap-toggle {
+  color: var(--ui-accent);
+}
+body #hit-body .gap-toggle:hover {
+  background: color-mix(in srgb, var(--ui-accent) 12%, var(--log-background));
+}
+body #hit-body .gap-toggle[aria-expanded='true']::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+body #hit-body.log-body .log-row .context-link {
+  left: 24px !important;
+}

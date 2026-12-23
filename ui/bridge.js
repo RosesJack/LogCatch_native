@@ -75,6 +75,7 @@ for (const name of [
   'clear-range',
   'page-limits',
   'project-notices',
+  'result-history',
   'toast-area',
   'import-details',
   'export-all',

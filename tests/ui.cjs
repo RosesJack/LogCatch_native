@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.24-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.25-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1089,6 +1089,180 @@ async function checkLocalHiLog(mode) {
   console.log('PASS', mode);
 }
 async function run() {
+  // 连续命中时，预览必须在相邻两行之间实际占位。
+  if (process.argv[3] === 'inline') {
+    const file = path.join(root, 'inline.log');
+    fs.writeFileSync(
+      file,
+      Array.from(
+        { length: 2401 },
+        (_, i) =>
+          '12-12 10:00:00.000  1357  2468 ' +
+          (i % 10 === 0 ? 'E Network: timeout ' : 'D Network: request ') +
+          i,
+      ).join('\n'),
+    );
+    await open([file]);
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => views.all.data?.count === 2401 && !projectLoading);
+    await p.fill('#keyword', 'timeout');
+    await p.press('#keyword', 'Enter');
+    await p.waitForSelector('#hit-body .gap-toggle');
+    await p.waitForTimeout(500);
+    const id = await p.evaluate(() => {
+      const box = $('hit-body').getBoundingClientRect();
+      return [...document.querySelectorAll('#hit-body .log-row')].find(
+        (n) => n.getBoundingClientRect().top > box.top + box.height * 0.45,
+      ).dataset.id;
+    });
+    await p.locator('#hit-body .log-row[data-id="' + id + '"] .gap-toggle').click();
+    await p.waitForSelector('.around-target');
+    await p.waitForTimeout(420);
+    const body = p.locator('#hit-body');
+    await body.screenshot({ path: 'build/inline.png' });
+    if (
+      !(await p.evaluate(() => {
+        const line = document.querySelector('.context-open'),
+          box = line.querySelector('.around').getBoundingClientRect();
+        return (
+          line.previousElementSibling.getBoundingClientRect().bottom <= box.top + 1 &&
+          line.nextElementSibling.getBoundingClientRect().top >= box.bottom - 1 &&
+          box.height > 100
+        );
+      }))
+    )
+      throw Error('Overlapping preview');
+    await p.click('.around-bar button:last-child');
+    await p.waitForSelector('.around', { state: 'detached' });
+    await p.locator('#hit-body .log-row[data-id="' + id + '"] .gap-toggle').click();
+    await p.waitForSelector('.around-target');
+    await p.click('#hit-switch-view');
+    await p.waitForSelector('.around', { state: 'detached' });
+    await p.click('#all-switch-view');
+    await p.waitForSelector('#hit-body .gap-toggle');
+    if (await p.locator('.around').count()) throw Error('Preview reopened after switch');
+    console.log('inline OK');
+    return;
+  }
+  // 中间命中，前后各留出超过预览上限的原文，覆盖跨分段快速拖动。
+  if (process.argv[3] === 'preview-scroll') {
+    const sample = path.join(root, 'preview.log');
+    fs.writeFileSync(
+      sample,
+      Array.from(
+        { length: 2401 },
+        (_, i) =>
+          '12-12 10:00:00.000  1357  2468 ' +
+          (i === 1200 ? 'E Network: timeout ' + 'example '.repeat(90) : 'D Network: request ' + i),
+      ).join('\n'),
+    );
+    await open([sample]);
+    p.setDefaultTimeout(4500);
+    await p.waitForFunction(() => views.all.data?.count === 2401 && !projectLoading);
+    await p.fill('#keyword', 'timeout');
+    await p.press('#keyword', 'Enter');
+    const arrow = p.locator('#hit-body .gap-toggle').first();
+    // 检查悬停只影响当前行，分隔线开关可保存且不改变行高。
+    await p.locator('#keyword').hover();
+    const opacity = () => arrow.evaluate((el) => getComputedStyle(el, '::before').opacity);
+    if ((await opacity()) !== '0') throw Error('Idle preview arrow visible');
+    await p.evaluate(() => $('theme-toggle').click());
+    const dividers = p.locator('#theme-rowDividers');
+    const logRow = p.locator('#hit-body .log-row').first();
+    const height = await logRow.evaluate((el) => el.offsetHeight);
+    await dividers.uncheck();
+    await p.waitForFunction(
+      () =>
+        getComputedStyle(document.querySelector('#hit-body .log-row')).borderBottomColor ===
+        'rgba(0, 0, 0, 0)',
+    );
+    if (
+      (await logRow.evaluate((el) => el.offsetHeight)) !== height ||
+      !(await p.evaluate(async () => (await api.settings()).theme.rowDividers === false))
+    )
+      throw Error('Log divider preference');
+    await dividers.check();
+    await p.waitForFunction(
+      () => !document.documentElement.classList.contains('hide-log-dividers'),
+    );
+    await p.click('#theme-close');
+    await arrow.hover();
+    await p.waitForTimeout(200);
+    if ((await opacity()) !== '1') throw Error('Missing hovered preview arrow');
+    const rect = await arrow.boundingBox();
+    await p.screenshot({
+      path: 'build/preview-divider.png',
+      clip: { x: rect.x, y: rect.y, width: 320, height: rect.height },
+    });
+    await arrow.click();
+    await p.waitForSelector('.around-target[data-id="1201"]');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.around', { state: 'detached' });
+    await p
+      .locator('#hit-body .log-text')
+      .first()
+      .click({ modifiers: ['Alt'], position: { x: 140, y: 10 } });
+    await p.waitForSelector('.around-target[data-id="1201"]');
+    await p.waitForTimeout(350);
+    await p.locator('.around').screenshot({ path: 'build/preview-scroll.png' });
+    const box = p.locator('.around-scroll');
+    for (const [id, d] of [
+      [201, -1],
+      [2201, 1],
+    ]) {
+      await box.evaluate((el, d) => (el.scrollTop = d < 0 ? 0 : el.scrollHeight), d);
+      await p.waitForSelector('.around-line[data-id="' + id + '"]');
+      await box.hover();
+      await p.mouse.wheel(0, d * 100);
+      await p
+        .getByText(/已到预览边界/)
+        .first()
+        .waitFor({ state: 'visible' });
+    }
+    await p.locator('.around-bar button').first().click();
+    await p.waitForSelector('.around-target[data-id="1201"]');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.around', { state: 'detached' });
+    await p.locator('#hit-body .context-link').first().click();
+    await p.waitForSelector('#all-body .located-row[data-id="1201"]');
+    console.log('preview scroll OK');
+    return;
+  }
+  // 预览版只覆盖两个结果之间切换和上下文往返。
+  if (process.argv[3] === 'review') {
+    await open(files.slice(0, 3));
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.fill('#keyword', 'needle');
+    await p.press('#keyword', 'Enter');
+    await p.waitForSelector('#result-history.has-records');
+    await p.fill('#keyword', 'ActivityManager');
+    await p.press('#keyword', 'Enter');
+    await p.waitForFunction(() => views.hit.data?.rows[0]?.id === 1 && !queryPending);
+    await p.click('#result-history');
+    await p.waitForTimeout(300);
+    await p.locator('.result-menu').screenshot({ path: 'build/history.png' });
+    await p.locator('.review-item').last().click();
+    await p.waitForFunction(() => views.hit.data?.rows[0]?.id === 2);
+    await p
+      .locator('#hit-body .log-text')
+      .first()
+      .click({ modifiers: ['Alt'] });
+    await p.waitForSelector('.around-line');
+    await p.waitForTimeout(350);
+    await p.screenshot({
+      path: 'build/review.png',
+      clip: { x: 0, y: 0, width: 1450, height: 320 },
+    });
+    await p.locator('.around-bar button').nth(1).click();
+    await p.waitForSelector('.around', { state: 'detached' });
+    await p.click('#all-panel .review-back');
+    if (await p.locator('.around').count()) throw Error('Preview reopened on return');
+    await p.click('#hit-panel .review-back');
+    await p.waitForFunction(() => views.hit.data?.rows[0]?.id === 1);
+    console.log('review OK');
+    return;
+  }
   // 只在测试窗口延迟宿主回复，验证慢操作、异常和快速完成三条路径。
   if (process.argv[3] === 'batch-loading') {
     await open(files.slice(0, 3));

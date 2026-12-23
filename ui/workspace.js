@@ -226,6 +226,8 @@
         : '#a8bed4',
     );
     document.body.dataset.theme = data.preset;
+    $('theme-rowDividers').checked = data.rowDividers !== false;
+    root.classList.toggle('hide-log-dividers', data.rowDividers === false);
     for (const level of severityLevels)
       $('theme-level-' + level).value = data.palette['level' + level];
     for (const key of ['size', 'font', 'uiSize', 'uiFont', 'preset', 'background'])
@@ -244,6 +246,7 @@
     try {
       const data = {
         levelColors: theme.levelColors || {},
+        rowDividers: $('theme-rowDividers').checked,
         uiSize: Number($('theme-uiSize').value),
         uiFont: $('theme-uiFont').value,
         size: Number($('theme-size').value),
@@ -272,7 +275,7 @@
       $('theme-status').textContent = error.message;
     }
   };
-  for (const key of ['size', 'font', 'uiSize', 'uiFont', 'background'])
+  for (const key of ['size', 'font', 'uiSize', 'uiFont', 'background', 'rowDividers'])
     $('theme-' + key).onchange = saveTheme;
   $('theme-preset').onchange = () => {
     $('theme-background').value = { dark: '#0e151f', light: '#ffffff', midnight: '#0b1730' }[

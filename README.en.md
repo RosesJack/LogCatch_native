@@ -42,7 +42,7 @@ Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.24-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.25-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 > **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and replaces the view. When logs are present, you are prompted each time you open files.
@@ -73,6 +73,10 @@ Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color
 - **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON. Import defaults to appending unique keywords and keeping existing settings. Replace overwrites the collection. Favorites stays open after Use now or Append. Press **Esc** to close it.
 
 ### 2. Find a line and inspect its context
+
+**Read surrounding events.** Hover over a match and click the arrow on its left, or **Alt-click** the row. Scroll independently through up to 1,000 lines on either side. Press **Esc** to collapse the preview or click a line number to jump to All logs.
+
+**Revisit results.** Click the clock beside the match count to search by name or filter. The window keeps up to 20 results. Large indexes can evict older results sooner. Reloading files, switching sources or closing the window clears this history.
 
 Focus a panel, press **Ctrl+F** and type `HTTP 503`. Find wraps within that panel without changing the filters above. If **Matches** contains only timeout and retry lines, look for the 503 response in **All logs**.
 

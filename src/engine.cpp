@@ -1080,9 +1080,68 @@ struct Engine::Impl {
             ++cancelExport;
     }
 
-    State snapshot() {
-        Lock lock(guard);
+    // 预览版按窗口保留最近的只读结果。块与原始行索引共享，实时追加使用已有的写时复制。
+    struct SavedResult {
+        u64 key;
+        State view;
+    };
+
+    vector<SavedResult> results;
+    u64 review = 0, nextResult = 0;
+
+    void resetResults() {
+        results.clear();
+        review = 0;
+    }
+
+    const State& displayed(bool filtered) const {
+        if (filtered && review)
+            for (const auto& r : results)
+                if (r.key == review)
+                    return r.view;
         return state;
+    }
+
+    Json resultHistory(const Json& data) {
+        Lock lk(guard);
+        auto op = data.value("op", string{});
+        auto key = number(data, "key");
+        if (op == "save") {
+            if (indexing || !state.query->active() || !error.empty() || state.rev != number(data, "revision"))
+                return nullptr;
+            results.push_back({++nextResult, state});
+            // 限制旧索引驻留量，至少保留最近一份。没有额外的日志正文副本。
+            u64 bytes = 0;
+            for (size_t i = results.size(); i > 0; --i) {
+                auto& s = results[i - 1].view;
+                bytes += s.matched * 4 + s.blocks.size() * sizeof(Block);
+                if (i < results.size() && (bytes > 64ull * 1024 * 1024 || results.size() - i >= 20)) {
+                    results.erase(results.begin(), results.begin() + i);
+                    break;
+                }
+            }
+            return {{"key", nextResult},
+                    {"first", results.front().key},
+                    {"count", state.matched},
+                    {"total", state.total}};
+        }
+        if (op == "delete") {
+            if (key != review)
+                erase_if(results, [&](const auto& r) { return r.key == key; });
+        } else {
+            if (key && none_of(results.begin(), results.end(), [&](const auto& r) { return r.key == key; }))
+                fail("text0246");
+            review = key;
+            ++cancelFind;
+        }
+        return true;
+    }
+
+    State snapshot(bool filtered = false) {
+        Lock lock(guard);
+        auto copy = displayed(filtered);
+        copy.rev = state.rev;
+        return copy;
     }
 
     void event(u64 rev) { send("query-state", {{"revision", rev}, {"indexing", false}}); }
@@ -1437,6 +1496,9 @@ struct Engine::Impl {
                 scanning = indexing = false;
                 return {{"revision", state.rev}};
             }
+            review = 0;
+            if (name == "files" || name == "live")
+                resetResults();
             rev = ++state.rev;
             if (name == "live" && state.fileMode) {
                 const bool en = state.en;
@@ -1514,7 +1576,8 @@ struct Engine::Impl {
                     {"scanning", scanning},
                     {"filesComplete", complete},
                     {"total", s.total},
-                    {"matched", s.matched},
+                    {"matched", displayed(true).matched},
+                    {"review", review},
                     {"bytes", s.bytes},
                     {"evicted", 0},
                     {"indexing", indexing},
@@ -1551,7 +1614,7 @@ struct Engine::Impl {
 
     // 直接遍历面板索引快照，避免虚拟窗口漏行。整行保留 UTF-8，交给剪贴板统一转换。
     Json copyRange(const Json& j, size_t cap = 32ull * 1024 * 1024) {
-        auto s = snapshot();
+        auto s = snapshot(j.value("filtered", false));
         const bool filtered = j.value("filtered", false);
         const u64 first = number(j, "start"), end = number(j, "end");
         if (number(j, "revision", UINT64_MAX) != s.rev || end > s.count(filtered) || end <= first)
@@ -1645,7 +1708,8 @@ struct Engine::Impl {
             Lock lk(guard);
             busy = indexing && (!filtered || state.query->active());
             building = scanning;
-            s = state;
+            s = displayed(filtered || j.contains("aroundId"));
+            s.rev = state.rev;
         }
         u64 count = min(s.count(filtered), number(j, "limit", UINT64_MAX));
         u64 pages = max<u64>(1, (count + size - 1) / size);
@@ -1659,6 +1723,18 @@ struct Engine::Impl {
             first -= min<u64>(first, 96);
             last += min<u64>(count - last, 96);
         }
+        // 在全部日志的行序中取前后各一千行。滚动时按预览内偏移分段读取，行号有缺口也不影响定位。
+        u64 previewCount = 0, pivot = 0, offset = 0;
+        if (j.contains("aroundId")) {
+            const auto center = s.rank(number(j, "aroundId"), false);
+            pivot = min<u64>(center, 1000);
+            const auto base = center - pivot;
+            previewCount = min(count, center + 1001) - base;
+            offset = min(number(j, "aroundIndex", pivot - min<u64>(pivot, 120)),
+                         previewCount - min<u64>(previewCount, 241));
+            first = base + offset;
+            last = min(base + previewCount, first + 241);
+        }
         Json rows = Json::array();
         rows.get_ref<Json::array_t&>().reserve(last - first);
         Reader reader;
@@ -1668,6 +1744,8 @@ struct Engine::Impl {
         });
         Json result = {{"count", count}, {"pages", pages},    {"page", p},
                        {"size", size},   {"revision", s.rev}, {"indexing", busy}};
+        if (j.contains("aroundId"))
+            result["preview"] = {{"count", previewCount}, {"pivot", pivot}, {"offset", offset}};
         if (s.fileMode)
             result["orderVersion"] = building ? 0 : 1;
         // 命中行沿用原始行号，直接从索引取末行，避免滚动时列宽随可见行变化。
@@ -1762,7 +1840,8 @@ struct Engine::Impl {
                 if (!error.empty())
                     fail(error);
                 if (!scanning && (!filtered || !indexing)) {
-                    s = state;
+                    s = displayed(filtered);
+                    s.rev = state.rev;
                     if (!state.fileMode && state.total)
                         reader.open(live->path);
                     break;
@@ -1828,7 +1907,8 @@ struct Engine::Impl {
                     fail("text0125");
             if (sameFile(destination.parent_path(), dir))
                 fail("text0125");
-            s = state;
+            s = displayed(filtered);
+            s.rev = state.rev;
             if (!s.fileMode && s.total)
                 r.open(live->path);
         }
@@ -2056,6 +2136,7 @@ struct Engine::Impl {
                 throw;
             }
             kept.latest = state.latest;
+            resetResults();
             state = move(kept);
             liveSize = bytes;
             processed = state.total;
@@ -2445,6 +2526,8 @@ struct Engine::Impl {
 
     Json call(const string& name, const Json& data) {
         // 点击导入明细才汇总已有块计数，不重读源文件，也不增加轮询数据量。
+        if (name == "result-history")
+            return resultHistory(data);
         if (name == "import-details") {
             Lock lk(guard);
             Json rows = Json::object();
@@ -2509,6 +2592,7 @@ struct Engine::Impl {
             auto q = state.query;
             auto rev = state.rev + 1;
             bool en = state.en;
+            resetResults();
             state = State{};
             captured = State{};
             state.en = en;
