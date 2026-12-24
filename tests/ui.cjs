@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.25-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.26-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1089,6 +1089,188 @@ async function checkLocalHiLog(mode) {
   console.log('PASS', mode);
 }
 async function run() {
+  // 用动画时间轴模拟中途反向，不依赖测试机的帧率。
+  if (process.argv[3] === 'motion') {
+    await open(files.slice(0, 3));
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.fill('#keyword', 'needle');
+    await p.press('#keyword', 'Enter');
+    await p.waitForFunction(
+      () => views.hit.data?.count === 3 && !document.querySelector('.panel-swap-running'),
+    );
+    await p.evaluate(() => {
+      // 旧版 WebView2 不识别 CSS interactivity，后台窗口也应保留排版并禁止焦点。
+      if (ux.enabled && (!$('all-panel').inert || !$('all-body').clientWidth))
+        throw Error('Inactive panel lost its layout or accepted input');
+      $('all-body').focus();
+      if ($('all-panel').contains(document.activeElement)) throw Error('Inactive panel took focus');
+      $('hit-switch-view').click();
+      if ($('all-panel').inert || !$('hit-panel').inert) throw Error('Wrong active panel');
+      const outgoing = $('hit-panel').getAnimations()[0];
+      const incoming = $('all-panel').getAnimations()[0];
+      assertDuration(outgoing, 360);
+      assertDuration(incoming, 400);
+      function assertDuration(animation, ms) {
+        if (animation.effect.getTiming().duration !== ms) throw Error('Unexpected swap timing');
+      }
+      incoming.currentTime = 90;
+      const opacity = 0.2 + 0.8 * incoming.effect.getComputedTiming().progress;
+      $('all-switch-view').click();
+      const back = $('all-panel').getAnimations()[0];
+      if (Math.abs(Number(back.effect.getKeyframes()[0].opacity) - opacity) > 0.001)
+        throw Error('Opacity jumped on reversal');
+      for (let i = 0; i < 20; i++) {
+        document.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'q', altKey: true, bubbles: true, repeat: i > 0 }),
+        );
+        if (displayOptions.layout !== (i % 2 ? 'hit' : 'all')) throw Error('Dropped ' + i);
+      }
+    });
+    await p.waitForFunction(() => !document.querySelector('.panel-swap-running,.swap-out'));
+    await p.evaluate(() => {
+      applyDisplay({ ...displayOptions, layout: 'all' });
+      if (!document.querySelector('.swap-out')) throw Error('missing auto transition');
+    });
+    await p.waitForFunction(() => !document.querySelector('.panel-swap-running'));
+    await p.evaluate(() => {
+      applyDisplay({ ...displayOptions, layout: 'split' });
+      $('all-switch-view').click();
+    });
+    await p.waitForFunction(() => !document.querySelector('.panel-swap-running'));
+    // 即使系统要求减少动态效果，显式开启动画仍应同时恢复 CSS 和窗口过渡。
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    for (const mode of ['system', 'off', 'on']) {
+      await p.evaluate(() => $('preferences-open').click());
+      await p.waitForSelector('#preferences-dialog[open]');
+      await p.selectOption('#motion-mode', mode);
+      await p.click('#preferences-save');
+      await p.waitForSelector('#preferences-dialog[open]', { state: 'detached' });
+      await p.waitForTimeout(350);
+      const state = await p.evaluate(() => {
+        $('all-switch-view').click();
+        return [
+          ux.mode,
+          ux.enabled,
+          !!document.querySelector('.panel-swap-running'),
+          document.body.classList.contains('motion-off'),
+        ];
+      });
+      assert.deepEqual(state, [mode, mode === 'on', mode === 'on', mode !== 'on']);
+    }
+    console.log('motion OK');
+    return;
+  }
+  // 三套外观均检查菜单、偏好设置内容滚动和固定的保存操作。
+  if (process.argv[3] === 'polish') {
+    await open([]);
+    p.setDefaultTimeout(4000);
+    for (const theme of ['dark', 'light', 'midnight']) {
+      await p.selectOption('#theme-preset', theme, { force: true });
+      await p.waitForFunction((theme) => document.body.dataset.theme === theme, theme);
+      await p.waitForTimeout(450);
+      await p.screenshot({ path: 'build/lc-' + theme + '.png', scale: 'css' });
+      await p.click('#toolbar-more');
+      await p.waitForTimeout(300);
+      await p
+        .locator('.compact-menu:has(#preferences-open)')
+        .screenshot({ path: 'build/menu-' + theme + '.png', scale: 'css' });
+      await p.click('#preferences-open');
+      const dialog = p.locator('#preferences-dialog');
+      await dialog.waitFor();
+      await p.waitForTimeout(200);
+      await dialog.screenshot({ path: 'build/settings-' + theme + '.png', scale: 'css' });
+      await p.locator('#discover-tools').scrollIntoViewIfNeeded();
+      await p.locator('#preferences-save').click();
+      await dialog.waitFor({ state: 'hidden' });
+    }
+    console.log('polish OK');
+    return;
+  }
+  // 验证临时查询、独立选区、条件折叠与暂停计数不会互相干扰。
+  if (process.argv[3] === 'ux') {
+    await open(files.slice(0, 3));
+    p.setDefaultTimeout(4500);
+    await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.hover('#apply');
+    await p.waitForSelector('.app-tooltip:visible');
+    for (const term of ['needle', 'ActivityManager']) {
+      await p.fill('#keyword', term);
+      await p.press('#keyword', 'Enter');
+      await p.waitForFunction(() => !querySubmitting && !queryPending);
+    }
+    await p.waitForFunction(() => views.hit.data?.count === 6);
+    const first = p.locator('#rules .rule-text').first();
+    await first.click({ modifiers: ['Alt'] });
+    await p.waitForFunction(() => views.hit.data?.count === 3);
+    await first.click({ modifiers: ['Alt'] });
+    await p.waitForFunction(() => views.hit.data?.count === 6);
+    await p.fill('#keyword', 'nee');
+    await p.waitForSelector('.keyword-suggestions button');
+    await p.press('#keyword', 'ArrowDown');
+    await p.press('#keyword', 'Enter');
+    assert.equal(await p.inputValue('#keyword'), 'needle');
+    await p.fill('#keyword', '');
+    const text = p.locator('#hit-body .log-text').first();
+    const pos = await text.evaluate((el) => {
+      const node = el.querySelector('.file-source').nextSibling;
+      const r = document.createRange();
+      r.setStart(node, 9);
+      r.setEnd(node, 10);
+      const b = r.getBoundingClientRect();
+      return [b.x + 2, b.y + 5];
+    });
+    await p.mouse.dblclick(...pos);
+    assert.equal(await p.evaluate(() => getSelection().toString()), '10:00:00.000');
+    await p.evaluate(() => {
+      rules = Array.from({ length: 27 }, (_, i) => ({
+        ...rules[0],
+        text: 'com.example.app.module' + i,
+      }));
+      renderRules();
+    });
+    await p.waitForSelector('.rule-fold');
+    await p.click('.rule-fold');
+    await p.waitForTimeout(300);
+    assert.equal(await p.locator('.chip:visible').count(), 27);
+    await p.click('.rule-fold');
+    await p.waitForTimeout(300);
+    await p.hover('#apply');
+    await p.waitForTimeout(600);
+    await p.screenshot({ path: 'build/ux.png', clip: { x: 0, y: 0, width: 1420, height: 245 } });
+    await p.evaluate(() => {
+      const s = { running: true, total: 10, matched: 5, revision };
+      $('hit-follow').checked = false;
+      window.resetUnread('hit');
+      updateUnread(s);
+      updateUnread({ ...s, matched: 8 });
+    });
+    assert.match(await p.innerText('#hit-panel .unread-jump'), /3/);
+    await p.click('#hit-panel .unread-jump');
+    assert.ok(await p.isChecked('#hit-follow'));
+    await p.evaluate(() => {
+      api.favorites = async () => [{ rules: [{ text: 'mySavedFilter' }] }];
+    });
+    await p.fill('#keyword', 'mySaved');
+    await p.waitForSelector('.keyword-suggestions button');
+    await p.click('.keyword-suggestions button');
+    assert.equal(await p.inputValue('#keyword'), 'mySavedFilter');
+    for (const value of [
+      'com.example.app',
+      '192.168.1.100',
+      '0x7fa23bc0',
+      'NullPointerException',
+      'https://example.com/api/login',
+    ]) {
+      await text.evaluate((el, value) => {
+        el.textContent = value;
+      }, value);
+      await text.dblclick({ position: { x: 20, y: 9 } });
+      assert.equal(await p.evaluate(() => getSelection().toString()), value);
+    }
+    console.log('ux OK');
+    return;
+  }
   // 连续命中时，预览必须在相邻两行之间实际占位。
   if (process.argv[3] === 'inline') {
     const file = path.join(root, 'inline.log');
@@ -1374,6 +1556,24 @@ async function run() {
     await p.waitForFunction(() => views.all.data?.count === 2 && !projectLoading);
     await p.locator('#all-body .file-source').first().click();
     await p.waitForFunction(() => sourceFilters.size === 1 && !queryPending);
+    // 覆盖必须先走完整清理，再扫描新文件。旧筛选和未提交草稿都应丢弃。
+    await p.fill('#keyword', 'needle');
+    await p.press('#keyword', 'Enter');
+    await p.waitForFunction(() => rules.length && !queryPending);
+    await p.fill('#keyword', 'draft');
+    await p.evaluate(() => {
+      window.importSteps = [];
+      api.onExternalFiles((x) => {
+        if (x.cleared) importSteps.push('cleared');
+      });
+      api.onProjectLoad((x) => {
+        if (x.clearingForImport) importSteps.push('clear');
+        if (x.shellScan && !importSteps.includes('scan')) {
+          importSteps.push('scan');
+          if ($('all-body').querySelector('[data-loading-hint]')) importSteps.push('loading');
+        }
+      });
+    });
     await appendBatch(files.slice(3, 5));
     const dialog = p.locator('[data-kind="importPolicy"]');
     await dialog.waitFor();
@@ -1387,6 +1587,16 @@ async function run() {
       Object.keys((await api['import-details']()).counts),
     );
     assert.deepEqual(listed.sort(), files.slice(3, 5).sort());
+    assert.deepEqual(await p.evaluate(() => importSteps), ['clear', 'cleared', 'scan', 'loading']);
+    assert.deepEqual(
+      await p.evaluate(() => [
+        rules.length,
+        appliedRules.length,
+        $('keyword').value,
+        displayOptions.layout,
+      ]),
+      [0, 0, '', 'all'],
+    );
     console.log('PASS right-click unload, restore and replace');
     return;
   }

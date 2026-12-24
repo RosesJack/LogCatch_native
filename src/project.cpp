@@ -357,6 +357,8 @@ void Project::erase(const string& key) {
         meta["cleared"] = true;
         meta["captureElapsed"] = 0;
         meta["files"] = array;
+        meta.erase("pausedFilters");
+        meta.erase("processNames");
         meta.erase("inactiveFiles");
         meta.erase("includeLive");
         meta.erase("query");

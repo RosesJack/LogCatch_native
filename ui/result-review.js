@@ -91,6 +91,7 @@
       pausedLevel,
       sources: [...sourceFilters],
       mode: $('mode').value,
+      soloIndex: rules.indexOf(soloRule),
       countKeywords,
       level: $('query-level').value,
       keyword: $('keyword').value,
@@ -122,6 +123,7 @@
     for (const [p, v] of x.sources) sourceFilters.set(p, v);
     $('keyword').value = x.keyword;
     $('mode').value = x.mode;
+    soloRule = rules[x.soloIndex] || null;
     countKeywords = !!x.countKeywords;
     window.syncKeywordCounts?.();
     $('query-level').value = x.level;
@@ -142,7 +144,7 @@
   }
   async function save(data) {
     const generation = epoch;
-    if (active || dirtyRules || querySubmitting) return;
+    if (active || soloRule || dirtyRules || querySubmitting) return;
     const entry = await call('save', { revision });
     if (!entry || generation !== epoch) return;
     records = records.filter((r) => r.key >= entry.first);
@@ -251,7 +253,7 @@
     menu.style.top =
       Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, rect.bottom + 6)) + 'px';
     head.querySelector('button').disabled =
-      !!active || !views.hit.data || !committedSummary || dirtyRules || queryPending;
+      !!active || !!soloRule || !views.hit.data || !committedSummary || dirtyRules || queryPending;
     ux.play(menu, [
       { opacity: 0, translate: '0 -5px' },
       { opacity: 1, translate: '0 0' },

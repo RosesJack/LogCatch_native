@@ -22,8 +22,7 @@
     }
     function draw() {
       frame = null;
-      if (x === null || reduce.matches || document.body.classList.contains('motion-off'))
-        return reset();
+      if (x === null || document.body.classList.contains('motion-off')) return reset();
       for (const node of controls()) {
         node.classList.add('dock-control');
         const rect = node.getBoundingClientRect(),

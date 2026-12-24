@@ -102,6 +102,7 @@
   const defaults = { 'switch-log-view': 'Alt+Q' };
   let bindings = { ...defaults },
     recording = null;
+  window.commandKey = (id) => bindings[id] || '';
   const overlay = document.createElement('div');
   overlay.className = 'shortcut-overlay';
   overlay.hidden = true;

@@ -57,7 +57,7 @@
       toolbar.inert = rules.inert = false;
       window.updateControlIcons?.();
     };
-    if (!ux.enabled || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!ux.enabled) {
       finish();
       return;
     }

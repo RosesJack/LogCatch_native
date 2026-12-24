@@ -17,6 +17,13 @@
           <option value="en">English</option>
         </select>
       </label>
+      <label>${L('motionLabel')}
+        <select id="motion-mode">
+          <option value="on">${L('motionOn')}</option>
+          <option value="system">${L('motionSystem')}</option>
+          <option value="off">${L('motionOff')}</option>
+        </select>
+      </label>
       <label>${L('preferences4')}
         <input id="capture-hours" type="number" min="0.01" max="168" step="0.01" required>
       </label>
@@ -48,8 +55,7 @@
   const browse = document.createElement('button');
   browse.type = 'button';
   browse.textContent = en ? 'Browse…' : '浏览…';
-  cache.style.gridTemplateColumns = 'auto minmax(0,1fr) auto';
-  cache.style.gap = '8px';
+  cache.className = 'export-path-pref';
   cache.append(browse);
   browse.onclick = async () => {
     try {
@@ -133,8 +139,8 @@
   }
   const pathHint = document.createElement('small');
   pathHint.textContent = en
-    ? 'Device folders are detected automatically when blank. NEXT encoded logs require the SDK hilogtool and device dictionary.'
-    : '手机目录留空时自动探测。NEXT 编码日志需要 SDK 的 hilogtool 和设备数据字典。';
+    ? 'Encoded NEXT logs require hilogtool from the SDK and the device dictionary.'
+    : '解析 NEXT 编码日志需要 SDK 中的 hilogtool 和设备数据字典。';
   panel.querySelector('form>div').before(pathHint);
   // 下次打开对话框时重新读取，文件导入弹窗也可以更改非日志文件的处理方式。
   function policy(id, title, choices) {
@@ -152,6 +158,43 @@
     ['include', en ? 'Include' : '一起加载'],
     ['skip', en ? 'Skip' : '跳过'],
   ]);
+  // 内容区单独滚动，标题和保存按钮始终可见。复用原控件以保留校验与快捷键。
+  const form = panel.querySelector('form');
+  const content = document.createElement('section');
+  content.className = 'preference-sections';
+  const getRow = (id) => form.querySelector('#' + id).closest('label');
+  const limitsHint = form.querySelector('small');
+  function group(title, ...rows) {
+    const box = document.createElement('section');
+    const caption = document.createElement('h3');
+    caption.textContent = title;
+    box.append(caption, ...rows);
+    content.append(box);
+  }
+  group(
+    en ? 'General' : '常规',
+    getRow('preferences-language'),
+    getRow('motion-mode'),
+    manual,
+    searchHint,
+    nonLog.closest('label'),
+  );
+  group(
+    en ? 'Live capture' : '实时采集',
+    getRow('capture-hours'),
+    getRow('capture-gib'),
+    limitsHint,
+  );
+  group(en ? 'Files and storage' : '文件与存储', cache, hint, getRow('pref-exportDir'));
+  const sdk = getRow('pref-hilogTool');
+  group(en ? 'Device tools' : '设备工具', tools, sdk, pathHint);
+  tools.querySelector('legend').textContent = en
+    ? 'ADB and HDC paths are saved immediately'
+    : 'ADB 和 HDC 路径修改后立即保存';
+  form.querySelector('strong').after(content);
+  form.querySelector('strong').id = 'preferences-title';
+  panel.setAttribute('aria-labelledby', 'preferences-title');
+  form.querySelector('div').prepend(form.querySelector('#preferences-status'));
   document.body.append(panel);
   button.onclick = async () => {
     $('toolbar-more').click();
@@ -159,12 +202,15 @@
     const prefs = await api.preferences();
     window.showToolPaths(await api.settings());
     for (const [key] of paths) $('pref-' + key).value = prefs.exportPaths[key];
+    $('motion-mode').value = ux.mode;
     nonLog.value = prefs.nonLogPolicy || 'include';
     $('capture-hours').value = limits.hours;
     $('capture-gib').value = limits.gib;
     $('preferences-language').value = en ? 'en' : 'zh-CN';
     $('cache-location').defaultValue = $('cache-location').value = await api['cache-location']();
+    $('preferences-status').textContent = '';
     panel.showModal();
+    content.scrollTop = 0;
   };
   $('preferences-save').onclick = async () => {
     if (!panel.querySelector('form').reportValidity()) return;
@@ -184,6 +230,7 @@
         manualSearch: window.manualSearch,
         nonLogPolicy: nonLog.value,
       });
+      ux.setMode($('motion-mode').value);
       panel.close();
     } catch (error) {
       $('preferences-status').textContent = error.message;

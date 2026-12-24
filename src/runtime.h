@@ -9,7 +9,7 @@ bool available();
 // 下载与校验可独立测试，不会启动安装程序。校验调用方在整个过程中持有只读句柄。
 int download(const fs::path& path, bool silent, bool en);
 bool trusted(const fs::path& path, HANDLE file, bool offline);
-int prepare(Mode mode, bool silent);
+int prepare(Mode mode, bool silent, int language = 0);
 
 // 将系统检测、用户交互和安装操作分离，测试可模拟缺失环境而不卸载系统运行库。
 template <class Check, class Confirm, class Install, class Retry>

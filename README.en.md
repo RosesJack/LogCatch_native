@@ -42,10 +42,10 @@ Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.25-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.26-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
-> **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and replaces the view. When logs are present, you are prompted each time you open files.
+> **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and clears logs, the file list, annotations and filters before importing. This cannot be undone even if the import fails. Source files stay on disk. When logs are present, you are prompted each time you open files.
 
 ### HarmonyOS NEXT logs
 

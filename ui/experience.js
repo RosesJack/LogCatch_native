@@ -607,8 +607,8 @@
         return [
           t('在哪里打开本地日志？', 'Where should local logs open?'),
           t(
-            '新建项目会保留当前窗口和采集记录。覆盖将停止采集，用本地日志替换当前窗口的实时日志。',
-            'A new project keeps this window and its captured logs. Replacing stops capture and replaces the live logs here with local files.',
+            '新建项目会保留当前采集记录。覆盖将停止采集，先清空本项目的日志、标注和筛选条件，再加载本地日志。即使导入失败也无法恢复。',
+            'A new project keeps this window and its captured logs. Replacing stops capture and permanently clears logs, annotations and filters before loading, even if the import fails.',
           ),
           [
             ['new', t('新建项目', 'New project')],

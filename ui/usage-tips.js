@@ -4,6 +4,14 @@
   const tips = [
     L('tipEmptyStart'),
     L('tipEmptySwitch'),
+    L('tipSolo'),
+    L('tipTotals'),
+    L('tipSuggest'),
+    L('tipTokens'),
+    L('tipUnread'),
+    L('tipMotion'),
+    L('tipSdk'),
+    L('tipPaste'),
     L('tipInline'),
     L('tipResults'),
     L('tipLoaded'),
@@ -159,6 +167,11 @@
   setInterval(() => {
     const nodes = [...document.querySelectorAll('.log-body .empty small:not([data-loading-hint])')];
     if (!nodes.length || document.hidden) return;
+    if (!ux.enabled) {
+      index++;
+      update();
+      return;
+    }
     for (const node of nodes)
       node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, fill: 'forwards' });
     setTimeout(() => {

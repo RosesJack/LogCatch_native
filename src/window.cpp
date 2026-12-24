@@ -82,6 +82,21 @@ struct Window {
     ComPtr<ICoreWebView2Environment> env;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
+    // 只保留本次右键的原生命令，不将剪贴板数据传给页面。
+    ComPtr<ICoreWebView2ContextMenuRequestedEventArgs> pasteArgs;
+    ComPtr<ICoreWebView2Deferral> pasteWait;
+    int pasteCommand = -1;
+    unsigned pasteSerial = 0;
+    void finishPaste(bool accept = false) {
+        if (!pasteWait)
+            return;
+        KillTimer(hwnd, 5);
+        auto wait = std::move(pasteWait);
+        if (accept && pasteCommand >= 0)
+            pasteArgs->put_SelectedCommandId(pasteCommand);
+        pasteArgs.Reset();
+        wait->Complete();
+    }
     Json boot;
     bool en = false, ready = false, fullscreen = false;
     WINDOWPLACEMENT previous{sizeof(previous)};
@@ -378,6 +393,11 @@ struct Window {
         if (id.empty() || name.empty())
             return S_OK;
         try {
+            if (name == "paste-choice") {
+                if (id == std::to_string(pasteSerial))
+                    finishPaste(packet.value("accept", false));
+                return S_OK;
+            }
             if (name == "drop-files") {
                 app->request(id, name, droppedFiles(args));
                 return S_OK;
@@ -435,7 +455,7 @@ struct Window {
                             FAILED(target->get_IsEditable(&editable)) || !editable ||
                             FAILED(args->get_MenuItems(&items)) || FAILED(items->get_Count(&count)))
                             return args->put_Handled(TRUE);
-                        bool found = false;
+                        finishPaste();
                         while (count) {
                             ComPtr<ICoreWebView2ContextMenuItem> item;
                             PWSTR name = nullptr;
@@ -444,14 +464,26 @@ struct Window {
                                 item->get_Name(&name);
                             bool paste = name && !_wcsicmp(name, L"paste");
                             CoTaskMemFree(name);
-                            if (paste)
-                                found = true;
-                            else if (FAILED(items->RemoveValueAtIndex(count)))
-                                return args->put_Handled(TRUE);
-                        }
-                        if (found)
+                            if (!paste)
+                                continue;
+                            BOOL enabled = FALSE;
+                            POINT pt{};
+                            if (FAILED(item->get_CommandId(&pasteCommand)) ||
+                                FAILED(item->get_IsEnabled(&enabled)) ||
+                                FAILED(args->get_Location(&pt)) ||
+                                FAILED(args->GetDeferral(&pasteWait)))
+                                return S_OK;
+                            pasteArgs = args;
+                            args->put_Handled(TRUE);
                             mark("paste-menu");
-                        return args->put_Handled(!found);
+                            // 页面重载或关闭也必须释放 WebView2 的延迟请求。
+                            SetTimer(hwnd, 5, 32000, nullptr);
+                            post({{"event", "paste-menu"},
+                                  {"id", std::to_string(++pasteSerial)},
+                                  {"x", pt.x}, {"y", pt.y}, {"enabled", !!enabled}});
+                            return S_OK;
+                        }
+                        return args->put_Handled(TRUE);
                     })
                     .Get(),
                 &menuToken));
@@ -613,6 +645,8 @@ struct Window {
             return 0;
         }
         case WM_TIMER:
+            if (w == 5)
+                finishPaste();
             if (w == 1 && app)
                 app->timer();
             if (w == 2 && app) {
@@ -621,6 +655,7 @@ struct Window {
             }
             if (w == 3 && view) {
                 KillTimer(hwnd, 3);
+                finishPaste();
                 view->Reload();
             }
             if (w == 4) {
@@ -657,6 +692,7 @@ struct Window {
                 controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
             return 0;
         case WM_CLOSE:
+            finishPaste();
             mark("quit");
             if (editIcon) {
                 DestroyWindow(editIcon);
@@ -801,6 +837,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         LocalFree(argv);
         return result;
     }
+    // 单独保存安装语言，不创建项目或启动界面。
+    if (count >= 3 && !wcscmp(argv[1], L"--install-language")) {
+        int result = 1;
+        try {
+            const bool en = !wcscmp(argv[2], L"1033");
+            if (en || !wcscmp(argv[2], L"2052")) {
+                auto args = parse(count - 2, argv + 2);
+                fs::create_directories(args.root);
+                Settings(args.root).save({{"language", en ? "en" : "zh-CN"}});
+                result = 0;
+            }
+        } catch (const std::exception&) {
+            // 由安装器用所选语言提示错误。
+        }
+        LocalFree(argv);
+        return result;
+    }
     if (count > 1 && !wcscmp(argv[1], L"--shell")) {
         LocalFree(argv);
         return shellMain();
@@ -823,7 +876,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 mode = webview::Mode::Offline;
         }
         const bool silent = mode != webview::Mode::Launch && count > 2 && !wcscmp(argv[2], L"--quiet");
-        code = webview::prepare(mode, silent);
+        int language = 0;
+        if (mode != webview::Mode::Launch && count > 2) {
+            if (!wcscmp(argv[count - 1], L"--lang=1033"))
+                language = 1033;
+            else if (!wcscmp(argv[count - 1], L"--lang=2052"))
+                language = 2052;
+        }
+        code = webview::prepare(mode, silent, language);
         if (!code && mode == webview::Mode::Launch)
             code = run(instance, parse(count, argv));
     } catch (const std::exception& e) {

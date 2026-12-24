@@ -155,7 +155,7 @@ void Workbench::timer() {
     });
 }
 
-Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json failed, bool replace) {
+Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json failed) {
     send("project-load", {{"loading", true}});
     try {
         require(paths.is_array() && !paths.empty(), "text0216");
@@ -181,27 +181,12 @@ Json Workbench::openFiles(const Json& paths, bool append, bool includeLive, Json
             includeLive = flag(stats, "includeLive") || flag(project.meta, "includeLive");
             sources = mergePaths(stats.at("files"), sources);
         }
-        // 覆盖只清理来源相关状态，保留关键词；新文件校验失败时不改旧清单。
         auto query = normalizeQuery(settings.data);
-        if (replace)
-            query["sourceFiles"] = array;
         auto response = engine->call("files", {{"paths", sources},
                                                {"failed", std::move(failed)},
                                                {"includeLive", includeLive},
                                                {"query", query}});
-        if (replace) {
-            project.meta.erase("inactiveFiles");
-            settings.data["sourceFiles"] = array;
-            settings.data.erase("sourceFile");
-            auto& paused = settings.data["pausedFilters"];
-            if (paused.is_object()) {
-                paused.erase("sourceFiles");
-                paused.erase("sourceFile");
-            }
-            project.meta["pausedFilters"] = paused;
-            project.meta["query"] = std::move(query);
-            response["replaced"] = true;
-        } else if (project.meta.contains("inactiveFiles")) {
+        if (project.meta.contains("inactiveFiles")) {
             auto& idle = project.meta["inactiveFiles"];
             idle = inactiveAfterImport(project.dir, idle, sources);
         }
@@ -702,6 +687,9 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     }
     if (name == "rules" || name == "rule-state") {
         auto query = normalizeQuery(input);
+        // 临时独看只改变内存查询，保留项目中已保存的组合。
+        if (name == "rules" && flag(input, "temporary"))
+            return engine->call(name, query);
         Json response = true;
         if (name == "rules")
             response = engine->call(name, query);

@@ -37,9 +37,11 @@ VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "FileDescription" "${PRODUCT} Setup (x64)"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright 2026 LogCatch contributors"
 
+!define MUI_LANGDLL_WINDOWTITLE "LogCatch Native"
+!define MUI_LANGDLL_INFO "请选择安装语言 / Select setup language"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_LICENSEPAGE_CHECKBOX
-!insertmacro MUI_PAGE_LICENSE "${WORK}\agreement.txt"
+!insertmacro MUI_PAGE_LICENSE "$(SetupAgreement)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\LogCatchNative.exe"
@@ -50,6 +52,10 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright 2026 LogCatch contributor
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+LicenseLangString SetupAgreement 2052 "${WORK}\agreement.txt"
+LicenseLangString SetupAgreement 1033 "${WORK}\agreement-en.txt"
+LangString LanguageError 2052 "未能保存界面语言，请在偏好设置中修改。"
+LangString LanguageError 1033 "Could not save the language. Change it in Preferences."
 LangString OpenWith 1033 "Open with LogCatch Native"
 LangString OpenWith 2052 "使用 LogCatch Native 打开"
 LangString Require64 1033 "LogCatch Native requires 64-bit Windows."
@@ -64,6 +70,11 @@ LangString RuntimeError 1033 "Cannot run the WebView2 prerequisite check. Please
 LangString RuntimeError 2052 "无法执行 WebView2 运行库检查，请检查系统环境后重试。"
 
 Function .onInit
+  ; 交互安装默认简体中文，静默更新不覆盖应用语言。
+  ${Unless} ${Silent}
+    StrCpy $LANGUAGE 2052
+    !insertmacro MUI_LANGDLL_DISPLAY
+  ${EndUnless}
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "$(Require64)" /SD IDOK
     Abort
@@ -97,10 +108,10 @@ Section "LogCatch Native"
     File /oname=MicrosoftEdgeWebView2RuntimeInstallerX64.exe "${WEBVIEW_OFFLINE}"
     SetCompress auto
     ClearErrors
-    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --webview-offline $1' $0
+    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --webview-offline $1 --lang=$LANGUAGE' $0
   !else
     ClearErrors
-    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --webview-setup $1' $0
+    ExecWait '"$PLUGINSDIR\LogCatchNative.exe" --webview-setup $1 --lang=$LANGUAGE' $0
   !endif
   IfErrors runtimeError
   StrCmp $0 0 runtimeReady
@@ -166,6 +177,15 @@ Section "LogCatch Native"
   WriteRegStr HKCU "${DIRVERB}\command" "DelegateExecute" "${CLSID}"
   WriteRegStr HKCU "${VERB}\command" "" '"$INSTDIR\LogCatchNative.exe" "%1"'
   WriteRegStr HKCU "${DIRVERB}\command" "" '"$INSTDIR\LogCatchNative.exe" "%1"'
+  ; 完成安装后只合并语言选项，保留其他偏好。
+  ${Unless} ${Silent}
+    ClearErrors
+    ExecWait '"$INSTDIR\LogCatchNative.exe" --install-language $LANGUAGE' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(LanguageError)"
+    ${EndIf}
+  ${EndUnless}
   ; 仅刷新本应用的快捷方式与可执行文件，不清空系统图标缓存。
   System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$INSTDIR\LogCatchNative.exe", p 0)'
   System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$DESKTOP\${PRODUCT}.lnk", p 0)'

@@ -30,6 +30,8 @@ if (!$MakeNSIS) {
 if (!$MakeNSIS) { throw 'Install NSIS 3.x or supply -MakeNSIS with the path to makensis.exe.' }
 
 # NSIS decodes the license text separately from the .nsi file. Use an explicit Unicode BOM.
+$agreementEn = [IO.File]::ReadAllText((Join-Path $root 'INSTALLER-AGREEMENT.en.txt'))
+[IO.File]::WriteAllText((Join-Path $work 'agreement-en.txt'), ($agreementEn -replace '\r?\n', "`r`n"), [Text.Encoding]::Unicode)
 $license = [IO.File]::ReadAllText((Join-Path $root 'INSTALLER-AGREEMENT.txt'))
 [IO.File]::WriteAllText((Join-Path $work 'agreement.txt'), ($license -replace '\r?\n', "`r`n"), [Text.Encoding]::Unicode)
 

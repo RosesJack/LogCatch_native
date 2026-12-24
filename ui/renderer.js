@@ -120,11 +120,22 @@ document.querySelector('header').append(headerActions);
 let sizeGeneration = 0;
 // 显式取消跟随或跳转历史时同步解除固定，避免下次开启时意外锁定。
 function stopFollowing(name) {
+  window.pauseUnread?.(name);
   $(name + '-follow').checked = false;
   if (views[name].pinned) views[name].setPinned(false);
 }
 const views = { all: { page: 'last', data: null }, hit: { page: 'last', data: null } };
+// 清理结束后直接衔接首次导入的扫描进度，失败时也要撤销等待层。
+let finishImportClear = null;
 api.onProjectLoad((state) => {
+  if (state.clearingForImport) {
+    finishImportClear ??= ux.beginWait(L('text0086'));
+    return;
+  }
+  if (finishImportClear && (state.shellScan || state.scanEnded || state.error)) {
+    finishImportClear();
+    finishImportClear = null;
+  }
   if (state.importPlan) return window.recordImportPlan?.(state);
   // 扫描取消时只撤销预扫描提示，保留原日志与正在运行的查询。
   if (state.scanEnded) {
@@ -446,7 +457,16 @@ function renderFilterChips() {
     line.className = 'scope-divider';
     row.append(line);
   }
+  root.querySelector('.restore-combo')?.remove();
+  if (soloRule) {
+    const restore = document.createElement('button');
+    restore.className = 'restore-combo';
+    restore.textContent = filterEn ? 'Restore filters' : '恢复组合';
+    restore.onclick = () => toggleSolo(soloRule);
+    row.prepend(restore);
+  }
   root.prepend(row);
+  window.layoutRuleStrip?.();
 }
 // 仅在释放时更新条件，连接符留在原位置，避免首项移动时丢失 AND/OR。
 let draggingRule = null;
@@ -496,6 +516,13 @@ function enableRuleDrag(chip, rule) {
 // 每个关键词按独立匹配的行数计数。仅当数值变化时更新标签，避免实时刷新时反复排版。
 let countKeywords = false;
 let countBadges = [];
+// 独看不改写原规则的连接关系、排除和暂停状态。
+let soloRule = null;
+function toggleSolo(rule) {
+  soloRule = soloRule === rule ? null : rule;
+  renderRules();
+  action(() => apply(true, false, true));
+}
 function updateKeywordCounts(stats) {
   const values = stats?.ruleCounts;
   const ready =
@@ -509,7 +536,9 @@ function updateKeywordCounts(stats) {
     const label = value === null ? '…' : String(value);
     if (badge.dataset.value === label) return;
     badge.dataset.value = label;
-    badge.textContent = value === null ? label : value.toLocaleString();
+    const next = value === null ? label : value.toLocaleString();
+    if (next.length !== badge.textContent.length) window.layoutRuleStrip?.();
+    badge.textContent = next;
     badge.title =
       value === null
         ? filterEn
@@ -521,6 +550,7 @@ function updateKeywordCounts(stats) {
   });
 }
 function renderRules() {
+  if (soloRule && !rules.includes(soloRule)) soloRule = null;
   countBadges = [];
   window.refreshRuleColor?.();
   window.fitQuerySelects?.();
@@ -529,6 +559,18 @@ function renderRules() {
   rules.forEach((r, i) => {
     const chip = document.createElement('span');
     chip.className = 'chip';
+    if (soloRule) chip.classList.add(soloRule === r ? 'solo-current' : 'solo-muted');
+    chip.addEventListener(
+      'click',
+      (e) => {
+        if (e.altKey && !e.target.closest('.rule-editing')) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          toggleSolo(r);
+        }
+      },
+      true,
+    );
     if (rules.length > 1) enableRuleDrag(chip, r);
     chip.style.setProperty('--color', r.color);
     const color = document.createElement('input');
@@ -591,7 +633,7 @@ function renderRules() {
       chip.append(join);
     }
     chip.append(color, text);
-    if (countKeywords && !r.disabled && r.text.trim()) {
+    if (countKeywords && (soloRule ? soloRule === r : !r.disabled) && r.text.trim()) {
       const badge = document.createElement('span');
       badge.className = 'rule-count';
       badge.textContent = '…';
@@ -620,7 +662,13 @@ function renderRules() {
   });
   renderFilterChips();
 }
-async function apply(explicitSearch = false, refreshPid = false) {
+async function apply(explicitSearch = false, refreshPid = false, soloAction = false) {
+  if (soloRule && !soloAction && !refreshPid) {
+    soloRule = null;
+    renderRules();
+    explicitSearch = true;
+  }
+  const solo = soloRule;
   if (window.manualSearch && explicitSearch !== true) {
     dirtyRules = true;
     renderFilterChips();
@@ -633,6 +681,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
   const hasConditions = !!(
     hasFields() ||
     hasSources() ||
+    !!soloRule ||
     rules.some((r) => !r.disabled) ||
     selectedPids.length > disabledPids.size ||
     $('query-level').value
@@ -657,11 +706,14 @@ async function apply(explicitSearch = false, refreshPid = false) {
   // 提交即展示等待进度，不等待后台清理旧命中或第一次 stats 响应。
   window.updateSearchProgress?.({ queryRunning: true, indexing: true });
   renderView('hit', { rows: [], count: 0, pages: 1, page: 1, revision, indexing: hasConditions });
-  const snapshot = rules.map((r) => ({ ...r }));
+  const snapshot = solo
+    ? [{ ...solo, disabled: false, negate: false }]
+    : rules.map((r) => ({ ...r }));
   const sensitive = $('sensitive').checked;
   const summary = filterSummary();
   const r = await api
     .rules({
+      temporary: !!solo,
       fields: queryFields(),
       sourceFiles: sourcePaths(),
       pids: activePids(),
@@ -707,7 +759,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
   views.all.data = null;
   views.hit.data = null;
   historyCursor = 0;
-  if (hasConditions && !refreshPid) window.resultReview?.submitted();
+  if (hasConditions && !refreshPid && !soloAction && !solo) window.resultReview?.submitted();
   notice(L('text0298'));
   await tick();
 }
@@ -864,7 +916,16 @@ function renderView(name, data, force = false) {
     empty.contentEditable = 'false';
     empty.classList.toggle('is-loading', !!data.loadingFiles);
     const icon = document.createElement('b');
-    icon.textContent = name === 'all' ? '⌁' : '⌕';
+    // 空态图标与工具栏共用描边和主题色，不依赖系统符号字体。
+    icon.setAttribute('aria-hidden', 'true');
+    const symbol =
+      name === 'all'
+        ? '<path d="M12 14h10m-10 6h20m-20 6h14M23 8H10a4 4 0 0 0-4 4v20a4 4 0 0 0 4 4h13"/><path d="M28 10h5a4 4 0 0 1 4 4v9M26 33h4l2-5 3 10 2-5h5"/>'
+        : '<circle cx="20" cy="20" r="13"/><path d="m30 30 10 10M14 17h12m-12 6h7"/>';
+    icon.innerHTML =
+      '<svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' +
+      symbol +
+      '</svg>';
     const text = document.createElement('span');
     text.textContent = data.loadingFiles
       ? L('fileLoadingTitle')
@@ -1048,8 +1109,7 @@ function presentResults(hit) {
   const isNew = !previous || previous.revision !== hit.revision || incoming > 0;
   cancelResultAnimations();
   renderView('hit', hit);
-  if (!isNew || !fresh.length || paused || matchMedia('(prefers-reduced-motion: reduce)').matches)
-    return;
+  if (!isNew || !fresh.length || paused || !ux.enabled) return;
   const body = $('hit-body'),
     bounds = body.getBoundingClientRect();
   // 切片切换或大批量刷新时只让活动指示灯闪动，保持日志正文稳定。
@@ -1101,6 +1161,7 @@ async function tick() {
     // 换文件不一定改变条件版本。两者都要核对，旧轮询不能覆盖新任务的准备状态。
     if (requestedGeneration !== ruleGeneration || requestedRevision !== revision) return;
     updateKeywordCounts(stats);
+    window.updateUnread?.(stats);
     window.updateImportSummary?.(stats);
     if (stats.scanning) projectLoading = true;
     else if (!stats.fileMode && stats.running) projectLoading = false;
@@ -1281,6 +1342,7 @@ for (const name of ['all', 'hit']) {
   $(name + '-follow').onchange = () => {
     distance = 0;
     if (!$(name + '-follow').checked) stopFollowing(name);
+    else window.resetUnread?.(name);
     views[name].page = $(name + '-follow').checked ? 'last' : views[name].data?.page || 1;
     lastFetchKey = '';
     if ($(name + '-follow').checked) $(name + '-body').scrollTop = $(name + '-body').scrollHeight;
@@ -1494,15 +1556,10 @@ $('fullscreen').onclick = () =>
     focusMode(await api.fullscreen());
   });
 api.onFullscreen(focusMode);
-// 选文件、打开目录和拖入都在原生端确认成功后切换。保留已提交的筛选和未提交的手动草稿。
+// 选文件、打开目录和拖入都在原生端确认成功后切换。追加时保留筛选和草稿，覆盖时已由清理事件重置。
 async function showOpenedLogs(result) {
   if (!result) return;
   window.resultReview?.reset();
-  if (result.replaced) {
-    sourceFilters.clear();
-    if (!dirtyRules) committedSummary = filterSummary();
-    renderFilterChips();
-  }
   document.body.classList.remove('show-device');
   paused = false;
   window.updateDeviceIcons?.();
@@ -2084,6 +2141,8 @@ document.addEventListener(
       selectedLogBody() ||
       $(fullPageSelection) ||
       $(focusedLog + '-body');
+    // 本地日志的后台窗口也可能有布局尺寸，全选必须以当前可见窗口为准。
+    if (['all', 'hit'].includes(displayOptions.layout)) body = $(displayOptions.layout + '-body');
     if (!body?.clientHeight) body = $('all-body').clientHeight ? $('all-body') : $('hit-body');
     if (!body?.clientHeight || !body.querySelector('.log-row')) return;
     if (e.key.toLowerCase() === 'a') {
@@ -2553,13 +2612,48 @@ readingTools.setAttribute('aria-label', L('text0387'));
 readingTools.innerHTML = L('text0388');
 document.querySelector('.workspace-tools>div:last-child').prepend(readingTools);
 readingTools.append($('fullscreen'));
+// 手动切换、搜索进入命中和定位原文复用同一过渡，自动切换不额外写入偏好。
+let transitionView;
+// 部分 WebView2 支持 HTML inert 但不支持 CSS interactivity。
+// 将交互权交给目标面板，不改变日志行继承的指针样式。
+function setPanelLayout(layout) {
+  document.body.dataset.layout = layout;
+  $('all-panel').inert = layout === 'hit';
+  $('hit-panel').inert = layout === 'all';
+}
 function applyDisplay(options, swapping = false) {
+  if (
+    !swapping &&
+    transitionView &&
+    options.layout !== displayOptions.layout &&
+    ['all', 'hit'].includes(options.layout) &&
+    ['all', 'hit'].includes(displayOptions.layout)
+  ) {
+    transitionView(options);
+    return;
+  }
   if (!swapping) endPanelSwap();
   const layoutChanged = displayOptions.layout !== options.layout;
   if (layoutChanged && options.layout === 'all') window.resultReview?.leaveForAll();
   cancelResultAnimations();
   selecting = false;
-  getSelection().removeAllRanges();
+  if (getSelection().rangeCount) getSelection().removeAllRanges();
+  // 等宽单窗切换不改变行高，浏览器会保留每个滚动容器的位置。
+  // 避免在隐藏/显示之间同步测量所有日志行，反向连点时尤其昂贵。
+  if (swapping && displayOptions.wrap === options.wrap) {
+    displayOptions = options;
+    setPanelLayout(options.layout);
+    $('reading-layout').value = options.layout;
+    window.updateControlIcons?.();
+    const name = options.layout;
+    requestAnimationFrame(() => {
+      if (displayOptions !== options || locationToReveal) return;
+      const body = $(name + '-body');
+      if ($(name + '-follow').checked) body.scrollTop = body.scrollHeight;
+      window.trackLog?.(name);
+    });
+    return;
+  }
   const anchors = {};
   for (const name of ['all', 'hit']) {
     const body = $(name + '-body'),
@@ -2572,7 +2666,7 @@ function applyDisplay(options, swapping = false) {
       : null;
   }
   displayOptions = options;
-  document.body.dataset.layout = options.layout;
+  setPanelLayout(options.layout);
   document.body.classList.toggle('wrap-logs', options.wrap);
   $('reading-layout').value = options.layout;
   $('reading-wrap').checked = options.wrap;
@@ -2894,6 +2988,11 @@ document.addEventListener('keydown', (event) => {
 api.onExternalFiles((result) => {
   window.resultReview?.reset();
   if (result.cleared) {
+    if (finishImportClear) {
+      // 命中窗口清空后没有结果，回到全部日志才能看到扫描和加载状态。
+      shellScan = { found: 0 };
+      if (displayOptions.layout !== 'all') applyDisplay({ ...displayOptions, layout: 'all' });
+    }
     dimensions = {};
     sourceFilters.clear();
     selectedPids = [];
@@ -2984,7 +3083,7 @@ api.onQueryState((state) => {
     button.setAttribute('aria-expanded', 'false');
   };
   window.updateSearchHistory = (rows) => {
-    history = rows;
+    window.recentTerms = history = rows;
     menu.replaceChildren();
     if (!rows.length) {
       const empty = document.createElement('span');
@@ -3201,66 +3300,104 @@ window.addEventListener('resize', () => closeRuleMenu());
   let saveTimer;
   const nodes = ['all', 'hit'].map((name) => $(name + '-panel'));
   // 每次快捷键立即切换布局，只有写入偏好设置需要合并。不能等待上次动画或保存请求完成。
-  function animateSwap() {
-    queryAutoSwitch = false;
+  let transition = null;
+  function animateSwap(options) {
+    if (!options) queryAutoSwitch = false;
     const layout = displayOptions.layout;
     const split = layout === 'split' || layout === 'stacked';
-    const motion = ux.enabled && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motion = ux.enabled;
     // 中途反向时从当前画面接续，布局立即生效，不排队等待动画。
-    const previous = motion
-      ? nodes.map((node) => {
-          const style = getComputedStyle(node);
-          return {
-            rect: node.getBoundingClientRect(),
-            transform: style.transform,
-            opacity: style.opacity,
-          };
+    const previous = motion && split ? nodes.map((node) => node.getBoundingClientRect()) : [];
+    // 仅在中途反向时采样当前进度，不读取整屏计算样式。
+    const reversing = !!transition && motion && !split;
+    const starts = reversing
+      ? transition.map(({ animation, from, to }) => {
+          const p = animation.effect.getComputedTiming().progress ?? 1;
+          return from.map((v, i) => v + (to[i] - v) * p);
         })
-      : [];
-    endPanelSwap();
+      : null;
+    if (!reversing) panels.getAnimations().forEach((a) => a.cancel());
+    endPanelSwap(reversing);
     if (split) {
       panels.classList.toggle('panes-reversed');
       window.updateSplitLayout?.();
     } else {
-      ++displayGeneration;
-      applyDisplay({ ...displayOptions, layout: layout === 'all' ? 'hit' : 'all' }, true);
+      if (!options) ++displayGeneration;
+      applyDisplay(
+        options || { ...displayOptions, layout: layout === 'all' ? 'hit' : 'all' },
+        true,
+      );
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => api.display(displayOptions).catch((e) => notice(e.message)), 80);
+      if (!options)
+        saveTimer = setTimeout(
+          () => api.display(displayOptions).catch((e) => notice(e.message)),
+          80,
+        );
     }
-    panels.getAnimations().forEach((a) => a.cancel());
-    window.dispatchEvent(new Event('resize'));
+    if (split) window.dispatchEvent(new Event('resize'));
     if (!motion) return;
     panels.classList.add('panel-swap-running');
-    window.dispatchEvent(new Event('panel-swap-start'));
-    if (!split) $(layout + '-panel').classList.add('swap-out');
-    const next = nodes.map((node) => node.getBoundingClientRect());
+    if (!split) {
+      for (const node of nodes) node.classList.toggle('swap-out', node.id === layout + '-panel');
+    }
+    if (!reversing) window.dispatchEvent(new Event('panel-swap-start'));
     const animations = [];
-    nodes.forEach((node, i) => {
-      const old = previous[i],
-        box = next[i];
-      if (!box.width || !box.height) return;
-      const leaving = node.classList.contains('swap-out');
-      let start = old.rect.width
-        ? { transform: old.transform, opacity: old.opacity }
-        : { transform: 'translateY(8%) scale(1.015)', opacity: 0.18 };
-      if (split) {
-        const dx = old.rect.left - box.left,
-          dy = old.rect.top - box.top;
-        start = {
-          transform: `translate(${dx}px,${dy}px) scale(${old.rect.width / box.width},${old.rect.height / box.height})`,
-        };
-      }
-      const finish = leaving
-        ? { transform: 'translateY(12px) scale(.96)', opacity: 0.3 }
-        : { transform: 'none', opacity: 1 };
-      const animation = ux.play(node, [start, finish], {
-        duration: split ? 320 : 270,
-        easing: 'cubic-bezier(.2,.78,.2,1)',
+    const play = (node, frames, duration, easing = 'cubic-bezier(.28,.72,.22,1)') => {
+      const animation = ux.play(node, frames, {
+        duration,
+        easing,
+        fill: 'both',
       });
       if (animation) animations.push(animation);
-    });
-    const cleanup = () => {
+      return animation;
+    };
+    if (split) {
+      const next = nodes.map((node) => node.getBoundingClientRect());
+      nodes.forEach((node, i) => {
+        const old = previous[i],
+          box = next[i];
+        if (!box.width || !box.height) return;
+        const dx = old.left - box.left,
+          dy = old.top - box.top;
+        const transform =
+          'translate(' +
+          dx +
+          'px,' +
+          dy +
+          'px) scale(' +
+          old.width / box.width +
+          ',' +
+          old.height / box.height +
+          ')';
+        play(node, [{ transform }, { transform: 'none' }], 290);
+      });
+    } else {
+      // 首版的上移淡入和缩小淡出。仅移动正文，工具栏保持原位，连续点击不丢失目标。
+      // 帧参数依次表示纵向百分比、像素偏移、缩放和面板透明度。
+      const rest = [0, 0, 1, 1];
+      const transform = ([y, px, scale]) =>
+        'translateY(calc(' + y + '% + ' + px + 'px)) scale(' + scale + ')';
+      const layers = nodes.map((node, i) => {
+        const leaving = node.classList.contains('swap-out');
+        const from = starts?.[i] ?? (leaving ? rest : [12, 0, 1.02, 0.2]);
+        const to = leaving ? [0, 14, 0.94, 0.35] : rest;
+        const duration = leaving ? 360 : 400;
+        const easing = leaving ? 'cubic-bezier(.2,.7,.2,1)' : 'cubic-bezier(.18,.8,.2,1)';
+        const animation = play(node, [{ opacity: from[3] }, { opacity: to[3] }], duration, easing);
+        play(
+          $(i ? 'hit-body' : 'all-body'),
+          [{ transform: transform(from) }, { transform: transform(to) }],
+          duration,
+          easing,
+        );
+        return { animation, from, to };
+      });
+      if (layers.every((layer) => layer.animation)) transition = layers;
+    }
+    const cleanup = (reversing = false) => {
+      transition = null;
       animations.forEach((animation) => animation.cancel());
+      if (reversing) return;
       panels.classList.remove('panel-swap-running');
       nodes.forEach((node) => node.classList.remove('swap-out'));
       // 清除动画变换后重新测量锚点。
@@ -3272,6 +3409,7 @@ window.addEventListener('resize', () => closeRuleMenu());
       if (endPanelSwap === cleanup) cleanup();
     });
   }
+  transitionView = animateSwap;
   for (const name of ['all', 'hit']) {
     const button = document.createElement('button');
     button.id = name + '-switch-view';
@@ -3283,6 +3421,14 @@ window.addEventListener('resize', () => closeRuleMenu());
     const title = $(name + '-panel').querySelector('.panel-head>div');
     title.querySelector('.panel-icon')?.remove();
     title.prepend(button);
-    button.onclick = animateSwap;
+    // 鼠标按下即切换，避免把按住到松开的时间算进等待。键盘和触摸仍由 click 处理。
+    button.onpointerdown = (event) => {
+      if (event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      animateSwap();
+    };
+    button.onclick = (event) => {
+      if (event.pointerType !== 'mouse' || !event.detail) animateSwap();
+    };
   }
 })();

@@ -5,7 +5,10 @@
     visibility = new WeakMap(),
     closing = new Set(),
     reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  let enabled = localStorage.getItem('logcatch-ui-motion') !== 'off';
+  // 沿用已保存的开关；未设置时默认开启动画。
+  const key = 'logcatch-ui-motion';
+  let mode = localStorage.getItem(key) || 'on';
+  let enabled;
   function cancel(node) {
     const animation = active.get(node);
     if (animation) {
@@ -15,7 +18,7 @@
   }
   function play(node, frames, options = {}) {
     cancel(node);
-    if (!node || !enabled || reduce.matches || !node.isConnected || node.hidden) return null;
+    if (!node || !enabled || !node.isConnected || node.hidden) return null;
     const animation = node.animate(frames, {
       duration: 160,
       easing: 'cubic-bezier(.2,.7,.3,1)',
@@ -105,16 +108,24 @@
     for (const node of closing) finishClose(node, visibility.get(node));
     for (const node of active.keys()) cancel(node);
   }
-  function setEnabled(value) {
-    enabled = !!value;
+  // CSS 与 Web Animations 共用同一判断，系统改变偏好时只影响跟随模式。
+  function syncMotion() {
+    enabled = mode === 'on' || (mode === 'system' && !reduce.matches);
     document.body.classList.toggle('motion-off', !enabled);
-    localStorage.setItem('logcatch-ui-motion', enabled ? 'on' : 'off');
     if (!enabled) settle();
   }
-  reduce.addEventListener('change', () => {
-    if (reduce.matches) settle();
+  function setMode(value) {
+    mode = ['system', 'off'].includes(value) ? value : 'on';
+    localStorage.setItem(key, mode);
+    syncMotion();
+  }
+  window.addEventListener('storage', (event) => {
+    if (event.key !== key) return;
+    mode = event.newValue || 'on';
+    syncMotion();
   });
-  document.body.classList.toggle('motion-off', !enabled);
+  reduce.addEventListener('change', syncMotion);
+  syncMotion();
   document.addEventListener('pointerdown', (event) => {
     const button = event.target.closest('button');
     if (
@@ -180,7 +191,10 @@
     play,
     open,
     close,
-    setEnabled,
+    setMode,
+    get mode() {
+      return mode;
+    },
     get enabled() {
       return enabled;
     },

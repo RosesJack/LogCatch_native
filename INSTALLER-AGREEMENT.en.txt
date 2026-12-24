@@ -1,0 +1,26 @@
+LogCatch installation and usage notes
+
+Read these notes before installation. By accepting, you acknowledge the following information.
+
+1. Open source license
+LogCatch is provided under the Apache License 2.0. See LICENSE and NOTICE in the distribution. These notes do not replace the license or limit any rights it grants.
+
+2. Logs and permissions
+LogCatch reads local logs and connects to devices using ADB or HDC. Only access devices, files and processes you are authorized to use. Logs may contain account details, tokens, personal information or business data. Review and redact them before sharing.
+
+3. Local storage and cleanup
+The user data folder stores preferences, favorites, search history, shortcuts, project indexes, live log caches and annotations. Clearing a project permanently removes its caches, indexes, annotations and search conditions. Original log files remain intact.
+
+4. Network and feedback
+The interface requires Microsoft Edge WebView2 Runtime. If missing, the standard installer downloads it from Microsoft. The offline installer uses the bundled x64 installer. Microsoft maintains this shared runtime, which remains installed when you uninstall LogCatch.
+Update checks contact GitHub for version information. Downloaded updates are verified before setup starts. Feedback opens GitHub Issues. You choose what to submit. LogCatch does not send your logs automatically.
+
+5. Integration
+Setup may create shortcuts and context menu entries. The app uses the ADB or HDC tools you select or that it detects automatically. You initiate device connections and log capture.
+
+6. Limitations
+Log format detection, time ordering, process identification and severity detection may vary by device and format. Keep source files and verify important results. The software is provided as is under the warranty and liability terms of the Apache License 2.0.
+
+7. Removal and contact
+Uninstalling removes the app and its system integration. To remove personal preferences and caches, clear projects in the app or clean up the user data folder after exiting.
+Feedback https://github.com/RosesJack/LogCatch_native/issues

@@ -233,8 +233,8 @@ bool confirm(bool en) {
 }
 } // namespace
 
-int prepare(Mode mode, bool silent) {
-    const bool en = PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
+int prepare(Mode mode, bool silent, int language) {
+    const bool en = language ? language == 1033 : PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_CHINESE;
     return ensure(
         mode, available, [&] { return confirm(en); },
         [&](bool offline) {

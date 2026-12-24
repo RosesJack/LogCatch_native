@@ -225,10 +225,12 @@ void Workbench::selectImport(const string& id, Json paths) {
         if (action != "new" && action != "current")
             return result(id, nullptr);
     } else if (flag(context, "occupied")) {
-        action = choose("importPolicy", en ? L"Append keeps existing logs. Replace swaps the entire file "
-                                             L"list, including unchecked files. Originals stay on disk."
-                                           : L"追加会保留当前日志并按文件起始时间排序。覆盖会替换整个文件列表"
-                                             L"（含未勾选文件），磁盘原文件会保留。");
+        action = choose("importPolicy",
+                        en ? L"Append keeps existing logs. Replace permanently clears this project's logs, "
+                             L"file list, annotations and filters before loading, even if the import fails. "
+                             L"Original files stay on disk."
+                           : L"追加会保留当前日志。覆盖将先清空本项目的日志、文件列表、标注和筛选条件，"
+                             L"再加载新日志。即使导入失败也无法恢复，磁盘原文件会保留。");
         if (action.empty())
             return result(id, nullptr);
     }
@@ -246,6 +248,26 @@ void Workbench::selectImport(const string& id, Json paths) {
             }
         });
         return;
+    }
+    // 覆盖与工具栏清理共用同一个入口。必须在遍历、解压前清完旧缓存，
+    // 否则清理会误删刚解出的新文件。等待期间不持有引擎锁。
+    if (action == "replace" || action == "current") {
+        auto reset = std::make_shared<std::packaged_task<void()>>([this, live = action == "current"] {
+            if (closing)
+                return;
+            if (!live && engine)
+                require(!devices.running() && !flag(engine->call("stats"), "includeLive"),
+                        english ? "Capture changed. Please open the files again."
+                                : "采集状态已变化，请重新打开文件。");
+            clearCurrent();
+        });
+        auto cleared = reset->get_future();
+        send("project-load", {{"clearingForImport", true}});
+        control.post([reset] { (*reset)(); });
+        cleared.get();
+        if (closing)
+            return;
+        action.clear();
     }
     Paths found;
     size_t unknown = 0, unpacked = 0, pending = 0;
@@ -475,13 +497,12 @@ void Workbench::selectImport(const string& id, Json paths) {
             require(engine != nullptr, lastError);
             // 扫描期间若启动采集，不能沿用先前的本地导入决定。
             auto stats = engine->call("stats");
-            require(action == "current" || (!devices.running() && !flag(stats, "includeLive")),
+            require(!devices.running() && !flag(stats, "includeLive"),
                     english ? "Capture changed. Please open the files again."
                             : "采集状态已变化，请重新打开文件。");
             if (action.empty() && (!project.meta["files"].empty() || stats.value("total", uint64_t{}) != 0))
                 action = "append";
-            result(id, openFiles(selected, action == "append", false, std::move(failed),
-                                 action == "replace" || action == "current"));
+            result(id, openFiles(selected, action == "append", false, std::move(failed)));
         } catch (const std::exception& e) {
             send("project-load", {{"scanEnded", true}});
             failure(id, e);

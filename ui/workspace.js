@@ -420,7 +420,7 @@
         $(name + '-find-count').textContent = result.whitespaceMismatch
           ? L('findSpacingMismatch')
           : L('text0516');
-        $(name + '-find-count').title = result.whitespaceMismatch
+        $(name + '-find-count').dataset.tip = result.whitespaceMismatch
           ? L('findSpacingHint')
           : L('findAcrossPagesHint');
         refreshFindDecorations();
@@ -457,7 +457,7 @@
         .querySelector('[data-find-index="0"]')
         ?.scrollIntoView({ block: 'center', inline: 'nearest' });
       $(name + '-find-count').textContent = L('text0517');
-      $(name + '-find-count').title = L('findAcrossPagesHint');
+      $(name + '-find-count').dataset.tip = L('findAcrossPagesHint');
     } catch (error) {
       if (token === state.token) $(name + '-find-count').textContent = error.message;
     } finally {
@@ -537,12 +537,13 @@
       lastFetchKey = '';
       scheduleRefresh();
     };
-    $(name + '-find-query').title = L('findAcrossPagesHint');
+    field.setAttribute('aria-label', field.placeholder);
+    field.dataset.tip = L('findAcrossPagesHint');
     // 清空、编辑与切换匹配方式只取消旧任务，按回车或方向按钮才开始查找。
     const invalidateFind = () => {
       release(name);
       if ($(name + '-find-query').value) $(name + '-find-count').textContent = L('findReady');
-      $(name + '-find-count').title = L('findAcrossPagesHint');
+      $(name + '-find-count').dataset.tip = L('findAcrossPagesHint');
     };
     $(name + '-find-query').oninput = invalidateFind;
     // 首次查找也要保留方向，键盘和按钮共用同一套定位逻辑。
