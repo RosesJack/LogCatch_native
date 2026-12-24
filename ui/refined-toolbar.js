@@ -63,7 +63,7 @@
   const more = dropdown(
     L('text0279'),
     '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
-    ['theme-toggle', 'demo', 'adb', 'hdc', 'discover-tools', 'about-toggle'].map($),
+    ['theme-toggle', 'demo', 'about-toggle'].map($),
   );
   more.id = 'toolbar-more';
   header.append(more);
@@ -148,7 +148,28 @@
   fieldsButton.title = filterEn ? 'Filter by time' : '按时间筛选';
   fieldsButton.setAttribute('aria-label', fieldsButton.title);
   fieldsButton.onclick = editDimensions;
-  actions.append($('apply'), $('add'), fieldsButton, $('reset-rules'));
+  // 统计随查询提交，避免仅隐藏数字却继续计算所有关键词。
+  const counts = document.createElement('button');
+  counts.id = 'keyword-counts';
+  counts.className = 'control-icon';
+  counts.innerHTML = icon('<path d="M3 20h18M6 16v-5m6 5V4m6 12V8" stroke-width="2.3"/>');
+  counts.setAttribute('aria-label', filterEn ? 'Keyword counts' : '关键词命中统计');
+  window.syncKeywordCounts = () => {
+    counts.setAttribute('aria-pressed', String(countKeywords));
+    counts.title =
+      (filterEn ? 'Independent matching lines per keyword' : '关键词独立匹配行数') +
+      (countKeywords ? (filterEn ? ' · On' : ' · 已开启') : filterEn ? ' · Off' : ' · 已关闭');
+  };
+  window.syncKeywordCounts();
+  counts.onclick = () =>
+    action(async () => {
+      countKeywords = !countKeywords;
+      window.syncKeywordCounts();
+      renderRules();
+      if (window.manualSearch && dirtyRules) return;
+      if (rules.some((r) => !r.disabled)) await apply(true, true);
+    });
+  actions.append($('apply'), $('add'), fieldsButton, counts, $('reset-rules'));
   const moreMenu = menus.find((m) => m.button === more).menu;
   const palette = document.createElement('label');
   palette.className = 'query-color';

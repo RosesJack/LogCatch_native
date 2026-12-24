@@ -493,7 +493,35 @@ function enableRuleDrag(chip, rule) {
     action(apply);
   };
 }
+// 每个关键词按独立匹配的行数计数。仅当数值变化时更新标签，避免实时刷新时反复排版。
+let countKeywords = false;
+let countBadges = [];
+function updateKeywordCounts(stats) {
+  const values = stats?.ruleCounts;
+  const ready =
+    !dirtyRules &&
+    !querySubmitting &&
+    !stats?.error &&
+    stats?.revision === revision &&
+    values?.length === countBadges.length;
+  countBadges.forEach((badge, i) => {
+    const value = ready ? values[i] : null;
+    const label = value === null ? '…' : String(value);
+    if (badge.dataset.value === label) return;
+    badge.dataset.value = label;
+    badge.textContent = value === null ? label : value.toLocaleString();
+    badge.title =
+      value === null
+        ? filterEn
+          ? 'Waiting for search'
+          : '等待查询'
+        : filterEn
+          ? 'Independent matching lines before AND/OR and exclusion'
+          : '独立匹配行数，按行去重，在 AND / OR 和排除运算前统计';
+  });
+}
 function renderRules() {
+  countBadges = [];
   window.refreshRuleColor?.();
   window.fitQuerySelects?.();
   const root = $('rules');
@@ -562,7 +590,15 @@ function renderRules() {
       };
       chip.append(join);
     }
-    chip.append(color, text, remove);
+    chip.append(color, text);
+    if (countKeywords && !r.disabled && r.text.trim()) {
+      const badge = document.createElement('span');
+      badge.className = 'rule-count';
+      badge.textContent = '…';
+      countBadges.push(badge);
+      chip.append(badge);
+    }
+    chip.append(remove);
     syncRuleOptions(chip, r);
     root.append(chip);
     // 只让新增条件入场，修改匹配选项时保留其余条件的视觉位置。
@@ -590,6 +626,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
     renderFilterChips();
     return;
   }
+  updateKeywordCounts();
   window.resultReview?.beforeQuery();
   window.searchStartedAt = performance.now();
   queryAutoSwitch = false;
@@ -635,6 +672,7 @@ async function apply(explicitSearch = false, refreshPid = false) {
         level: pausedLevel,
       },
       processNames,
+      countKeywords,
       rules: snapshot,
       mode: $('mode').value,
       sensitive,
@@ -1062,6 +1100,7 @@ async function tick() {
     const stats = await api.stats();
     // 换文件不一定改变条件版本。两者都要核对，旧轮询不能覆盖新任务的准备状态。
     if (requestedGeneration !== ruleGeneration || requestedRevision !== revision) return;
+    updateKeywordCounts(stats);
     window.updateImportSummary?.(stats);
     if (stats.scanning) projectLoading = true;
     else if (!stats.fileMode && stats.running) projectLoading = false;
@@ -1380,11 +1419,15 @@ $('pause').onclick = () => {
 for (const kind of ['adb', 'hdc'])
   $(kind).onclick = () =>
     action(async () => {
-      await api['tool-path'](kind);
+      const saved = await api['tool-path'](kind);
+      if (!saved) return;
+      window.showToolPaths?.(saved);
       notice(`${kind.toUpperCase()}${L('text0339')}`);
     });
 window.initialLayoutReady = (async () => {
   const settings = await api.settings();
+  countKeywords = !!settings.countKeywords;
+  window.syncKeywordCounts?.();
   const savedTime = settings.pausedFilters?.dimensions?.time;
   dimensions = savedTime ? { time: savedTime } : {};
   for (const path of settings.sourceFiles || []) sourceFilters.set(path, false);
@@ -2698,7 +2741,7 @@ discoverButton.onclick = () =>
     try {
       notice(L('text0395'));
       const found = await api['discover-tools']();
-      for (const kind of ['adb', 'hdc']) $(kind).title = found[kind] || L('text0396');
+      window.showToolPaths?.(found);
       notice(
         ['adb', 'hdc']
           .map((kind) => kind.toUpperCase() + ': ' + (found[kind] || L('text0397')))

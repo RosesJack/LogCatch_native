@@ -68,6 +68,42 @@
   searchHint.textContent = L('searchModeHint');
   manual.querySelector('select').setAttribute('aria-describedby', searchHint.id);
   panel.querySelector('form>div').before(manual, searchHint, cache, hint);
+  // 移动现有按钮，快捷键与原生选择器继续使用同一套处理逻辑。
+  const tools = document.createElement('fieldset');
+  tools.className = 'device-tool-settings';
+  tools.innerHTML =
+    '<legend>' +
+    (en ? 'Device tools · saved immediately' : '设备工具 · 修改后立即保存') +
+    '</legend>';
+  for (const kind of ['adb', 'hdc']) {
+    const row = document.createElement('label');
+    row.className = 'export-path-pref';
+    row.textContent = kind.toUpperCase();
+    const path = document.createElement('input');
+    path.id = 'pref-' + kind;
+    path.readOnly = true;
+    path.type = 'text';
+    const pick = $(kind);
+    pick.type = 'button';
+    pick.className = '';
+    pick.textContent = browse.textContent;
+    pick.hidden = false;
+    row.append(path, pick);
+    tools.append(row);
+  }
+  const discoverTools = $('discover-tools');
+  discoverTools.type = 'button';
+  discoverTools.className = '';
+  discoverTools.textContent = L('text0394');
+  discoverTools.hidden = false;
+  tools.append(discoverTools);
+  window.showToolPaths = (data) => {
+    for (const kind of ['adb', 'hdc']) {
+      const field = $('pref-' + kind);
+      field.title = field.value = data[kind] || L('text0397');
+    }
+  };
+  panel.querySelector('form>div').before(tools);
   const paths = [
     ['exportDir', en ? 'Export folder' : '电脑导出目录', en ? 'Ask each time' : '留空使用上次位置'],
     ['hilogTool', 'hilogtool.exe', en ? 'Find in SDK or PATH' : '自动查找 SDK 或 PATH'],
@@ -121,6 +157,7 @@
     $('toolbar-more').click();
     const limits = await api['capture-limits']();
     const prefs = await api.preferences();
+    window.showToolPaths(await api.settings());
     for (const [key] of paths) $('pref-' + key).value = prefs.exportPaths[key];
     nonLog.value = prefs.nonLogPolicy || 'include';
     $('capture-hours').value = limits.hours;

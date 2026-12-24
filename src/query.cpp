@@ -237,9 +237,8 @@ bool timestamp(View& s) {
 // 只解析行首元数据。时间按日志本地时钟比较，不转换时区，也不扫描正文。
 struct TimeRange {
     string from, until;
-    bool active() const {
-        return !from.empty() || !until.empty();
-    }
+
+    bool active() const { return !from.empty() || !until.empty(); }
 
     bool matches(View line) const {
         auto rest = line;
@@ -471,6 +470,7 @@ struct Query::Impl {
     int level = -1;
     Scope scope = Scope::Contains;
     bool regex = false, sensitive = false;
+    bool countKeywords = false;
     bool customRanges = false, needsFold = false;
     bool unicodeFold = false, mayContainI = false, mayContainK = false;
 
@@ -520,6 +520,7 @@ struct Query::Impl {
             fields.from = f.value("from", "");
             fields.until = f.value("until", "");
         }
+        countKeywords = data.value("countKeywords", false);
         if (!data.contains("rules"))
             return;
         const auto& list = data["rules"];
@@ -704,7 +705,11 @@ bool Query::hasContentFilter() const {
     return impl_->fields.active() || !impl_->rules.empty() || !impl_->pids.empty() || impl_->level >= 0;
 }
 
-bool Query::matches(View text) const {
+size_t Query::ruleCount() const {
+    return impl_->countKeywords ? impl_->rules.size() : 0;
+}
+
+bool Query::matches(View text, uint64_t* counts) const {
     const auto& q = *impl_;
     if (!q.pids.empty() && !hasPid(text, q.pids))
         return false;
@@ -717,12 +722,23 @@ bool Query::matches(View text) const {
         return f.active() || q.level >= 0 || !q.pids.empty() || !q.sources.empty();
     string scratch;
     auto input = q.source(text, scratch);
+    // 关闭统计时保留短路，即使空向量仍持有旧容量。
+    if (!q.countKeywords)
+        counts = nullptr;
     // 严格左结合。短路只跳过当前条件，后续 OR 可以令 false 变为 true。
     bool result = false;
     for (const auto& rule : q.rules) {
-        if (&rule != &q.rules.front() && result != rule.andJoin)
+        const bool skip = &rule != &q.rules.front() && result != rule.andJoin;
+        if (skip && !counts)
             continue;
-        result = q.test(rule.raw ? Subject{text, {}} : input, rule) != rule.negate;
+        // 统计原始关键词命中行数，排除和逻辑连接只影响最终结果。
+        const bool found = q.test(rule.raw ? Subject{text, {}} : input, rule);
+        if (counts) {
+            *counts += found;
+            ++counts;
+        }
+        if (!skip)
+            result = found != rule.negate;
     }
     return result;
 }

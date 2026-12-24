@@ -1,7 +1,19 @@
-<!-- 日志探针图标。窗口和安装器使用由这份矢量图生成的多尺寸 logcatch.ico。 -->
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><linearGradient id="bg" x1="0.2" y1="0" x2=".78" y2="1"><stop stop-color="#292444"/><stop offset="1" stop-color="#0d1025"/></linearGradient></defs><rect x="8" y="8" width="240" height="240" rx="57" fill="url(#bg)"/>
-<defs><linearGradient id="lens" x2="0.8" y2="1"><stop stop-color="#dac4ff"/><stop offset="1" stop-color="#855aff"/></linearGradient></defs>
-<path d="M52 60v128q0 6 6 6h83" stroke="#faf9ff" stroke-width="30" fill="none" stroke-linecap="round"/>
-<path d="M190 154l31 36" stroke="#885dff" stroke-width="28" stroke-linecap="round"/>
-<path d="M205 70a55 55 0 1 0 0 72" stroke="url(#lens)" stroke-width="29" stroke-linecap="round" fill="none"/>
-<path d="M149 86h31m-31 20h73m-73 20h24" fill="none" stroke="#5bf8e1" stroke-width="11" stroke-linecap="round"/></svg>
+<!-- LC 标志。外环代表捕获，内部横线代表日志。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="tile" cx="0" cy="0" r="1">
+      <stop stop-color="#0759ac"/>
+      <stop offset=".46" stop-color="#001a44"/>
+      <stop offset="1" stop-color="#010d29"/>
+    </radialGradient>
+    <linearGradient id="capture" x1=".8" y1="0" x2=".2" y2="1">
+      <stop stop-color="#18f6ee"/>
+      <stop offset=".45" stop-color="#3cfac1"/>
+      <stop offset="1" stop-color="#00d39a"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="246" height="246" rx="54" fill="url(#tile)"/>
+  <path d="M198 81a78 78 0 1 0 0 94" fill="none" stroke="url(#capture)" stroke-width="30"/>
+  <path fill="#fff" d="M99 85h23v64h46v21H99z"/>
+  <path fill="#65f8b4" d="M135 108h60v10h-60zm0 19h60v10h-60z"/>
+</svg>

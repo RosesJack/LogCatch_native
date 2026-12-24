@@ -15,6 +15,8 @@ ManifestDPIAware true
 !include LogicLib.nsh
 
 !define PRODUCT "LogCatch Native"
+; 更换图标时更新文件名，让 Shell 使用新的图标缓存键。
+!define APP_ICON "LogCatch-LC-01.ico"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\LogCatchNative"
 !define VERB "Software\Classes\*\shell\LogCatchNative"
 !define DIRVERB "Software\Classes\Directory\shell\LogCatchNative"
@@ -138,11 +140,12 @@ Section "LogCatch Native"
   File "${ROOT}\third_party\WebView2-LICENSE.txt"
   File /oname=nlohmann-LICENSE.MIT "${ROOT}\third_party\nlohmann\LICENSE.MIT"
   SetOutPath "$INSTDIR"
+  File /oname=${APP_ICON} "${ROOT}\ui\assets\logcatch.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\LogCatchNative.exe"
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\${APP_ICON}"
   WriteRegStr HKCU "${UNINSTALL}" "Publisher" "LogCatch contributors"
   WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -150,19 +153,23 @@ Section "LogCatch Native"
   WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
 
-  CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\LogCatchNative.exe"
-  CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\LogCatchNative.exe"
+  CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\LogCatchNative.exe" "" "$INSTDIR\${APP_ICON}" 0
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\LogCatchNative.exe" "" "$INSTDIR\${APP_ICON}" 0
   WriteRegStr HKCU "${VERB}" "" "$(OpenWith)"
   WriteRegStr HKCU "${DIRVERB}" "" "$(OpenWith)"
   WriteRegStr HKCU "${VERB}" "MultiSelectModel" "Player"
   WriteRegStr HKCU "${DIRVERB}" "MultiSelectModel" "Player"
-  WriteRegStr HKCU "${VERB}" "Icon" "$INSTDIR\LogCatchNative.exe"
-  WriteRegStr HKCU "${DIRVERB}" "Icon" "$INSTDIR\LogCatchNative.exe"
+  WriteRegStr HKCU "${VERB}" "Icon" "$INSTDIR\${APP_ICON}"
+  WriteRegStr HKCU "${DIRVERB}" "Icon" "$INSTDIR\${APP_ICON}"
   WriteRegStr HKCU "${SERVER}\LocalServer32" "" '"$INSTDIR\LogCatchNative.exe" --shell'
   WriteRegStr HKCU "${VERB}\command" "DelegateExecute" "${CLSID}"
   WriteRegStr HKCU "${DIRVERB}\command" "DelegateExecute" "${CLSID}"
   WriteRegStr HKCU "${VERB}\command" "" '"$INSTDIR\LogCatchNative.exe" "%1"'
   WriteRegStr HKCU "${DIRVERB}\command" "" '"$INSTDIR\LogCatchNative.exe" "%1"'
+  ; 仅刷新本应用的快捷方式与可执行文件，不清空系统图标缓存。
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$INSTDIR\LogCatchNative.exe", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$DESKTOP\${PRODUCT}.lnk", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 5, w "$SMPROGRAMS\${PRODUCT}.lnk", p 0)'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
@@ -189,6 +196,7 @@ Section "Uninstall"
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ${EndIf}
   Delete "$INSTDIR\licenses\LICENSE"
+  Delete "$INSTDIR\${APP_ICON}"
   Delete "$INSTDIR\licenses\NOTICE"
   Delete "$INSTDIR\licenses\RE2-LICENSE.txt"
   Delete "$INSTDIR\licenses\WebView2-LICENSE.txt"

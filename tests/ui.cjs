@@ -1229,16 +1229,48 @@ async function run() {
     return;
   }
   // 预览版只覆盖两个结果之间切换和上下文往返。
+  if (process.argv[3] === 'tools-counts') {
+    await open(files.slice(0, 3));
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.click('#toolbar-more');
+    await p.click('#preferences-open');
+    for (const id of ['adb', 'hdc', 'discover-tools'])
+      await p.waitForSelector('#preferences-dialog #' + id);
+    await p.locator('#preferences-dialog').screenshot({ path: 'build/tools-counts.png' });
+    await p.keyboard.press('Escape');
+    await p.fill('#keyword', 'needle');
+    await p.press('#keyword', 'Enter');
+    await p.waitForFunction(() => views.hit.data?.count === 3);
+    assert.equal(await p.locator('.rule-count').count(), 0);
+    await p.click('#keyword-counts');
+    await p.waitForFunction(() => document.querySelector('.rule-count')?.textContent === '3');
+    await p.waitForTimeout(250);
+    await p.locator('.search-execute').screenshot({ path: 'build/counts-enabled.png' });
+    await p.click('#keyword-counts');
+    await p.waitForFunction(
+      async () => !(await api.stats()).ruleCounts.length && views.hit.data?.count === 3,
+    );
+    assert.equal(await p.locator('.rule-count').count(), 0);
+    console.log('tools-counts OK');
+    return;
+  }
   if (process.argv[3] === 'review') {
     await open(files.slice(0, 3));
     p.setDefaultTimeout(5000);
     await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.click('#keyword-counts');
     await p.fill('#keyword', 'needle');
     await p.press('#keyword', 'Enter');
     await p.waitForSelector('#result-history.has-records');
     await p.fill('#keyword', 'ActivityManager');
     await p.press('#keyword', 'Enter');
     await p.waitForFunction(() => views.hit.data?.rows[0]?.id === 1 && !queryPending);
+    await p.waitForFunction(
+      () =>
+        [...document.querySelectorAll('#rules .rule-count')].map((n) => n.textContent).join(',') ===
+        '3,3',
+    );
     await p.click('#result-history');
     await p.waitForTimeout(300);
     await p.locator('.result-menu').screenshot({ path: 'build/history.png' });

@@ -33,7 +33,7 @@
   window.updateHeaderIcons = () => {
     for (const [id, path] of Object.entries(icons)) {
       const button = $(id);
-      if (!button) continue;
+      if (!button || button.closest('#preferences-dialog')) continue;
       const label =
         id === 'fullscreen' && document.body.classList.contains('focus-mode')
           ? L('text0457')

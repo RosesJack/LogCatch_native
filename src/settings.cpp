@@ -93,6 +93,7 @@ Json normalizeQuery(const Json& input) {
             {"pids", std::move(pids)},
             {"regex", flag(input, "regex")},
             {"wholeWord", flag(input, "wholeWord")},
+            {"countKeywords", flag(input, "countKeywords")},
             {"sensitive", flag(input, "sensitive")}};
 }
 

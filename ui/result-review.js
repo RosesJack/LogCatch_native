@@ -91,6 +91,7 @@
       pausedLevel,
       sources: [...sourceFilters],
       mode: $('mode').value,
+      countKeywords,
       level: $('query-level').value,
       keyword: $('keyword').value,
       sensitive: $('sensitive').checked,
@@ -121,6 +122,8 @@
     for (const [p, v] of x.sources) sourceFilters.set(p, v);
     $('keyword').value = x.keyword;
     $('mode').value = x.mode;
+    countKeywords = !!x.countKeywords;
+    window.syncKeywordCounts?.();
     $('query-level').value = x.level;
     $('sensitive').checked = x.sensitive;
     $('query-regex').checked = x.regex;
@@ -374,7 +377,9 @@
     old.observer.disconnect();
     for (const animation of old.motion || []) animation.cancel();
     old.panel.parentElement?.classList.remove('context-open');
+    const restoreFocus = old.panel.contains(document.activeElement);
     old.panel.remove();
+    if (resume && restoreFocus) hit.focus({ preventScroll: true });
     if (resume) {
       hit.scrollTop = old.top;
       hit.scrollLeft = old.left;
@@ -602,9 +607,26 @@
         ),
       ),
       ctx.jump,
-      btn('×', t('收起上下文', 'Collapse context'), collapse),
+      btn('×', t('收起预览（Esc）', 'Close preview (Esc)'), collapse),
     );
     canvas.style.height = count * ctx.height + 'px';
+    // 方向键和翻页键只控制内层预览，避免同时触发外层导航。
+    scroller.addEventListener('keydown', (event) => {
+      if (event.ctrlKey || event.altKey || event.shiftKey) return;
+      const step = scroller.clientHeight - ctx.height;
+      const moves = {
+        ArrowUp: -ctx.height,
+        ArrowDown: ctx.height,
+        PageUp: -step,
+        PageDown: step,
+        Home: -scroller.scrollHeight,
+        End: scroller.scrollHeight,
+      };
+      if (!Object.hasOwn(moves, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      scroller.scrollTop += moves[event.key];
+    });
     scroller.tabIndex = 0;
     scroller.append(canvas);
     panel.append(header, scroller);

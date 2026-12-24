@@ -6,6 +6,7 @@
   const nodes = [
     $('add'),
     $('field-filter'),
+    $('keyword-counts'),
     $('reset-rules'),
     $('toolbar-open'),
     $('favorites-toggle'),

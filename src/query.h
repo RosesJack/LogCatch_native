@@ -20,7 +20,8 @@ public:
     bool hasContentFilter() const;
     bool hasSourceFilter() const;
     bool acceptsSource(const std::string& path) const;
-    bool matches(std::string_view utf8) const;
+    size_t ruleCount() const;
+    bool matches(std::string_view utf8, uint64_t* counts = nullptr) const;
     // 普通关键词由页面着色。此时返回 null，区别于需要高亮但未命中的空数组。
     Json ranges(std::string_view utf8, int limit = 1000) const;
     Json find(std::string_view utf8, int offset, bool forward) const;

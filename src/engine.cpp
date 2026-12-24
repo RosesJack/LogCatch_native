@@ -374,6 +374,7 @@ struct Index {
     shared_ptr<Mapping> backing;
     span<const u32> view;
     vector<u32> data;
+    vector<u64> ruleCounts;
     vector<u64> ids; // 仅在删除导致块内行号不连续时存储，常规 ID 由首行号加序号求得。
 
     span<const u32> values() const { return backing ? view : span<const u32>(data); }
@@ -434,11 +435,19 @@ struct Cache {
                 return;
             auto p = take((n + 3) & ~3u);
             header = Json::parse(p, p + n);
+            // 命中索引按块保存计数，追加文件可直接复用旧块。旧版行索引格式保持不变。
+            auto terms = number(header, "terms", 0);
+            if (terms > 30)
+                return;
             while (at < m->length) {
+                vector<u64> counts(terms);
+                if (terms)
+                    memcpy(counts.data(), take(terms * 8), terms * 8);
                 u32 size = word();
                 if (size > chunk)
                     fail("bad index");
                 auto arr = make_shared<Index>();
+                arr->ruleCounts = move(counts);
                 arr->backing = m;
                 arr->view = {(const u32*)take(size * 4), size};
                 if (size &&
@@ -481,7 +490,12 @@ struct Writer {
         cursor = 8 + h.size();
     }
 
-    void put(const Rows& r, size_t i) {
+    void put(const Rows& r, size_t i, size_t terms = 0) {
+        if (terms) {
+            const u64 zeros[30] = {};
+            f.write(r->ruleCounts.size() == terms ? r->ruleCounts.data() : zeros, (u32)terms * 8);
+            cursor += terms * 8;
+        }
         auto v = r->values();
         u32 n = (u32)v.size();
         f.write(&n, 4);
@@ -567,6 +581,7 @@ struct Reader {
 
 struct State {
     Blocks blocks;
+    vector<u64> ruleCounts;
     u64 total = 0, matched = 0, bytes = 0, latest = 0, rev = 0;
     bool fileMode = false, en = false;
     shared_ptr<const Query> query;
@@ -754,6 +769,7 @@ void build(Block& b, Reader& r, const Query& q, bool en, const atomic<bool>& sto
     if (!q.active() || !accepted)
         return;
     b.hits = make_shared<Index>();
+    b.hits->ruleCounts.resize(q.ruleCount());
     auto& hits = b.hits->data;
     const auto count = (u32)b.count();
     if (!q.hasContentFilter()) {
@@ -765,7 +781,7 @@ void build(Block& b, Reader& r, const Query& q, bool en, const atomic<bool>& sto
     for (u32 i = 0; i < count; ++i) {
         if (!(i & 255) && stop)
             return;
-        if (q.matches(r.text(b, i, en)))
+        if (q.matches(r.text(b, i, en), b.hits->ruleCounts.data()))
             hits.push_back(i);
     }
 }
@@ -974,7 +990,7 @@ Json style(Json v) {
 Json queryFields(const Json& data) {
     Json fields = Json::object();
     for (auto key : {"rules", "mode", "sensitive", "regex", "wholeWord", "level", "pid", "pids", "sourceFile",
-                     "sourceFiles", "fields"})
+                     "sourceFiles", "fields", "countKeywords"})
         if (data.contains(key))
             fields[key] = data.at(key);
     if (!fields.contains("rules"))
@@ -1177,7 +1193,8 @@ struct Engine::Impl {
             }
             auto available = state.matched;
             for (auto& s : lines) {
-                bool match = !state.query->hasSourceFilter() && state.query->matches(s);
+                bool match =
+                    !state.query->hasSourceFilter() && state.query->matches(s, state.ruleCounts.data());
                 pushLive(state, live, liveSize, state.latest + 1, s, match,
                          indexing && sealed == state.blocks.size());
                 if (match && hits) {
@@ -1379,8 +1396,9 @@ struct Engine::Impl {
             if (writeLines)
                 idx = make_unique<Writer>(dir / L"lines.idx", Json{{"files", meta}, {"count", fileBlocks}});
             if (writeHits && q->active())
-                hits = make_unique<Writer>(dir / L"hits.idx",
-                                           Json{{"files", meta}, {"count", fileBlocks}, {"query", qkey}});
+                hits = make_unique<Writer>(
+                    dir / L"hits.idx",
+                    Json{{"files", meta}, {"count", fileBlocks}, {"query", qkey}, {"terms", q->ruleCount()}});
             auto publish = [&](size_t i, Block& b) {
                 if (idx && !b.liveFirst) {
                     idx->trim(state, guard, true, false);
@@ -1388,9 +1406,13 @@ struct Engine::Impl {
                 }
                 if (hits && !b.liveFirst) {
                     hits->trim(state, guard, false, false);
-                    hits->put(b.hits, i);
+                    hits->put(b.hits, i, q->ruleCount());
                 }
                 Lock lk(guard);
+                // 仅发布线程归并分块统计，不在每行匹配时加锁。
+                if (b.hits->ruleCounts.size() == state.ruleCounts.size())
+                    for (size_t k = 0; k < state.ruleCounts.size(); ++k)
+                        state.ruleCounts[k] += b.hits->ruleCounts[k];
                 processed += b.count();
                 if (fresh) {
                     progress += b.end - b.base - (b.liveFirst ? liveHeader * b.count() : 0);
@@ -1549,6 +1571,7 @@ struct Engine::Impl {
             sealed = state.blocks.size();
             if (background) {
                 auto fingerprint = matchKey(query);
+                fingerprint["terms"] = q->ruleCount();
                 fingerprint["language"] = state.en ? "en" : "zh-CN";
                 worker = jthread(&Impl::run, this, fresh, state.blocks, identity, q, state.en, rev,
                                  state.fileMode, move(fingerprint), data.value("failed", Json::array()));
@@ -1560,6 +1583,7 @@ struct Engine::Impl {
     }
 
     void scannedReset() {
+        state.ruleCounts.assign(state.query->ruleCount(), 0);
         processed = state.matched = 0;
         for (auto& b : state.blocks) {
             b.hits = emptyIndex;
@@ -1578,6 +1602,7 @@ struct Engine::Impl {
                     {"total", s.total},
                     {"matched", displayed(true).matched},
                     {"review", review},
+                    {"ruleCounts", displayed(true).ruleCounts},
                     {"bytes", s.bytes},
                     {"evicted", 0},
                     {"indexing", indexing},
@@ -2095,6 +2120,7 @@ struct Engine::Impl {
             State kept;
             kept.en = state.en;
             kept.query = state.query;
+            kept.ruleCounts.resize(kept.query->ruleCount());
             kept.rev = state.rev + 1;
             string batch;
             batch.reserve(chunk + lookahead);
@@ -2117,6 +2143,8 @@ struct Engine::Impl {
                 batch.append((const char*)&id, 8);
                 batch.append((const char*)&n, 4);
                 batch.append(s);
+                if (!kept.ruleCounts.empty() && !kept.query->hasSourceFilter())
+                    kept.query->matches(s, kept.ruleCounts.data());
                 pushLive(kept, live, bytes, id, s, hit);
                 bytes += liveHeader + n;
                 if (batch.size() >= chunk) {
@@ -2598,6 +2626,7 @@ struct Engine::Impl {
             state.en = en;
             state.rev = rev;
             state.query = q;
+            state.ruleCounts.resize(q->ruleCount());
             log.reset();
             files.clear();
             identity = nullptr;

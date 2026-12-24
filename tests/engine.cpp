@@ -87,6 +87,21 @@ void fileCases() {
         CHECK(rows[2]["text"] == "2026-12-04 12:00:03.000 I/Tag: ERROR 三");
         CHECK(rows[3]["text"] == "");
         CHECK(rows[5]["file"] == utf8(c));
+        // AND/OR 只改变组合结果，独立行数不受短路影响。
+        auto pair = rule("error");
+        pair["countKeywords"] = true;
+        pair["rules"].push_back({{"text", "Tag"}, {"join", "all"}});
+        e.call("rules", pair);
+        auto counts = wait(e);
+        CHECK(counts["matched"] == 1 && counts["ruleCounts"] == Json::array({2, 3}));
+        pair["rules"][1]["join"] = "any";
+        e.call("rules", pair);
+        counts = wait(e);
+        CHECK(counts["matched"] == 4 && counts["ruleCounts"] == Json::array({2, 3}));
+        pair["countKeywords"] = false;
+        e.call("rules", pair);
+        counts = wait(e);
+        CHECK(counts["matched"] == 4 && counts["ruleCounts"].empty());
         // 文件筛选按完整路径生效，内容条件在选中文件内继续匹配。
         e.call("rules", {{"sourceFile", utf8(a)}});
         wait(e);

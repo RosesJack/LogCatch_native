@@ -6776,6 +6776,7 @@ body #hit-body:has(.context-open) {
   border-left: 2px solid var(--ui-accent);
 }
 .around-bar {
+  font: 1rem/1.4 var(--ui-font, 'Segoe UI', sans-serif);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -6783,7 +6784,6 @@ body #hit-body:has(.context-open) {
   background: var(--ui-surface);
   border-bottom: 1px solid var(--ui-border);
   color: var(--ui-ink);
-  font-size: 12px;
   white-space: nowrap;
 }
 .around-bar strong {
@@ -6806,7 +6806,9 @@ body .around-bar button:last-child {
   overscroll-behavior: contain;
   outline: none;
   min-height: 0;
-  font: var(--log-font-size)/var(--log-row-height) var(--log-font);
+  font-family: var(--log-font);
+  font-size: var(--log-font-size);
+  line-height: var(--log-line-height);
   user-select: text;
 }
 .around-canvas {
@@ -6906,4 +6908,79 @@ body #hit-body .gap-toggle[aria-expanded='true']::before {
 }
 body #hit-body.log-body .log-row .context-link {
   left: 24px !important;
+}
+
+/* 预览区沿用主日志字号、行距和主题分隔线，数值使用等宽数字避免跳动。 */
+body .around button.around-id {
+  font: inherit;
+  color: var(--ui-accent);
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+.around-line {
+  box-sizing: border-box;
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-border) 40%, var(--log-background));
+}
+.hide-log-dividers .around-line {
+  border-color: transparent;
+}
+.around-text {
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+.around-bar button:focus-visible {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+.around-caption {
+  font-size: 0.923rem;
+}
+#rules .rule-count {
+  font: 600 0.85rem/1.45 var(--ui-font, 'Segoe UI', sans-serif);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-ink);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color) 17%, var(--ui-surface));
+  padding: 0 5px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* 统计是持续生效的开关，选中态在悬停结束后仍保留。 */
+body[data-theme] #keyword-counts {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+body[data-theme] #keyword-counts[aria-pressed='true'] {
+  background: var(--ui-accent) !important;
+  color: var(--ui-surface) !important;
+  border-radius: 6px;
+}
+body #keyword-counts[aria-pressed='true'] svg path {
+  stroke-width: 2.8;
+}
+body #keyword-counts:active svg {
+  transform: scale(0.91);
+}
+#preferences-dialog .device-tool-settings {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+}
+.device-tool-settings legend {
+  color: var(--ui-muted);
+  font-size: 0.92rem;
+}
+#preferences-dialog .device-tool-settings label {
+  grid-template-columns: 3em minmax(0, 1fr) auto;
+}
+#discover-tools {
+  justify-self: end;
 }
