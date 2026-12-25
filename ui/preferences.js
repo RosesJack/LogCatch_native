@@ -7,6 +7,15 @@
   button.textContent = L('preferences1');
   document.querySelector('.compact-menu [data-target="about-toggle"]').before(button);
   const panel = document.createElement('dialog');
+  // 数字框有独立的内部编辑区，仅允许路径框接受选区操作。
+  const pathField = 'input#cache-location, .export-path-pref input[type="text"]';
+  panel.addEventListener('selectstart', (event) => {
+    if (!event.target.closest(pathField)) event.preventDefault();
+  });
+  panel.addEventListener('keydown', (event) => {
+    if (event.ctrlKey && event.key.toLowerCase() === 'a' && !event.target.closest(pathField))
+      event.preventDefault();
+  });
   panel.id = 'preferences-dialog';
   panel.innerHTML = `
     <form method="dialog">
@@ -179,11 +188,46 @@
     searchHint,
     nonLog.closest('label'),
   );
+  // 滚动保留和普通采集各自保留容量设置。
+  const mode = policy('rolling', en ? 'Capture mode' : '采集模式', [
+    ['stop', en ? 'Stop at limit' : '达到上限自动停止'],
+    ['rolling', en ? 'Rolling · discard oldest logs (NTFS)' : '滚动采集 · 自动淘汰旧日志（NTFS）'],
+  ]);
+  mode.remove(0);
+  const searchMode = policy('ask-capture', en ? 'Capture on search' : '搜索时提示采集', [
+    ['start', en ? 'Start capture' : '搜索时开启采集'],
+    ['off', en ? 'Do not start' : '搜索时不开启采集'],
+  ]);
+  searchMode.insertBefore(searchMode.options[1], searchMode.options[0]);
+  const toggle = mode.parentElement,
+    prompt = searchMode.parentElement;
+  const keep = getRow('capture-gib').cloneNode(true);
+  keep.querySelector('input').id = 'capture-keep';
+  keep.firstChild.textContent = en ? 'Retain recent logs (GiB)' : '保留最近日志（GiB）';
+  const warning = document.createElement('small');
+  warning.textContent = en
+    ? 'Eviction permanently removes old logs and clears result history. No time limit.'
+    : '不限制时长。轮转会永久删除较早的日志并清空结果历史。';
+  const syncMode = () => {
+    const rolling = mode.value === 'rolling';
+    for (const id of ['capture-hours', 'capture-gib', 'capture-keep']) {
+      const hide = id === 'capture-keep' ? !rolling : rolling;
+      $(id).disabled = hide;
+      getRow(id).style.display = hide ? 'none' : '';
+    }
+    limitsHint.hidden = rolling;
+    warning.hidden = !rolling;
+  };
+  toggle.onchange = syncMode;
   group(
     en ? 'Live capture' : '实时采集',
+    toggle,
+    keep,
+    warning,
     getRow('capture-hours'),
     getRow('capture-gib'),
     limitsHint,
+    prompt,
   );
   group(en ? 'Files and storage' : '文件与存储', cache, hint, getRow('pref-exportDir'));
   const sdk = getRow('pref-hilogTool');
@@ -204,6 +248,12 @@
     for (const [key] of paths) $('pref-' + key).value = prefs.exportPaths[key];
     $('motion-mode').value = ux.mode;
     nonLog.value = prefs.nonLogPolicy || 'include';
+    mode.value = limits.rolling ? 'rolling' : 'stop';
+    $('capture-keep').value = limits.keep || 3;
+    searchMode.value =
+      localStorage.getItem('captureSearch') ||
+      (localStorage.getItem('skipCapturePrompt') ? 'off' : 'ask');
+    syncMode();
     $('capture-hours').value = limits.hours;
     $('capture-gib').value = limits.gib;
     $('preferences-language').value = en ? 'en' : 'zh-CN';
@@ -219,6 +269,8 @@
       if (path.value !== path.defaultValue)
         await api['cache-location']({ path: path.value.trim() });
       await api['capture-limits']({
+        rolling: mode.value === 'rolling',
+        keep: Number($('capture-keep').value),
         hours: Number($('capture-hours').value),
         gib: Number($('capture-gib').value),
       });
@@ -230,6 +282,8 @@
         manualSearch: window.manualSearch,
         nonLogPolicy: nonLog.value,
       });
+      localStorage.setItem('captureSearch', searchMode.value);
+      localStorage.removeItem('skipCapturePrompt');
       ux.setMode($('motion-mode').value);
       panel.close();
     } catch (error) {
@@ -293,10 +347,15 @@
     const title = en ? 'Random color' : '随机颜色';
     auto.title = title;
     auto.setAttribute('aria-label', title);
-    custom.setAttribute('aria-label', custom.title);
+    custom.setAttribute(
+      'aria-label',
+      custom.title || custom.dataset.tip || custom.getAttribute('aria-label'),
+    );
     auto.style.setProperty('--chip', color.value);
     color.parentElement.style.setProperty('--chip', color.value);
-    color.title = random ? title : L('text0287');
+    color.removeAttribute('title');
+    color.parentElement.removeAttribute('title');
+    color.parentElement.dataset.tip = random ? title : L('text0287');
     color.parentElement.classList.toggle('random-color', random);
   };
   color.addEventListener('click', (e) => {

@@ -131,6 +131,7 @@ void Workbench::stop() {
 
 string Workbench::limitReason() const {
     auto& caps = settings.data.at("captureLimits");
+    if (flag(caps, "rolling")) return {};
     auto elapsed = baseElapsed + (started ? GetTickCount64() - started : 0);
     if (elapsed >= caps.value("hours", 2.) * 3600000.)
         return localize(english, "text0088");
@@ -144,8 +145,19 @@ void Workbench::timer() {
         if (!started)
             return;
         lastError = limitReason();
+        const auto& caps = settings.data.at("captureLimits");
+        if (flag(caps, "rolling")) {
+            try {
+                engine->call("trim-live", {{"bytes", uint64_t(caps.value("keep", 3.) * 1073741824.)}});
+            } catch (const std::exception& e) {
+                lastError = e.what();
+            }
+        }
         if (!lastError.empty() || !devices.running()) {
             stop();
+            // 限额和设备错误已有状态提示，仅为正常结束的采集补发通知。
+            if (lastError.empty() && str(devices.stats(), "error").empty())
+                send("capture-stopped", nullptr);
             send("changed", nullptr);
         } else if (GetTickCount64() - checkpoint >= 5000) {
             checkpoint = GetTickCount64();
@@ -487,6 +499,13 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         result["lastSource"] = last;
         return result;
     }
+    if (name == "open-export-folder") {
+        const fs::path folder = wide(str(input, "folder"));
+        require(folder.is_absolute() && fs::is_directory(folder) &&
+                    INT_PTR(ShellExecuteW(hwnd, L"open", folder.c_str(), nullptr, nullptr, SW_SHOW)) > 32,
+                english ? "Cannot open folder." : "无法打开目录。");
+        return true;
+    }
     if (name == "show-source-folder") {
         // 仅允许打开当前项目已加载文件的父目录，不能执行任意路径。
         const auto path = str(input, "path");
@@ -562,7 +581,12 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         fs::path file = wide(files[0].get<string>());
         if (str(input, "type") == "export")
             checkTarget(file);
-        return settings.handle(name, input, file);
+        auto result = settings.handle(name, input, file);
+        if (str(input, "type") == "export" && name != "tool-path") {
+            if (!result.is_object()) result = Json::object();
+            result["folder"] = pathText(file.parent_path());
+        }
+        return result;
     }
     // 通知独立于日志索引和项目文件清单，只在消息变化时写入，避免大项目反复序列化。
     if (name == "project-notices") {
@@ -574,6 +598,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         const auto op = str(input, "op");
         if (op == "push") {
             rows.push_back({{"time", input.at("time")}, {"message", input.at("message")}});
+            if (!str(input, "folder").empty())
+                rows.back()["folder"] = input.at("folder");
             if (rows.size() > 80)
                 rows.erase(rows.begin(), rows.end() - 80);
             state["unread"] = true;
@@ -668,7 +694,11 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         return true;
     }
     if (name == "stop") {
+        // 停止加载文件也使用此命令，只在真实采集会话结束时通知一次。
+        const bool wasCapturing = started != 0;
         stop();
+        if (wasCapturing)
+            send("capture-stopped", nullptr);
         return engine->call("cancel-files");
     }
     if (name == "page-limits" || name == "page-size") {

@@ -31,11 +31,27 @@
     .then((state) => unread(state.unread))
     .catch(console.warn);
   api.onNoticesCleared(() => unread(false));
-  function record(message) {
+  function record(message, folder) {
     unread(true);
-    notices('push', { message: String(message).slice(0, 1500), time: Date.now() }).catch(
+    notices('push', { folder, message: String(message).slice(0, 1500), time: Date.now() }).catch(
       console.warn,
     );
+  }
+  // Toast 和历史消息共享行内链接，路径只传给原生目录打开接口。
+  function messageContent(host, message, folder) {
+    host.textContent = message;
+    if (!folder) return;
+    const link = el('a', t('打开目录', 'Open folder'), 'export-link');
+    link.href = '#';
+    link.onclick = async (event) => {
+      event.preventDefault();
+      try {
+        await api['open-export-folder']({ folder });
+      } catch (error) {
+        link.replaceWith(document.createTextNode(error.message));
+      }
+    };
+    host.append(' ', link);
   }
   bell.onclick = async () => {
     const box = el('dialog', '', 'app-question import-report notice-center');
@@ -87,7 +103,9 @@
         });
         for (const row of rows.reverse()) {
           const item = el('article');
-          item.append(el('small', format.format(row.time)), el('div', row.message));
+          const content = el('div');
+          messageContent(content, row.message, row.folder);
+          item.append(el('small', format.format(row.time)), content);
           list.append(item);
         }
         clear.disabled = !rows.length;
@@ -112,13 +130,15 @@
   }
   window.addEventListener('focus', resumeTip);
   document.addEventListener('visibilitychange', resumeTip);
-  window.showLogTip = (message) => {
-    record(message);
-    return displayTip(message);
+  // 短提示只显示操作结果，项目消息可以保留完整来源。
+  window.showLogTip = (message, folder, historyMessage = message) => {
+    record(historyMessage, folder);
+    return displayTip({ message, folder });
   };
-  async function displayTip(message) {
+  async function displayTip(payload) {
+    const { message, folder } = typeof payload === 'string' ? { message: payload } : payload;
     if (document.querySelector('.app-question[open]')) {
-      queuedTip = message;
+      queuedTip = payload;
       return;
     }
     const ticket = ++sequence;
@@ -130,7 +150,8 @@
     if (ticket !== sequence) return;
     clearTimeout(timer);
     tip.getAnimations().forEach((a) => a.cancel());
-    tip.textContent = message;
+    messageContent(tip, message, folder);
+    tip.style.pointerEvents = folder ? 'auto' : 'none';
     tip.hidden = false;
     tip.style.visibility = 'hidden';
     // 优先底部可容纳整条消息的区域，狭窄时允许折行。
@@ -149,7 +170,7 @@
     }
     if (tip.style.visibility === 'hidden') {
       tip.hidden = true;
-      pendingTip = message;
+      pendingTip = payload;
       return;
     }
     const frames = [
@@ -163,7 +184,7 @@
         if (a) a.addEventListener('finish', () => (tip.hidden = true));
         else tip.hidden = true;
       },
-      Math.min(6000, 2400 + message.length * 26),
+      folder ? 6500 : Math.min(6000, 2400 + message.length * 26),
     );
   }
   api.onImportNotice(window.showLogTip);
@@ -245,7 +266,31 @@
       const tabs = el('div', '', 'report-tabs');
       const search = el('input');
       search.type = 'search';
-      search.placeholder = t('搜索文件名或路径', 'Search name or path');
+      const bar = el('div', '', 'file-filter'),
+        scope = el('select');
+      scope.append(new Option(t('文件名', 'Name')), new Option(t('完整路径', 'Path')));
+      scope.onchange = render;
+      search.placeholder = t('搜索文件', 'Search files');
+      bar.append(scope, search);
+      const flags = ['Aa', '.*', 'W'].map((icon, i) => {
+        const b = el('button', icon);
+        const glyph = $('all-find-' + ['case', 'regex', 'word'][i])
+          .closest('label')
+          .querySelector('span');
+        if (glyph) b.replaceChildren(glyph.cloneNode(true));
+        b.title = [
+          t('区分大小写', 'Match case'),
+          t('正则表达式', 'Regex'),
+          t('全词匹配', 'Whole word'),
+        ][i];
+        b.ariaPressed = 'false';
+        b.onclick = () => {
+          b.ariaPressed = String(b.ariaPressed !== 'true');
+          render();
+        };
+        bar.append(b);
+        return b;
+      });
       const list = el('div', '', 'report-list');
       const more = el('button');
       const rows = [Object.keys(counts), plan.skipped || [], plan.failed || []];
@@ -467,10 +512,35 @@
         [...tabs.children].forEach((tab, i) =>
           tab.setAttribute('aria-pressed', String(active === i)),
         );
-        const key = search.value.trim().toLowerCase();
-        matches = key
-          ? rows[active].filter((path) => display(path).toLowerCase().includes(key))
-          : rows[active];
+        const key = search.value.trim();
+        const [sensitive, regex, whole] = flags.map((b) => b.ariaPressed === 'true');
+        let pattern;
+        try {
+          const source = regex ? key : key.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+          pattern = new RegExp(
+            whole ? '(?<![\\p{L}\\p{N}_])(?:' + source + ')(?![\\p{L}\\p{N}_])' : source,
+            sensitive ? 'u' : 'iu',
+          );
+          search.setCustomValidity('');
+        } catch {
+          search.setCustomValidity(t('正则表达式无效', 'Invalid regular expression'));
+          search.reportValidity();
+        }
+        matches = !key
+          ? rows[active]
+          : !pattern
+            ? []
+            : rows[active].filter((path) => {
+                const full = display(path);
+                return pattern.test(
+                  scope.selectedIndex
+                    ? full
+                    : full
+                        .split(/[\\\/›]/)
+                        .pop()
+                        .trim(),
+                );
+              });
         endDrag();
         hint.hidden = active !== 0;
         anchor = -1;
@@ -518,7 +588,7 @@
           );
         box.append(el('p', totals.join(' · ')));
       }
-      box.append(tabs, search, hint, controls, list, more);
+      box.append(tabs, bar, hint, controls, list, more);
       box.onclose = () => {
         endDrag();
         box.remove();
@@ -626,6 +696,13 @@
           ],
           false,
         ];
+      case 'search-start':
+        return [
+          t('开始实时采集？', 'Start capture?'),
+          details,
+          [['yes', t('开始采集', 'Start')]],
+          true,
+        ];
       case 'capture':
         return [
           t('在哪里开始实时采集？', 'Where should capture start?'),
@@ -673,7 +750,10 @@
       check.type = 'checkbox';
       if (remember) {
         const label = el('label');
-        label.append(check, t('不再提醒', 'Remember my choice'));
+        label.append(
+          check,
+          t('不再提醒', kind === 'search-start' ? "Don't ask again" : 'Remember my choice'),
+        );
         box.append(label);
       }
       const actions = el('div', '', 'question-actions');
@@ -707,7 +787,7 @@
           queuedTip = null;
           displayTip(text);
         }
-        resolve({ value, remember: !!value && check.checked });
+        resolve({ value, remember: (!!value || kind === 'search-start') && check.checked });
       };
       box.onkeydown = (e) => e.stopPropagation();
       document.body.append(box);

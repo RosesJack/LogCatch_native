@@ -419,7 +419,7 @@
   function hide() {
     clearTimeout(timer);
     tip.hidden = true;
-    if (target && original && !target.title) target.title = original;
+    if (target && original && !target.title) target.dataset.tip = original;
     target = null;
     original = '';
   }
@@ -430,7 +430,7 @@
   }
   document.addEventListener('pointerover', (e) => {
     const node = e.target.closest(
-      '.top-controls button,.panel-head button,.page-find [data-tip],.page-find button,.page-find .icon-check,.gap-toggle,.rule-text,.history-dropdown summary,.top-controls .icon-select',
+      '.top-controls button,.panel-head button,.page-find [data-tip],.page-find button,.page-find .icon-check,.gap-toggle,.rule-text,.history-dropdown summary,.top-controls .icon-select,[title]:not(svg *),[data-tip]',
     );
     if (target === node) return;
     hide();
@@ -447,7 +447,7 @@
               ? 'panel-find'
               : node.id;
     const info = help[id],
-      label = node.getAttribute('aria-label') || node.dataset.tip || node.title || node.innerText;
+      label = node.getAttribute('aria-label') || node.title || node.dataset.tip || node.innerText;
     if (!label) return;
     target = node;
     original = node.title;
@@ -462,6 +462,8 @@
       if (node.matches('.find-field input:not([type=checkbox])'))
         tip.append(make('small', '', node.dataset.tip));
       else if (info) tip.append(make('small', '', tr(info[0], info[1])));
+      const host = node.closest('dialog[open]') || document.body;
+      if (tip.parentNode !== host) host.append(tip);
       tip.hidden = false;
       const box = node.getBoundingClientRect();
       tip.style.left = Math.max(6, Math.min(box.left, innerWidth - tip.offsetWidth - 8)) + 'px';

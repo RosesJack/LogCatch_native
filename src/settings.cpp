@@ -28,7 +28,8 @@ Json limits(const Json& input) {
         double n = input[key].get<double>();
         return n >= .01 && n <= max ? n : fallback;
     };
-    return {{"hours", number("hours", 2, 168)}, {"gib", number("gib", 10, 1024)}};
+    return {{"hours", number("hours", 2, 168)}, {"gib", number("gib", 10, 1024)},
+            {"rolling", flag(input, "rolling")}, {"keep", number("keep", 3, 1024)}};
 }
 
 string nonLogChoice(const Json& settings) {
@@ -159,6 +160,7 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
         Query validation(entry);
         require(!entry["rules"].empty() || !str(entry, "level").empty(),
                 type == "import" ? "text0137" : "text0140");
+        entry["group"] = cut(str(row, "group"), 48);
         entry.update(Json{{"name", name}, {"description", describe(row)}, {"id", uuid()}});
         return entry;
     };
@@ -239,7 +241,11 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
         require(it != items.end(), "text0141");
         if (type == "rename")
             (*it)["name"] = name;
-        else if (type == "describe")
+        else if (type == "edit") {
+            auto updated = make(input, str(*it, "name"));
+            updated["id"] = id;
+            *it = std::move(updated);
+        } else if (type == "describe")
             (*it)["description"] = describe(input);
         else if (type == "delete")
             items.erase(it);

@@ -3,6 +3,11 @@
 (() => {
   const tips = [
     L('tipEmptyStart'),
+    L('tipRolling'),
+    L('tipSearchStart'),
+    L('tipReportSearch'),
+    L('tipGroupEditor'),
+    L('tipExportLink'),
     L('tipEmptySwitch'),
     L('tipSolo'),
     L('tipTotals'),

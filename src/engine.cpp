@@ -3,6 +3,8 @@
 #include "query.h"
 #include <windows.h>
 #include <bcrypt.h>
+#include <winioctl.h>
+#include <shared_mutex>
 #include <algorithm>
 #include <atomic>
 #include <set>
@@ -904,6 +906,15 @@ void restoreLive(State& state, const shared_ptr<Source>& src, File& file) {
     const u64 n = file.size();
     vector<char> data(chunk + lookahead * 2);
     u64 at = 0;
+    // 稀疏日志以非法记录长度标识首个有效块，旧格式从零开始。
+    if (n >= liveHeader) {
+        file.read(0, data.data(), liveHeader);
+        if (unpack<u32>(data.data() + 8) == UINT32_MAX) {
+            at = unpack<u64>(data.data());
+            if (at < liveHeader || at > n - liveHeader)
+                fail("Invalid rolling log offset");
+        }
+    }
     while (at + liveHeader <= n) {
         u64 base = at;
         u32 bytes = (u32)min<u64>(n - base, data.size());
@@ -1022,7 +1033,7 @@ struct Engine::Impl {
     State captured;
     shared_ptr<Source> live;
     unique_ptr<File> log;
-    u64 liveSize = 0, lastChange = 0;
+    u64 liveSize = 0, lastChange = 0, evicted = 0;
     vector<string> files;
     Json identity, query = Json{{"rules", Json::array()}};
     bool indexing = false, scanning = false, complete = true;
@@ -1162,6 +1173,56 @@ struct Engine::Impl {
 
     void event(u64 rev) { send("query-state", {{"revision", rev}, {"indexing", false}}); }
 
+    // 导出、定位和复制持有读锁。回收不等待慢读者，下次定时器再尝试。
+    shared_mutex retention;
+    void trimLive(u64 limit) {
+        unique_lock access(retention, try_to_lock);
+        if (!access) return;
+        Lock lk(guard);
+        auto& blocks = state.blocks;
+        if (indexing || state.fileMode || !log || blocks.size() < 2 ||
+            liveSize - blocks.front().base <= limit) return;
+        size_t n = 0;
+        while (n + 1 < blocks.size() && liveSize - blocks[n].base > limit) ++n;
+        const auto start = blocks[n].base, removed = blocks[n].prior, hits = blocks[n].matchedPrior;
+        DWORD done{};
+        if (!DeviceIoControl(log->h, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &done, nullptr))
+            fail("Rolling capture requires sparse file support (NTFS)");
+        // 先提交恢复位置，再释放旧块，保留原始行号和其余块的文件偏移。
+        char header[liveHeader];
+        memcpy(header, &start, 8);
+        memset(header + 8, 255, 4);
+        log->seek(0);
+        try {
+            log->write(header, liveHeader);
+        } catch (...) {
+            log->seek(liveSize);
+            throw;
+        }
+        log->seek(liveSize);
+        FILE_ZERO_DATA_INFORMATION range{};
+        // 重新覆盖上次边界所在的 64 KiB 单元，避免留下未释放的碎片。
+        range.FileOffset.QuadPart = max<u64>(liveHeader, blocks.front().base & ~65535ull);
+        range.BeyondFinalZero.QuadPart = start;
+        const bool freed = DeviceIoControl(log->h, FSCTL_SET_ZERO_DATA, &range, sizeof(range),
+                                          nullptr, 0, &done, nullptr) != FALSE;
+        resetResults();
+        state.bytes -= start - blocks.front().base - removed * liveHeader;
+        evicted += removed;
+        state.total -= removed;
+        state.matched -= hits;
+        blocks.erase(blocks.begin(), blocks.begin() + n);
+        fill(state.ruleCounts.begin(), state.ruleCounts.end(), 0);
+        for (auto& b : blocks) {
+            b.prior -= removed;
+            b.matchedPrior -= hits;
+            const auto& counts = b.hits->ruleCounts;
+            for (size_t k = 0; k < min(counts.size(), state.ruleCounts.size()); ++k)
+                state.ruleCounts[k] += counts[k];
+        }
+        if (!freed) fail("Cannot release rolling log blocks");
+    }
+
     void ingest(const vector<string>& lines, Json* hits = nullptr) {
         if (lines.empty())
             return;
@@ -1192,11 +1253,24 @@ struct Engine::Impl {
                 throw;
             }
             auto available = state.matched;
+            vector<u64> delta(state.ruleCounts.size());
             for (auto& s : lines) {
                 bool match =
-                    !state.query->hasSourceFilter() && state.query->matches(s, state.ruleCounts.data());
+                    !state.query->hasSourceFilter() && state.query->matches(s, delta.data());
                 pushLive(state, live, liveSize, state.latest + 1, s, match,
                          indexing && sealed == state.blocks.size());
+                // 独立计数存到所属块，淘汰时无需重扫日志。
+                if (!delta.empty() && any_of(delta.begin(), delta.end(), [](auto v){ return v != 0; })) {
+                    auto& index = state.blocks.back().hits;
+                    if (index == emptyIndex || index.use_count() > 1)
+                        index = make_shared<Index>(*index);
+                    index->ruleCounts.resize(delta.size());
+                    for (size_t k = 0; k < delta.size(); ++k) {
+                        index->ruleCounts[k] += delta[k];
+                        state.ruleCounts[k] += delta[k];
+                        delta[k] = 0;
+                    }
+                }
                 if (match && hits) {
                     size_t n = 0, units = 0;
                     while (n < s.size() && units < 160) {
@@ -1604,7 +1678,7 @@ struct Engine::Impl {
                     {"review", review},
                     {"ruleCounts", displayed(true).ruleCounts},
                     {"bytes", s.bytes},
-                    {"evicted", 0},
+                    {"evicted", evicted},
                     {"indexing", indexing},
                     {"revision", s.rev},
                     {"latestId", s.latest},
@@ -2143,9 +2217,12 @@ struct Engine::Impl {
                 batch.append((const char*)&id, 8);
                 batch.append((const char*)&n, 4);
                 batch.append(s);
-                if (!kept.ruleCounts.empty() && !kept.query->hasSourceFilter())
-                    kept.query->matches(s, kept.ruleCounts.data());
                 pushLive(kept, live, bytes, id, s, hit);
+                if (!kept.ruleCounts.empty() && !kept.query->hasSourceFilter()) {
+                    auto& counts = kept.blocks.back().hits->ruleCounts;
+                    counts.resize(kept.ruleCounts.size());
+                    kept.query->matches(s, counts.data());
+                }
                 bytes += liveHeader + n;
                 if (batch.size() >= chunk) {
                     temp.write(batch.data(), (u32)batch.size());
@@ -2154,6 +2231,9 @@ struct Engine::Impl {
                 return false;
             });
             temp.write(batch.data(), (u32)batch.size());
+            for (const auto& block : kept.blocks)
+                for (size_t k = 0; k < block.hits->ruleCounts.size(); ++k)
+                    kept.ruleCounts[k] += block.hits->ruleCounts[k];
             reader.file.reset();
             log.reset();
             try {
@@ -2633,7 +2713,7 @@ struct Engine::Impl {
             notes.clear();
             styles.clear();
             contexts.clear();
-            liveSize = processed = progress = 0;
+            evicted = liveSize = processed = progress = 0;
             complete = true;
             scanning = indexing = false;
             error.clear();
@@ -2658,6 +2738,11 @@ Engine::Engine(std::filesystem::path projectFolder, Send send)
 Engine::~Engine() = default;
 
 Json Engine::call(const std::string& name, const Json& data) {
+    if (name == "trim-live") {
+        impl->trimLive(data.at("bytes").get<uint64_t>());
+        return true;
+    }
+    std::shared_lock access(impl->retention);
     if (data.is_null())
         return impl->call(name, Json::object());
     return impl->call(name, data);

@@ -109,7 +109,10 @@ void Workbench::asyncDispatch(const string& id, const string& name, Json data, J
                 try {
                     std::shared_lock lock(lifetime);
                     require(!closing && engine && engine.get() == expected, "text0246");
-                    result(id, engine->call(name, data));
+                    auto reply = engine->call(name, data);
+                    if (name == "export-all")
+                        reply["folder"] = pathText(fs::path(wide(str(data, "destination"))).parent_path());
+                    result(id, reply);
                 } catch (const std::exception& e) {
                     failure(id, e);
                 }

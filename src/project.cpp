@@ -37,6 +37,13 @@ uint64_t diskUsage(const fs::path& dir, Json* breakdown = nullptr) {
         if (!wcscmp(entry.cFileName, L"session.lock"))
             continue;
         uint64_t size = (uint64_t(entry.nFileSizeHigh) << 32) | entry.nFileSizeLow;
+        // 稀疏文件逻辑长度包含已回收的历史区间。
+        if (entry.dwFileAttributes & FILE_ATTRIBUTE_SPARSE_FILE) {
+            DWORD high = 0;
+            DWORD low = GetCompressedFileSizeW((dir / entry.cFileName).c_str(), &high);
+            if (low != INVALID_FILE_SIZE || GetLastError() == NO_ERROR)
+                size = (uint64_t(high) << 32) | low;
+        }
         bytes += size;
         if (breakdown)
             breakdown->push_back({{"name", utf8(entry.cFileName)}, {"bytes", size}});

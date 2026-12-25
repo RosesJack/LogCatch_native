@@ -194,6 +194,34 @@ void fileCases() {
     }
 }
 
+// 滚动回收跨多个块，重开项目后仍能查询和追加。
+void rollingCases() {
+    Fixture t;
+    uint64_t left{};
+    {
+        Engine e(t.project, {});
+        auto q = rule("error");
+        q["countKeywords"] = true;
+        e.call("rules", q);
+        wait(e);
+        vector<string> batch(6000, "ERROR" + string(1024, 'a'));
+        e.ingest(batch);
+        e.call("trim-live", {{"bytes", 3000000}});
+        auto stats = wait(e);
+        left = stats.at("total");
+        CHECK(left && left < batch.size() && stats["matched"] == left);
+        CHECK(stats["evicted"] == batch.size() - left);
+        CHECK(stats["ruleCounts"] == Json::array({left}));
+        CHECK(stats["bytes"] == left * batch.front().size());
+    }
+    Engine e(t.project, {});
+    e.call("rules", rule("error"));
+    CHECK(wait(e)["matched"] == left);
+    e.ingest({"new ERROR"});
+    CHECK(wait(e)["matched"] == left + 1);
+    CHECK(wait(e)["latestId"] == 6001);
+}
+
 void liveCases() {
     Fixture t;
     {
@@ -566,6 +594,7 @@ int main(int argc, char** argv) {
     try {
         fileCases();
         liveCases();
+        rollingCases();
         mixedProject();
         testFavoriteMarks();
         testCopyRange();

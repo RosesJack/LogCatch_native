@@ -419,7 +419,7 @@
   }
   // 同一时刻只发一个请求，快速拖动后优先补齐最新视口，旧回复不能覆盖新预览。
   async function paint(ctx) {
-    if (gap !== ctx || returnSpot) return;
+    if (gap !== ctx || returnSpot || !ctx.panel.isConnected || ctx.closing) return;
     const { scroller, height, count, canvas, rows } = ctx;
     const top = Math.floor(scroller.scrollTop / height);
     const visible = Math.ceil(scroller.clientHeight / height) + 1;
@@ -751,8 +751,23 @@
       toggle.setAttribute('aria-expanded', String(gap?.id === Number(line.dataset.id)));
       line.prepend(toggle);
     },
+    beforeRender() {
+      // 外层虚拟列表替换行时，WebView2 会清零脱离文档的内层滚动容器。
+      // 暂时滚出当前切片也保留最后一次可见位置。
+      if (!gap?.panel.isConnected) return;
+      const { scrollTop, scrollLeft } = gap.scroller;
+      gap.viewport = { scrollTop, scrollLeft };
+    },
     rendered() {
-      if (gap) place(gap);
+      if (gap) {
+        place(gap);
+        if (gap.viewport && gap.panel.isConnected) {
+          // 在本帧绘制前恢复位置，不能依赖下一次用户滚动来补齐可见行。
+          Object.assign(gap.scroller, gap.viewport);
+          gap.viewport = null;
+          void paint(gap).catch((error) => window.showLogTip(error.message));
+        }
+      }
       if (restoreAt && view.data && !view.data.indexing) {
         const pos = restoreAt;
         restoreAt = null;

@@ -763,6 +763,7 @@ async function apply(explicitSearch = false, refreshPid = false, soloAction = fa
   notice(L('text0298'));
   await tick();
 }
+let lastEvicted = 0;
 function addKeyword(replace, submit = true) {
   const text = $('keyword').value.trim();
   if (text) {
@@ -778,7 +779,27 @@ function addKeyword(replace, submit = true) {
     $('keyword').value = '';
     renderRules();
   }
-  action(() => apply(submit));
+  action(async () => {
+    await apply(submit);
+    const policy =
+      localStorage.getItem('captureSearch') ||
+      (localStorage.getItem('skipCapturePrompt') ? 'off' : 'ask');
+    if (!text || projectLoading || policy === 'off') return;
+    const device = devices[$('devices').value];
+    if (!device || device.kind === 'demo') return;
+    const stats = await api.stats();
+    if (stats.fileMode || (stats.running && !paused) || stats.scanning) return;
+    const answer =
+      policy === 'start' ? { value: 'yes' } : await window.askLog('search-start', device.label);
+    if (answer.remember) localStorage.setItem('captureSearch', answer.value ? 'start' : 'off');
+    if (answer.value) {
+      const current = await api.stats();
+      if (current.running && paused) {
+        $('pause').click();
+      } else if (!current.running && !current.fileMode && !projectLoading)
+        await beginCapture(device);
+    }
+  });
 }
 $('add').onclick = () => addKeyword(false, !window.manualSearch);
 $('keyword').onkeydown = (e) => {
@@ -905,6 +926,7 @@ function renderView(name, data, force = false) {
       : null;
   const offset = anchor ? anchor.offsetTop - top : 0;
   // 相同行号在新数据源或不同排序下可能指向不同内容，只有两个版本均未变化时才复用 DOM 节点。
+  if (name === 'hit') window.resultReview?.beforeRender();
   const reusable = new Map(
     previous?.revision === data.revision && previous.orderVersion === data.orderVersion
       ? [...body.querySelectorAll('.log-row')].map((node) => [Number(node.dataset.id), node])
@@ -1160,6 +1182,12 @@ async function tick() {
     const stats = await api.stats();
     // 换文件不一定改变条件版本。两者都要核对，旧轮询不能覆盖新任务的准备状态。
     if (requestedGeneration !== ruleGeneration || requestedRevision !== revision) return;
+    if (stats.evicted > lastEvicted) {
+      window.resultReview?.reset();
+      browseHistory.length = historyCursor = 0;
+      lastFetchKey = '';
+    }
+    lastEvicted = stats.evicted;
     updateKeywordCounts(stats);
     window.updateUnread?.(stats);
     window.updateImportSummary?.(stats);
@@ -1196,10 +1224,12 @@ async function tick() {
     $('running-badge').textContent = stats.running ? 'LIVE' : 'IDLE';
     $('metrics').textContent =
       `${L('text0311')}${(stats.bytes / 1048576).toFixed(1)}${L('text0312')}${stats.evicted.toLocaleString()}${L('text0313')}${stats.queued}${L('text0314')}${stats.memory} MiB`;
+    const capacity = stats.captureLimits?.rolling
+      ? stats.captureLimits.keep
+      : stats.captureLimits?.gib || 10;
     $('storage-fill').style.width =
-      `${Math.min(100, (stats.projectBytes / ((stats.captureLimits?.gib || 10) * 1073741824)) * 100)}%`;
-    $('storage-text').textContent =
-      `${(stats.bytes / 1048576).toFixed(1)} MiB / ${stats.captureLimits?.gib || 10} GiB`;
+      `${Math.min(100, (stats.projectBytes / (capacity * 1073741824)) * 100)}%`;
+    $('storage-text').textContent = `${(stats.bytes / 1048576).toFixed(1)} MiB / ${capacity} GiB`;
     $('filter-state').textContent = dirtyRules
       ? L('text0315')
       : stats.indexing
@@ -1461,13 +1491,22 @@ async function beginCapture(device) {
   views.all.page = views.hit.page = 'last';
   $('all-follow').checked = $('hit-follow').checked = true;
   notice(device.kind === 'demo' ? L('text0336') : L('text0334'));
+  const source = device.kind === 'demo' ? L('captureDemo') : device.label || device.id;
+  window.showLogTip(
+    L('captureStartTip'),
+    undefined,
+    [L('captureStarted'), source].filter(Boolean).join(' · '),
+  );
   await tick();
 }
 $('start').onclick = () => action(() => beginCapture(devices[$('devices').value]));
+api.onCaptureStopped(() => {
+  notice(L('text0335'));
+  window.showLogTip(L('captureStopped'));
+});
 $('stop').onclick = () =>
   action(async () => {
     await api.stop();
-    notice(L('text0335'));
     tick();
   });
 $('demo').onclick = () => action(() => beginCapture({ kind: 'demo' }));
@@ -2234,25 +2273,49 @@ favoritesButton.onclick = () =>
     ux.open(panel);
     getSelection().removeAllRanges();
     favoriteItems = await api.favorites({ type: 'list' });
-    const terms = rules.map((r) => r.text),
-      pending = $('keyword').value.trim();
-    if (pending && !terms.includes(pending)) terms.push(pending);
-    $('favorite-name').value = terms.join(' + ').slice(0, 80);
-    $('favorite-description').value = '';
     $('favorite-status').textContent = '';
     renderFavorites();
     $('favorite-search').focus();
   });
 document.querySelector('.section-title').append(favoritesButton);
+// 手工收藏不带入当前筛选。分组来自收藏记录，可复用或直接输入新组。
+const favoriteGroup = document.createElement('select');
+const favoriteFilters = document.createElement('div');
+favoriteFilters.className = 'favorite-filters';
+$('favorite-search').before(favoriteFilters);
+favoriteFilters.append(favoriteGroup, $('favorite-search'));
+favoriteGroup.onchange = renderFavorites;
 function renderFavorites() {
+  const selectedGroup = favoriteGroup.value;
+  const groups = [...new Set(favoriteItems.map((x) => x.group).filter(Boolean))].sort();
+  favoriteGroup.replaceChildren(
+    new Option(filterEn ? 'All groups' : '全部分组', ''),
+    new Option(filterEn ? 'Ungrouped' : '未分组', '-'),
+    ...groups.map((g) => new Option(g, '+' + g)),
+  );
+  favoriteGroup.value = selectedGroup;
+  if (favoriteGroup.selectedIndex < 0) favoriteGroup.selectedIndex = 0;
   const list = $('favorite-list'),
     query = $('favorite-search').value.trim().toLowerCase();
   list.replaceChildren();
-  const shown = favoriteItems.filter((item) =>
-    (item.name + ' ' + (item.description || '') + ' ' + item.rules.map((r) => r.text).join(' '))
-      .toLowerCase()
-      .includes(query),
+  const shown = favoriteItems.filter(
+    (item) =>
+      (!favoriteGroup.value || favoriteGroup.value === (item.group ? '+' + item.group : '-')) &&
+      (item.name + ' ' + (item.description || '') + ' ' + item.rules.map((r) => r.text).join(' '))
+        .toLowerCase()
+        .includes(query),
   );
+  // 连续套用时 WebView2 会尝试滚动聚焦的按钮。只在同一轮点击间保留锚点，
+  // 鼠标滚轮、滚动条、触屏或键盘操作立即交还滚动控制权。
+  let applyTop;
+  const releaseAnchor = () => {
+    applyTop = undefined;
+  };
+  list.onwheel = list.onkeydown = list.ontouchstart = releaseAnchor;
+  list.onpointerdown = (event) => {
+    if (!event.target.closest('.favorite-use,.favorite-append')) releaseAnchor();
+    else if (applyTop === undefined) applyTop = list.scrollTop;
+  };
   window.favoriteMarks?.sync(shown);
   if (!shown.length) {
     const empty = document.createElement('p');
@@ -2265,13 +2328,6 @@ function renderFavorites() {
     const card = document.createElement('article');
     card.className = 'favorite-card';
     card.dataset.favoriteId = item.id;
-    const name = document.createElement('input');
-    name.className = 'favorite-item-name';
-    name.value = item.name;
-    name.maxLength = 80;
-    name.readOnly = true;
-    name.hidden = true;
-    name.setAttribute('aria-label', L('text0355'));
     const tags = document.createElement('div');
     tags.className = 'favorite-tags';
     for (const [index, rule] of item.rules.entries()) {
@@ -2302,13 +2358,6 @@ function renderFavorites() {
     description.readOnly = true;
     description.hidden = !item.description;
     description.setAttribute('aria-label', L('text0357'));
-    const meta = document.createElement('small');
-    meta.textContent =
-      new Set(item.rules.slice(1).map((r) => r.join || item.mode)).size > 1
-        ? L('mixedLogic')
-        : (item.rules[1]?.join || item.mode) === 'all'
-          ? L('text0358')
-          : L('text0359');
     const actions = document.createElement('div');
     actions.className = 'favorite-actions';
     const english = document.documentElement.lang === 'en';
@@ -2322,6 +2371,14 @@ function renderFavorites() {
     use.className = 'favorite-use';
     use.textContent = english ? 'Use now' : '直接使用';
     use.title = english ? 'Replace current rules and search' : '替换当前条件并搜索';
+    // 鼠标连续套用规则时保留列表位置，键盘导航仍由浏览器正常滚动。
+    for (const button of [use, add]) {
+      button.onmousedown = (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        button.focus({ preventScroll: true });
+      };
+    }
     use.onclick = () => applyFavorite(false);
     add.onclick = () => applyFavorite(true);
     const applyFavorite = (append) =>
@@ -2361,52 +2418,20 @@ function renderFavorites() {
         }
         renderRules();
         // 连续应用收藏时保留面板、搜索词和列表滚动位置。
+        if (applyTop !== undefined) list.scrollTop = applyTop;
         await apply(!append);
+        if (applyTop !== undefined && card.isConnected) list.scrollTop = applyTop;
         notice(L('text0363') + item.name + L('text0364'));
       });
-    const rename = document.createElement('button');
-    rename.textContent = L('text0365');
-    rename.onclick = () =>
-      favoriteAction(async () => {
-        if (name.readOnly) {
-          name.hidden = false;
-          name.readOnly = false;
-          name.focus();
-          name.select();
-          rename.textContent = L('text0366');
-          return;
-        }
-        favoriteItems = await api.favorites({ type: 'rename', id: item.id, name: name.value });
-        renderFavorites();
-        $('favorite-status').textContent = L('text0367');
-      });
-    name.onkeydown = (event) => {
-      if (event.key === 'Enter' && !name.readOnly) rename.click();
-    };
-    const editDescription = document.createElement('button');
-    editDescription.textContent = L('text0369');
-    editDescription.onclick = () =>
-      favoriteAction(async () => {
-        if (description.readOnly) {
-          description.hidden = false;
-          description.readOnly = false;
-          description.focus();
-          editDescription.textContent = L('text0370');
-          return;
-        }
-        favoriteItems = await api.favorites({
-          type: 'describe',
-          id: item.id,
-          description: description.value,
-        });
-        renderFavorites();
-        $('favorite-status').textContent = L('text0371');
-      });
-    actions.append(add, use, rename, editDescription);
+    const edit = document.createElement('button');
+    edit.textContent = english ? 'Edit' : '编辑';
+    edit.onclick = () => editFavorite(item);
+    actions.append(add, use, edit);
     const more = document.createElement('button');
     more.className = 'favorite-more';
     function expand(on) {
       tags.classList.toggle('expanded', on);
+
       more.textContent = on ? (english ? 'Collapse' : '收起') : english ? 'Expand' : '展开';
       more.setAttribute('aria-expanded', String(on));
     }
@@ -2427,7 +2452,7 @@ function renderFavorites() {
         return;
       check.click();
     };
-    card.append(check, tags, more, name, description, meta, actions);
+    card.append(check, tags, more, description, actions);
     new ResizeObserver(() => {
       if (!tags.classList.contains('expanded') && !tags.getAnimations().length)
         more.hidden = tags.scrollHeight <= tags.clientHeight + 1;
@@ -2443,28 +2468,154 @@ async function favoriteAction(fn) {
     window.showLogTip(error.message);
   }
 }
-$('favorite-save').onclick = () =>
-  favoriteAction(async () => {
-    const text = $('keyword').value.trim();
-    const snapshot = rules.map((r) => ({ ...r }));
-    if (text && !snapshot.some((r) => r.text === text))
-      snapshot.push({ ...matchFlags(), text, color: $('color').value, join: $('mode').value });
-    favoriteItems = await api.favorites({
-      type: 'save',
-      name: $('favorite-name').value,
-      description: $('favorite-description').value,
-      rules: snapshot,
-      mode: $('mode').value,
-      sensitive: $('sensitive').checked,
-      wholeWord: $('query-word').checked,
-      regex: $('query-regex').checked,
-      level: $('query-level').value,
-    });
-    $('favorite-search').value = '';
-    $('favorite-name').value = favoriteItems[0].name;
-    renderFavorites();
-    $('favorite-status').textContent = L('text0372');
-  });
+// 三种入口共用独立草稿，保存前不修改原收藏或窗口条件。
+function editFavorite(item = null, current = false) {
+  const t = (zh, en) => (filterEn ? en : zh);
+  const box = document.createElement('dialog');
+  box.id = 'favorite-editor';
+  box.className = 'app-question';
+  box.innerHTML = `<form>
+ <strong>${item ? t('编辑收藏', 'Edit favorite') : current ? t('收藏当前', 'Save current') : t('新增收藏', 'New favorite')}</strong>
+ <label>${t('分组', 'Group')}<select name="groupChoice" required></select></label>
+ <label class="new-group">${t('新分组', 'New group')}<input name="group" maxlength="48" placeholder="${t('输入分组名称', 'Enter group name')}"></label>
+ <div class="draft-list"></div><button type="button" class="draft-add">＋ ${t('添加条件', 'Add condition')}</button>
+ <label>${t('描述', 'Notes')}<textarea maxlength="1000" name="description" rows="2" placeholder="${t('选填', 'Optional')}"></textarea></label>
+ <small role="alert"></small>
+ <div class="question-actions"><button type="button" class="draft-cancel">${t('取消', 'Cancel')}</button><button class="primary" type="submit">${t('保存', 'Save')}</button></div></form>`;
+  const form = box.querySelector('form'),
+    list = form.querySelector('.draft-list'),
+    add = form.querySelector('.draft-add'),
+    save = form.querySelector('.primary'),
+    group = form.elements.group;
+  // 与列表筛选共用分组顺序，新增项单独输入，切换时保留未提交的草稿。
+  const choice = form.elements.groupChoice;
+  const groups = Array.from(favoriteGroup.options).slice(2);
+  choice.add(new Option(t('请选择分组', 'Choose a group'), ''));
+  for (const option of groups) choice.add(new Option(option.text, option.value));
+  choice.add(new Option(t('＋ 新建分组', '＋ New group'), 'new'));
+  choice.value = item?.group ? '+' + item.group : groups.length ? '' : 'new';
+  function syncGroup() {
+    const create = choice.value === 'new';
+    group.closest('label').hidden = !create;
+    group.disabled = !create;
+    group.required = create;
+  }
+  syncGroup();
+  choice.onchange = () => {
+    syncGroup();
+    if (!group.disabled) group.focus();
+  };
+
+  form.elements.description.value = item?.description || '';
+  const mode = item?.mode || (current ? $('mode').value : 'any');
+  const initial = item ? item.rules.slice() : current ? rules.slice() : [];
+  const pending = $('keyword').value.trim();
+  if (current && pending && !initial.some((r) => r.text === pending))
+    initial.push({ ...matchFlags(), text: pending, color: $('color').value, join: mode });
+  function sync() {
+    add.disabled = list.children.length >= 30;
+    for (const row of list.children)
+      row.querySelector('.draft-remove').disabled = list.children.length === 1;
+  }
+  function append(rule = {}) {
+    const row = document.createElement('div');
+    row.innerHTML = `<select><option value="any">OR</option><option value="all">AND</option></select>
+ <input type="color"><input type="text" maxlength="65536" required placeholder="${t('关键词', 'Keyword')}"><button type="button" class="draft-remove">×</button>`;
+    const join = row.querySelector('select'),
+      color = row.querySelector('[type=color]'),
+      term = row.querySelector('[type=text]'),
+      remove = row.querySelector('button');
+    join.value = rule.join || mode;
+    color.value = rule.color || window.randomRuleColor();
+    term.value = rule.text || '';
+    const draft = { ...rule };
+    for (const [key, label, hint] of [
+      ['sensitive', 'Aa', t('区分大小写', 'Match case')],
+      ['regex', '.*', t('正则表达式', 'Regex')],
+      ['wholeWord', 'W', t('全词匹配', 'Whole word')],
+      ['negate', '!', t('排除', 'Exclude')],
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.tip = hint;
+      b.setAttribute('aria-label', hint);
+      b.textContent = label;
+      if (key === 'wholeWord')
+        b.replaceChildren(
+          $('all-find-word').closest('label').querySelector('span').cloneNode(true),
+        );
+      draft[key] = !!(rule[key] ?? item?.[key]);
+      b.ariaPressed = String(draft[key]);
+      b.onclick = () => {
+        draft[key] = !draft[key];
+        b.ariaPressed = String(draft[key]);
+      };
+      row.insertBefore(b, remove);
+    }
+    row.read = () => ({ ...draft, text: term.value.trim(), color: color.value, join: join.value });
+    remove.onclick = () => {
+      row.remove();
+      sync();
+    };
+    list.append(row);
+    sync();
+    return term;
+  }
+  for (const r of initial) append(r);
+  if (!initial.length) append();
+  add.onclick = () => append().focus();
+  form.querySelector('.draft-cancel').onclick = () => box.close();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const rows = Array.from(list.children, (r) => r.read());
+    const error = form.querySelector('small');
+    const groupName = choice.value === 'new' ? group.value.trim() : choice.value.slice(1);
+    if (!groupName || rows.some((r) => !r.text)) {
+      error.textContent = t('请填写分组和每个关键词', 'Enter a group and all keywords');
+      return;
+    }
+    save.disabled = true;
+    try {
+      favoriteItems = await api.favorites({
+        ...item,
+        type: item ? 'edit' : 'save',
+        name: rows
+          .map((r) => r.text)
+          .join(' + ')
+          .slice(0, 80),
+        mode,
+        rules: rows,
+        group: groupName,
+        description: form.elements.description.value,
+        level: item?.level || (current ? $('query-level').value : ''),
+      });
+      favoriteGroup.value = '';
+      $('favorite-search').value = '';
+      renderFavorites();
+      box.close();
+      $('favorite-status').textContent = L('text0372');
+    } catch (e) {
+      error.textContent = e.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+  box.onkeydown = (e) => e.stopPropagation();
+  box.onclose = () => box.remove();
+  document.body.append(box);
+  box.showModal();
+  ux.play(
+    box,
+    [
+      { opacity: 0, translate: '0 5px' },
+      { opacity: 1, translate: '0 0' },
+    ],
+    { duration: 160 },
+  );
+}
+$('favorite-save').onclick = () => editFavorite(null, true);
+$('favorite-new').onclick = () => editFavorite();
 $('favorite-search').oninput = renderFavorites;
 $('favorites-close').onclick = () => ux.close($('favorites-panel'));
 document.addEventListener('keydown', (event) => {
@@ -2722,8 +2873,10 @@ for (const name of ['all', 'hit']) {
         const options = await exportSettings(name, (await api.preferences()).exportPaths);
         if (!options) return;
         exporting = true;
+        const finish = ux.beginWait(filterEn ? 'Exporting logs…' : '正在导出日志…');
         const result = await api['export-all']({ filtered: name === 'hit', ...options }).finally(
           () => {
+            finish();
             exporting = false;
             exportCounter = null;
           },
@@ -2741,7 +2894,7 @@ for (const name of ['all', 'hit']) {
               ? 'No matching logs. No file created.'
               : '没有符合时间范围的日志，未生成文件。';
           notice(summary, false);
-          window.showLogTip(summary);
+          window.showLogTip(summary, result.count ? result.folder : null);
         }
       } finally {
         buttons.forEach((b) => (b.disabled = false));
@@ -2859,8 +3012,11 @@ for (const [type, label] of [
     favoriteAction(async () => {
       const result = await api['favorites-share']({ type });
       if (!result) return;
+      if (result.folder)
+        window.showLogTip(L('text0405') + result.count + L('text0406'), result.folder);
       if (result.items) {
         favoriteItems = result.items;
+        favoriteGroup.value = '';
         $('favorite-search').value = '';
         renderFavorites();
         // 追加项位于列表末尾，覆盖导入从第一项开始展示。
@@ -2872,7 +3028,7 @@ for (const [type, label] of [
     });
   shareTools.append(button);
 }
-$('favorite-search').before(shareTools);
+favoriteFilters.before(shareTools);
 const cleanBar = document.createElement('div');
 cleanBar.className = 'clean-bar';
 cleanBar.hidden = true;
@@ -2969,7 +3125,7 @@ document.addEventListener(
       !panel.contains(event.target) &&
       // 导入和删除确认框位于顶层，点击其中的选项仍属于收藏面板内部操作。
       !event.target.closest(
-        '.app-question:is([data-kind="favorites"],[data-kind="delete-favorites"])',
+        '#favorite-editor,.app-question:is([data-kind="favorites"],[data-kind="delete-favorites"])',
       ) &&
       !$('favorites-toggle').contains(event.target)
     )
@@ -3372,24 +3528,25 @@ window.addEventListener('resize', () => closeRuleMenu());
         play(node, [{ transform }, { transform: 'none' }], 290);
       });
     } else {
-      // 首版的上移淡入和缩小淡出。仅移动正文，工具栏保持原位，连续点击不丢失目标。
-      // 帧参数依次表示纵向百分比、像素偏移、缩放和面板透明度。
-      const rest = [0, 0, 1, 1];
-      const transform = ([y, px, scale]) =>
-        'translateY(calc(' + y + '% + ' + px + 'px)) scale(' + scale + ')';
+      // 只平移前景正文，工具栏和底层保持原位。反向时从同一进度继续，不读取布局。
+      const rest = [1, 0];
       const layers = nodes.map((node, i) => {
         const leaving = node.classList.contains('swap-out');
-        const from = starts?.[i] ?? (leaving ? rest : [12, 0, 1.02, 0.2]);
-        const to = leaving ? [0, 14, 0.94, 0.35] : rest;
-        const duration = leaving ? 360 : 400;
-        const easing = leaving ? 'cubic-bezier(.2,.7,.2,1)' : 'cubic-bezier(.18,.8,.2,1)';
-        const animation = play(node, [{ opacity: from[3] }, { opacity: to[3] }], duration, easing);
-        play(
-          $(i ? 'hit-body' : 'all-body'),
-          [{ transform: transform(from) }, { transform: transform(to) }],
-          duration,
-          easing,
-        );
+        if (!reversing) node.classList.toggle('swap-front', !leaving);
+        const front = node.classList.contains('swap-front');
+        const edge = i ? 14 : -14;
+        const from = starts?.[i] ?? (leaving ? rest : [0.2, edge]);
+        const to = leaving && front ? [0, edge] : rest;
+        const duration = 210,
+          easing = 'cubic-bezier(.2,.75,.25,1)';
+        const animation = play(node, [{ opacity: from[0] }, { opacity: to[0] }], duration, easing);
+        if (front)
+          play(
+            $(i ? 'hit-body' : 'all-body'),
+            [from, to].map(([, x]) => ({ translate: x + 'px 0' })),
+            duration,
+            easing,
+          );
         return { animation, from, to };
       });
       if (layers.every((layer) => layer.animation)) transition = layers;
@@ -3399,7 +3556,7 @@ window.addEventListener('resize', () => closeRuleMenu());
       animations.forEach((animation) => animation.cancel());
       if (reversing) return;
       panels.classList.remove('panel-swap-running');
-      nodes.forEach((node) => node.classList.remove('swap-out'));
+      nodes.forEach((node) => node.classList.remove('swap-out', 'swap-front'));
       // 清除动画变换后重新测量锚点。
       window.dispatchEvent(new Event('panel-swap-end'));
       endPanelSwap = () => {};

@@ -160,6 +160,7 @@
     button.onclick = () =>
       action(async () => {
         const result = await api['theme-share']({ type });
+        if (result?.folder) window.showLogTip(L('text0506'), result.folder);
         if (result && type === 'import') applyTheme(result);
         if (result)
           $('theme-status').textContent = type === 'export' ? L('text0506') : L('text0507');

@@ -962,6 +962,8 @@ body.focus-mode header {
   padding: 7px 8px !important;
 }
 #favorite-list {
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
   min-height: 0;
   overflow: auto;
   flex: 1;
@@ -5923,8 +5925,8 @@ body.motion-off .tour-shade::before {
   overflow: auto;
   margin: 0;
   padding: 18px;
-  user-select: text;
-  cursor: text;
+  user-select: none;
+  cursor: default;
   font:
     1rem/1.65 Consolas,
     monospace;
@@ -6117,9 +6119,8 @@ body #rules .rule-text:not(.rule-editing) {
   color: color-mix(in srgb, #ee4545 80%, var(--ui-ink));
 }
 
-/* 失败文件清单允许复制完整路径。 */
 .app-question[data-kind='import-failures'] p {
-  user-select: text;
+  user-select: none;
   cursor: text;
 }
 
@@ -6707,6 +6708,8 @@ body .result-menu .review-item {
 }
 /* 原位展开时仅保留预览中的高亮行，外层仍是一个命中节点。 */
 body #hit-body.log-body .log-row.context-open {
+  /* 裁剪预览时，相邻行在下方移动，不要让整行悬停底色遮住它们。 */
+  background: transparent !important;
   height: auto !important;
   padding: 0;
   border: 0;
@@ -7496,13 +7499,234 @@ body .panel-head .switch-log-view:active {
 }
 
 /* 本地文件只保留两个虚拟视口的布局，切换时无需重建行盒。
-   后台层禁止交互。实时采集仍按需显示，避免每批新日志都排版两次。 */
-body.file-mode:not(.motion-off):is([data-layout='hit'], [data-layout='all']) .panels > .panel {
+   后台层禁止交互，恢复显示时仍有完整的视口尺寸。 */
+body:not(.motion-off):is([data-layout='hit'], [data-layout='all']) .panels > .panel {
   display: flex !important;
   position: absolute;
   inset: 0;
 }
-body.file-mode .panels:not(.panel-swap-running) > .panel[inert] {
+body .panels:not(.panel-swap-running) > .panel[inert] {
   opacity: 0;
   z-index: -1;
+}
+
+body .panels.panel-swap-running > .panel.swap-front {
+  z-index: 3;
+}
+/* 独立遮罩覆盖整个视口，不随对话框的位移动画裁切。 */
+body:has(dialog:modal)::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  background: rgb(5 13 24 / 44%);
+}
+html body dialog:modal::backdrop {
+  background: transparent !important;
+}
+.file-filter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.file-filter input {
+  flex: 1;
+  min-width: 0;
+}
+dialog.import-report .file-filter button {
+  min-width: 28px;
+  padding: 4px;
+  border: none;
+  color: var(--ui-ink);
+  background: transparent;
+}
+.file-filter button[aria-pressed='true'] {
+  font-weight: 800;
+  color: var(--ui-accent) !important;
+  background: color-mix(in srgb, var(--ui-accent) 12%, transparent) !important;
+}
+.file-filter select,
+.favorites-panel select {
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 5px;
+  padding: 5px;
+}
+body .favorite-card > .favorite-tags {
+  -webkit-line-clamp: 1;
+}
+/* 导出动作与消息共用基线，主题底色保证强调色可读。 */
+body .import-tip:has(.export-link) {
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  box-shadow:
+    0 4px 20px #0003,
+    inset 0 0 0 1px var(--ui-border);
+}
+body .export-link {
+  color: var(--ui-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+body #preferences-dialog label:has(#rolling, #ask-capture) {
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 65%);
+}
+.file-filter svg {
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+}
+/* 搜索与分组共用一行，窄窗口保留卡片操作空间。 */
+.favorite-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.favorite-filters select {
+  max-width: 35%;
+}
+.favorite-filters #favorite-search {
+  flex: 1;
+  min-width: 0;
+}
+/* 统一编辑器使用主题原生表单颜色，列表单独滚动。 */
+#favorite-editor {
+  width: min(620px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+#favorite-editor form {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#favorite-editor label {
+  display: grid;
+  grid-template-columns: 4em 1fr;
+}
+#favorite-editor :is(input, textarea, select) {
+  min-width: 0;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  padding: 7px;
+}
+#favorite-editor .question-actions {
+  margin: 0;
+}
+#favorite-editor small:empty {
+  display: none;
+}
+#favorite-editor .draft-add {
+  justify-self: start;
+  color: var(--ui-accent);
+}
+.draft-list {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 3px;
+}
+.draft-list > div {
+  display: grid;
+  grid-template-columns: 70px 28px minmax(75px, 1fr) repeat(5, 30px);
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.draft-list > div:first-child select {
+  visibility: hidden;
+}
+#favorite-editor input[type='color'] {
+  width: 26px;
+  height: 26px;
+  padding: 1px;
+  cursor: pointer;
+}
+#favorite-editor .draft-list button {
+  padding: 0;
+  height: 29px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink);
+}
+#favorite-editor .draft-list button:is(:hover, [aria-pressed='true']) {
+  color: var(--ui-accent);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--ui-accent) 14%, transparent);
+}
+.draft-list svg {
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+}
+.favorite-save button {
+  flex: 1;
+}
+/* 继承禁选属性，避免逐行匹配通配选择器。 */
+body,
+body
+  :is(
+    button,
+    label,
+    summary,
+    select,
+    .report-row,
+    .favorite-card,
+    .notice-history,
+    .app-question,
+    .empty,
+    .statusbar,
+    .panel-head
+  ) {
+  user-select: none !important;
+}
+body
+  :is(
+    .log-text,
+    .around-line,
+    input:not([readonly]),
+    textarea:not([readonly]),
+    [contenteditable='true']
+  ) {
+  user-select: text !important;
+}
+body .favorite-item-description[readonly] {
+  user-select: none !important;
+  pointer-events: none;
+}
+
+#favorite-editor label {
+  grid-template-columns: 6em minmax(0, 1fr);
+  align-items: center;
+}
+#favorite-editor label[hidden] {
+  display: none;
+}
+#favorite-editor label :is(input, select, textarea) {
+  width: 100%;
+  box-sizing: border-box;
+}
+#favorite-editor label :is(input, select) {
+  height: 32px;
+  padding: 0 9px;
+  line-height: 1.4;
+}
+#favorite-editor select[name='groupChoice']::picker(select) {
+  width: anchor-size(width);
+  max-width: 90vw;
+}
+/* 偏好设置仅允许复制路径，包括只读的 ADB 和 HDC 路径。 */
+#preferences-dialog,
+#preferences-dialog * {
+  user-select: none !important;
+}
+#preferences-dialog :is(#cache-location, .export-path-pref input[type='text']) {
+  user-select: text !important;
 }

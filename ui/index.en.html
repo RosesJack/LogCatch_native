@@ -22,7 +22,7 @@
         ><span class="badge">DESKTOP</span>
       </div>
       <div class="header-right">
-        <span class="dot"></span> Device and file log viewer <span class="version">v1.18.26</span>
+        <span class="dot"></span> Device and file log viewer <span class="version">v1.18.27</span>
       </div>
     </header>
     <aside>
@@ -158,24 +158,10 @@
         <strong>★ Favorites</strong><button id="favorites-close" title="Close favorites">×</button>
       </div>
       <div class="favorite-save">
-        <input id="favorite-name" maxlength="80" placeholder="Name this query" /><button
-          id="favorite-save"
-          class="primary"
-        >
-          Save query
-        </button>
+        <button id="favorite-new">Add</button
+        ><button id="favorite-save" class="primary">Save current</button>
       </div>
-      <textarea
-        id="favorite-description"
-        maxlength="1000"
-        rows="1"
-        placeholder="Description (optional): purpose, scenario, troubleshooting steps…"
-        aria-label="Favorite description"
-      ></textarea
-      ><small
-        >Save the complete condition set and colors, including the keyword currently in the search
-        field.</small
-      ><input
+      <input
         id="favorite-search"
         placeholder="Search name, keyword or description…"
         aria-label="Search favorites"

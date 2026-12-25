@@ -42,7 +42,7 @@ Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.26-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.27-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 > **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and clears logs, the file list, annotations and filters before importing. This cannot be undone even if the import fails. Source files stay on disk. When logs are present, you are prompted each time you open files.
@@ -116,6 +116,7 @@ Export from **All logs** for full context or from **Matches** for filtered recor
 - Choose **Open recent projects** from Open to manage projects. The bell in the status bar keeps the last 80 notifications per project. Clearing the project removes them.
 - Each window owns one project. Start a new project to keep the current one for later. Search by project, file or device, rename a project, or open and clear projects in batches. Replay the 13-step guide, including context menus, under **More → Product tour**. **Keep the original local files** because their indexes refer to those files.
 - Capture stops after two cumulative hours per cycle or at 10 GiB per project by default, whichever comes first. Starting another cycle after the time limit keeps earlier logs. At the storage limit, start a new project or adjust the limit in Preferences.
+- Enable rolling capture in Preferences to keep the latest 3 GiB by default without a time limit. The cache volume must support sparse files (NTFS recommended). Eviction clears result history. Older versions cannot read the cache after eviction. Export important logs first.
 - User data defaults to `%APPDATA%\LogCatchNative`. Pass `--user-data-dir="D:\LogCatchData"` to isolate a profile. Changing the project cache folder in Preferences affects new windows. Old projects stay in their original folder. Switch back and open a new window to access them, or clear the field to restore the default.
 - This project builds on [LogCatch](https://github.com/RosesJack/LogCatch) 1.18.11. Its data is separate from the Electron edition. SQLite caches do not migrate automatically. Exchange themes and favorites through JSON.
 - The updater checks this repository’s latest stable release. Portable users choose a new EXE location and keep the previous copy. Both installed editions use the standard installer update channel. For disconnected machines, transfer a new offline installer manually. Version 1.18.11 still checks the original repository and needs a one-time manual upgrade.

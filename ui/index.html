@@ -22,7 +22,7 @@
         ><span class="badge">DESKTOP</span>
       </div>
       <div class="header-right">
-        <span class="dot"></span> 本地设备日志工作台 <span class="version">v1.18.26</span>
+        <span class="dot"></span> 本地设备日志工作台 <span class="version">v1.18.27</span>
       </div>
     </header>
     <aside>
@@ -156,22 +156,10 @@
         <strong>★ 关键词收藏</strong><button id="favorites-close" title="关闭收藏">×</button>
       </div>
       <div class="favorite-save">
-        <input id="favorite-name" maxlength="80" placeholder="为当前查询取个名字" /><button
-          id="favorite-save"
-          class="primary"
-        >
-          收藏当前
-        </button>
+        <button id="favorite-new">新增</button>
+        <button id="favorite-save" class="primary">收藏当前</button>
       </div>
-      <textarea
-        id="favorite-description"
-        maxlength="1000"
-        rows="1"
-        placeholder="描述（可选）：用途、场景、排查步骤…"
-        aria-label="收藏描述"
-      ></textarea
-      ><small>保存整组条件及颜色，也会包含输入框中尚未追加的关键词。</small
-      ><input id="favorite-search" placeholder="查找名称、关键词或描述…" aria-label="查找收藏" />
+      <input id="favorite-search" placeholder="查找名称、关键词或描述…" aria-label="查找收藏" />
       <div id="favorite-list"></div>
       <div id="favorite-status" role="status"></div>
     </section>

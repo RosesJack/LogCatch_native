@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.26-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.27-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1089,6 +1089,92 @@ async function checkLocalHiLog(mode) {
   console.log('PASS', mode);
 }
 async function run() {
+  // 验证新增偏好、文件范围过滤和手动收藏的保存路径。
+  if (process.argv[3] === 'library') {
+    await open(files.slice(0, 3));
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.evaluate(() => $('preferences-open').click());
+    await p.waitForSelector('#rolling');
+    // 验证路径与普通控件的选择行为。
+    await p.evaluate(() => {
+      for (const node of document.querySelectorAll(
+        '#preferences-dialog :is(input,select,label,button,small,h3)',
+      )) {
+        const path = node.matches('input[type=text]');
+        if (getComputedStyle(node).userSelect !== (path ? 'text' : 'none'))
+          throw Error('Unexpected selection style ' + node.outerHTML.slice(0, 90));
+      }
+    });
+    await p.fill('#cache-location', 'C:/logs');
+    await p.press('#cache-location', 'Control+a');
+    assert.equal(
+      await p.evaluate(() => $('cache-location').selectionEnd - $('cache-location').selectionStart),
+      7,
+    );
+    await p.evaluate(() => {
+      $('cache-location').value = $('cache-location').defaultValue;
+    });
+    assert.equal(await p.inputValue('#capture-keep'), '3');
+    assert.equal(await p.inputValue('#ask-capture'), 'ask');
+    await p.selectOption('#ask-capture', 'start');
+    await p.selectOption('#rolling', 'rolling');
+    assert.ok(await p.isVisible('#capture-keep'));
+    assert.ok(await p.isHidden('#capture-hours'));
+    await p.click('#preferences-save');
+    await p.waitForFunction(() => !$('preferences-dialog').open);
+    assert.ok(await p.evaluate(async () => (await api['capture-limits']()).rolling));
+    await p.click('#import-summary');
+    await p.fill('.file-filter input', '^1');
+    await p.click('.file-filter button:nth-of-type(2)');
+    assert.equal(await p.locator('.report-row[data-index]').count(), 1);
+    await p.selectOption('.file-filter select', { index: 1 });
+    assert.equal(await p.locator('.report-row[data-index]').count(), 0);
+    await p.click('.report-head button');
+    await p.evaluate(() => $('favorites-toggle').click());
+    await p.click('#favorite-new');
+    assert.equal(await p.inputValue('#favorite-editor select[name=groupChoice]'), 'new');
+    await p.fill('#favorite-editor [name=group]', 'HTTP');
+    await p.fill('.draft-list input[type=text]', 'network');
+    await p.click('.draft-add');
+    await p.fill('.draft-list > div:last-child input[type=text]', 'failed');
+    await p.selectOption('.draft-list > div:last-child select', 'all');
+    await p.click('.draft-list > div:last-child button:first-of-type');
+    await p.click('#favorite-editor .primary');
+    await p.click('.favorite-actions button:nth-child(3)');
+    assert.equal(await p.inputValue('#favorite-editor select[name=groupChoice]'), '+HTTP');
+    assert.ok(await p.isHidden('#favorite-editor [name=group]'));
+    assert.equal(await p.inputValue('.draft-list > div:last-child select'), 'all');
+    assert.equal(
+      await p.getAttribute('.draft-list > div:last-child button:first-of-type', 'aria-pressed'),
+      'true',
+    );
+    await p.fill('.draft-list > div:first-child input[type=text]', 'timeout');
+    await p.click('#favorite-editor .primary');
+    await p.waitForFunction(() =>
+      document.querySelector('.favorite-tags').textContent.includes('timeout'),
+    );
+    assert.equal(
+      await p.evaluate(async () => (await api.favorites({ type: 'list' }))[0].group),
+      'HTTP',
+    );
+    await p.evaluate(() => {
+      $('keyword').value = 'prefill';
+      $('favorite-save').click();
+    });
+    assert.equal(await p.inputValue('.draft-list input[type=text]'), 'prefill');
+    assert.equal(await p.evaluate(() => localStorage.getItem('captureSearch')), 'start');
+    await p.click('.draft-cancel');
+    await p.evaluate(async (dir) => {
+      $('favorites-close').click();
+      await window.showLogTip('Export completed', dir);
+      $('project-notices').click();
+    }, root);
+    await p.waitForSelector('.notice-history article .export-link');
+    assert.equal(await p.evaluate(() => getComputedStyle($('project-notices')).userSelect), 'none');
+    console.log('PASS library');
+    return;
+  }
   // 用动画时间轴模拟中途反向，不依赖测试机的帧率。
   if (process.argv[3] === 'motion') {
     await open(files.slice(0, 3));
@@ -1109,8 +1195,14 @@ async function run() {
       if ($('all-panel').inert || !$('hit-panel').inert) throw Error('Wrong active panel');
       const outgoing = $('hit-panel').getAnimations()[0];
       const incoming = $('all-panel').getAnimations()[0];
-      assertDuration(outgoing, 360);
-      assertDuration(incoming, 400);
+      assertDuration(outgoing, 210);
+      assertDuration(incoming, 210);
+      if (
+        !$('all-body')
+          .getAnimations()
+          .some((a) => a.effect.getKeyframes()[0].translate?.includes('-14px'))
+      )
+        throw Error('Missing directional transition');
       function assertDuration(animation, ms) {
         if (animation.effect.getTiming().duration !== ms) throw Error('Unexpected swap timing');
       }
@@ -1301,6 +1393,26 @@ async function run() {
     await p.waitForSelector('.around-target');
     await p.waitForTimeout(420);
     const body = p.locator('#hit-body');
+    // 强制外层切片刷新，不派发滚动事件，首帧就应保留命中位置。
+    await p.evaluate(() => {
+      const scroll = document.querySelector('.around-scroll');
+      const y = scroll.scrollTop;
+      renderView('hit', views.hit.data, true);
+      const target = document.querySelector('.around-target').getBoundingClientRect();
+      const viewport = scroll.getBoundingClientRect();
+      if (
+        !y ||
+        scroll.scrollTop !== y ||
+        target.top < viewport.top ||
+        target.bottom > viewport.bottom
+      )
+        throw Error('Preview lost its visible rows after refresh');
+    });
+    await p.hover('.around-bar button:last-child');
+    assert.equal(
+      await p.locator('.context-open').evaluate((n) => getComputedStyle(n).backgroundColor),
+      'rgba(0, 0, 0, 0)',
+    );
     await body.screenshot({ path: 'build/inline.png' });
     if (
       !(await p.evaluate(() => {
@@ -1751,6 +1863,25 @@ async function run() {
     return;
   }
   // 即使已记住追加，采集期间及停止之后仍需明确选择是否覆盖。
+  // 每次真实启停只产生一条项目通知，重复停止不应生成消息。
+  if (process.argv[3] === 'capture-notices') {
+    await open([]);
+    p.setDefaultTimeout(5000);
+    await p.evaluate(() => $('demo').click());
+    await p.waitForSelector('.import-tip:visible:has-text("开始采集")');
+    assert.equal(await p.innerText('.import-tip'), '开始采集');
+    await p.click('#stop');
+    await p.waitForSelector('.import-tip:visible:has-text("已停止采集")');
+    await p.evaluate(() => api.stop());
+    await p.click('#project-notices');
+    await p.waitForSelector('.notice-history article');
+    const messages = await p.locator('.notice-history article').allTextContents();
+    assert.ok(messages.some((m) => m.includes('已开始采集 · 演示日志')));
+    for (const text of ['已开始采集', '已停止采集'])
+      assert.equal(messages.filter((m) => m.includes(text)).length, 1);
+    console.log('PASS capture notices');
+    return;
+  }
   if (process.argv[3] === 'live-switch') {
     await open([]);
     await p.evaluate(() => $('demo').click());
