@@ -398,6 +398,9 @@
     const line = el('div', 'around-line');
     line.style.top = index * ctx.height + 'px';
     line.dataset.id = r.id;
+    // 右键操作使用当前预览行及其原文排名，不能取外部命中行。
+    line.previewRow = r;
+    line.sourceRank = ctx.base + index;
     line.classList.toggle('around-target', r.id === ctx.id);
     const number = btn(
       r.id,
@@ -570,6 +573,7 @@
       id,
       count,
       pivot,
+      base: data.start - offset,
       panel,
       scroller,
       canvas,
@@ -634,7 +638,7 @@
     panel.append(header, scroller);
     panel.contentEditable = 'false';
     // 预览中的滚动、选区和文件名点击不能触发外层命中列表的处理器。
-    for (const type of ['pointerdown', 'click', 'contextmenu', 'wheel'])
+    for (const type of ['pointerdown', 'click', 'wheel'])
       panel.addEventListener(type, (event) => event.stopPropagation());
     place(ctx);
     if (saved) {
@@ -723,6 +727,7 @@
       else ticket++;
       if (restoreAt) restoreAt.context = null;
     },
+    closePreview: () => closeGap(false),
     beforeQuery() {
       pending = restoreAt = null;
       closeGap();

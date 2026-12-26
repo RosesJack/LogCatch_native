@@ -22,7 +22,7 @@
         ><span class="badge">DESKTOP</span>
       </div>
       <div class="header-right">
-        <span class="dot"></span> 本地设备日志工作台 <span class="version">v1.18.27</span>
+        <span class="dot"></span> 本地设备日志工作台 <span class="version">v1.18.28</span>
       </div>
     </header>
     <aside>
@@ -145,15 +145,15 @@
     </main>
     <div class="statusbar">
       <span><i class="dot"></i><span id="status">就绪</span></span
-      ><span id="metrics">后台存储就绪</span
-      ><span
-        >UTF-8 <span class="separator">│</span> Native <span class="separator">│</span>
-        <span id="page-size-status">每页：全部 200 / 命中 200 行</span></span
-      >
+      ><span id="metrics">后台存储就绪</span><span class="status-format">UTF-8 · Native</span>
     </div>
     <section id="favorites-panel" class="favorites-panel" aria-label="关键词收藏" hidden>
       <div class="favorites-head">
-        <strong>★ 关键词收藏</strong><button id="favorites-close" title="关闭收藏">×</button>
+        <strong
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z" /></svg
+          >关键词收藏</strong
+        ><span id="favorite-count"></span><button id="favorites-close" title="关闭收藏">×</button>
       </div>
       <div class="favorite-save">
         <button id="favorite-new">新增</button>

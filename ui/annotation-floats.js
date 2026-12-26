@@ -81,6 +81,12 @@
     // 拖动时保留正在捕获指针的节点。滚动时暂时隐藏气泡，等日志位置稳定后再计算连线。
     function draw() {
       frame = null;
+      // 单窗切换后后台面板仍有布局尺寸，挂载在 body 的气泡必须独立收起。
+      if (body.closest('[inert]')) {
+        layer.hidden = true;
+        layer.replaceChildren();
+        return;
+      }
       if (dragging) return;
       if (scrolling || document.querySelector('.panel-swap-running')) {
         layer.hidden = true;
@@ -98,8 +104,9 @@
       layer.replaceChildren();
       const items = [];
       for (const dot of body.querySelectorAll('.annotation-badge')) {
-        const row = dot.closest('.log-row'),
-          r = row.getBoundingClientRect();
+        const row = dot.closest('.log-row');
+        if (row.classList.contains('context-open')) continue;
+        const r = row.getBoundingClientRect();
         let y = r.top - rect.top + Math.min(logRowHeight(), r.height) / 2,
           preferredX = body.clientWidth - 12;
         // 高亮会把正文拆成多个文本节点。用最后一个字符的实际位置定位自动换行后的行尾。
@@ -506,6 +513,10 @@
     );
     new MutationObserver(schedule).observe(body, { childList: true, subtree: true });
     new ResizeObserver(schedule).observe(body);
+    new MutationObserver(schedule).observe($(name + '-panel'), {
+      attributes: true,
+      attributeFilter: ['inert'],
+    });
     window.addEventListener('resize', schedule);
     window.addEventListener('panel-swap-start', () => {
       layer.hidden = true;

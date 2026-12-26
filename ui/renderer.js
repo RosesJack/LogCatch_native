@@ -170,6 +170,7 @@ api.onProjectLoad((state) => {
     shellScan = null;
     window.updateSearchProgress?.({ scanning: !!state.loading });
   }
+  if (state.loading) window.resultReview?.closePreview();
   projectLoading = !!state.loading;
   notice(state.error || (state.loading ? L('text0294') : ''));
   // 加载事件可早于首批索引，空面板立即反馈，避免出现“等待日志流入”。
@@ -881,6 +882,8 @@ function findHoldsRows(name, data) {
   return window.localFindHold?.(name) && shown?.revision === data.revision && shown.rows.length;
 }
 function renderView(name, data, force = false) {
+  if (name === 'hit' && views.hit.data && views.hit.data.revision !== data.revision)
+    window.resultReview?.closePreview();
   if (!force && findHoldsRows(name, data)) return;
   // 浏览器可滚动的像素高度有限。长日志只压缩未渲染区域的占位高度，可见行保持实际字体和行高。
   const scale = Math.min(logRowHeight(), 12000000 / Math.max(1, data.count));
@@ -2075,14 +2078,22 @@ for (const name of ['all', 'hit']) {
     event.preventDefault();
     focusedLog = name;
     copyMenu.replaceChildren();
+    const preview = event.target.closest('.around-line');
+    if (!preview && event.target.closest('.around')) return;
     const row = event.target.closest('.log-row');
-    const request = logCopyRequest(body);
+    const target =
+      preview?.previewRow ??
+      views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id);
+    const request = preview ? null : logCopyRequest(body);
+    const selection = getSelection();
+    const text = preview
+      ? preview.closest('.around').contains(selection.anchorNode)
+        ? selection.toString()
+        : ''
+      : selectionText();
     const actions = [
-      [L('text0349'), selectionText(), request],
-      [
-        L('text0350'),
-        views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id)?.text || '',
-      ],
+      [L('text0349'), text, request],
+      [L('text0350'), target?.text || ''],
     ];
     for (const [label, text, range] of actions) {
       const item = document.createElement('button');
@@ -2096,17 +2107,17 @@ for (const name of ['all', 'hit']) {
       copyMenu.append(item);
     }
     const selected = selectedLogBody() === body ? actions[0][1] : '';
-    const target = views[name].data?.rows.find((item) => String(item.id) === row?.dataset.id);
+
     if (target?.file) {
       const [reveal, detach] = sourceMenuItems(target.file);
       if (event.target.closest('.file-source')) copyMenu.prepend(reveal, detach);
       else copyMenu.append(reveal, detach);
     }
-    window.appendInspectActions(copyMenu, name, target, selected);
+    window.appendInspectActions(copyMenu, name, target, selected, preview?.sourceRank);
     window.appendSelectionSearch?.(copyMenu, selected);
     window.appendAnnotationAction?.(copyMenu, target);
     if (document.body.classList.contains('file-mode')) window.appendFilenameMenu(copyMenu);
-    else if (views[name].data?.count && !window.resultReview?.active) {
+    else if (!preview && views[name].data?.count && !window.resultReview?.active) {
       // 实时窗口仅删除该窗口当前的记录，不删除项目，也不停止后台采集。
       const clearLog = document.createElement('button');
       clearLog.textContent =
@@ -2272,22 +2283,88 @@ favoritesButton.onclick = () =>
     }
     ux.open(panel);
     getSelection().removeAllRanges();
-    favoriteItems = await api.favorites({ type: 'list' });
+    [favoriteItems, emptyGroups] = await Promise.all([
+      api.favorites({ type: 'list' }),
+      api.favorites({ type: 'groups' }),
+    ]);
     $('favorite-status').textContent = '';
     renderFavorites();
     $('favorite-search').focus();
   });
 document.querySelector('.section-title').append(favoritesButton);
 // 手工收藏不带入当前筛选。分组来自收藏记录，可复用或直接输入新组。
+let emptyGroups = [];
 const favoriteGroup = document.createElement('select');
+favoriteGroup.id = 'favorite-group';
+favoriteGroup.setAttribute('aria-label', filterEn ? 'Filter by group' : '按分组筛选');
+const createGroup = document.createElement('button');
+createGroup.id = 'favorite-create-group';
+// 仅工具栏使用线性图标，收藏列表仍使用轻量的文本操作。
+function favoriteIcon(path) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = `<path d="${path}"/>`;
+  return svg;
+}
+$('favorite-new').prepend(favoriteIcon('M12 5v14M5 12h14'));
+createGroup.append(
+  favoriteIcon(
+    'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v7M8.5 13.5h7',
+  ),
+  filterEn ? 'New group' : '新建分组',
+);
+document.querySelector('.favorite-save').append(createGroup);
+// 使用同一套主题对话框，创建空分组时无需先创建一条收藏。
+createGroup.onclick = () => {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'app-question';
+  dialog.id = 'favorite-group-dialog';
+  dialog.innerHTML = `<form><strong>${filterEn ? 'New group' : '新建分组'}</strong>
+ <input required maxlength="48" placeholder="${filterEn ? 'Group name' : '分组名称'}">
+ <div class="question-actions"><button type="button">${filterEn ? 'Cancel' : '取消'}</button><button class="primary">${filterEn ? 'Create' : '新建'}</button></div></form>`;
+  const input = dialog.querySelector('input');
+  dialog.querySelector('button').onclick = () => dialog.close();
+  dialog.onkeydown = (e) => e.stopPropagation();
+  dialog.onclose = () => dialog.remove();
+  dialog.onsubmit = async (e) => {
+    e.preventDefault();
+    const group = input.value.trim();
+    if (!group) return input.focus();
+    try {
+      emptyGroups = await api.favorites({ type: 'add-group', group });
+      dialog.close();
+      $('favorite-search').value = '';
+      renderFavorites();
+      favoriteGroup.value = '+' + group;
+      renderFavorites();
+    } catch (error) {
+      input.setCustomValidity(error.message);
+      input.reportValidity();
+    }
+  };
+  input.oninput = () => input.setCustomValidity('');
+  document.body.append(dialog);
+  dialog.showModal();
+  input.focus();
+};
 const favoriteFilters = document.createElement('div');
 favoriteFilters.className = 'favorite-filters';
 $('favorite-search').before(favoriteFilters);
-favoriteFilters.append(favoriteGroup, $('favorite-search'));
+const favoriteField = document.createElement('div');
+favoriteField.className = 'favorite-field';
+favoriteField.append(
+  favoriteIcon('M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM15 15l6 6'),
+  $('favorite-search'),
+);
+favoriteFilters.append(favoriteGroup, favoriteField);
 favoriteGroup.onchange = renderFavorites;
 function renderFavorites() {
   const selectedGroup = favoriteGroup.value;
-  const groups = [...new Set(favoriteItems.map((x) => x.group).filter(Boolean))].sort();
+  const groups = [
+    ...new Set([...emptyGroups, ...favoriteItems.map((x) => x.group).filter(Boolean)]),
+  ].sort();
+  emptyGroups = groups;
   favoriteGroup.replaceChildren(
     new Option(filterEn ? 'All groups' : '全部分组', ''),
     new Option(filterEn ? 'Ungrouped' : '未分组', '-'),
@@ -2316,6 +2393,10 @@ function renderFavorites() {
     if (!event.target.closest('.favorite-use,.favorite-append')) releaseAnchor();
     else if (applyTop === undefined) applyTop = list.scrollTop;
   };
+  $('favorite-count').textContent =
+    shown.length === favoriteItems.length
+      ? String(shown.length)
+      : shown.length + ' / ' + favoriteItems.length;
   window.favoriteMarks?.sync(shown);
   if (!shown.length) {
     const empty = document.createElement('p');
@@ -2346,7 +2427,7 @@ function renderFavorites() {
       }
       tag.append(document.createTextNode(rule.text));
       tag.classList.toggle('rule-disabled', !!rule.disabled);
-      tag.style.color = rule.color;
+      tag.style.setProperty('--favorite-color', rule.color);
       tags.append(tag);
     }
     const description = document.createElement('textarea');
@@ -2426,7 +2507,27 @@ function renderFavorites() {
     const edit = document.createElement('button');
     edit.textContent = english ? 'Edit' : '编辑';
     edit.onclick = () => editFavorite(item);
-    actions.append(add, use, edit);
+    // 仅修改分组字段，避免重写条件或覆盖其他窗口刚更新的描述。
+    const move = favoriteGroup.cloneNode(true);
+    move.removeAttribute('id');
+    move.className = 'favorite-move';
+    move.remove(0);
+    move.value = item.group ? '+' + item.group : '-';
+    move.setAttribute('aria-label', english ? 'Move to group' : '切换分组');
+    move.onchange = () =>
+      favoriteAction(async () => {
+        try {
+          favoriteItems = await api.favorites({
+            type: 'move-group',
+            id: item.id,
+            group: move.value.slice(1),
+          });
+          renderFavorites();
+        } finally {
+          move.value = item.group ? '+' + item.group : '-';
+        }
+      });
+    actions.append(add, use, edit, move);
     const more = document.createElement('button');
     more.className = 'favorite-more';
     function expand(on) {
@@ -2448,7 +2549,11 @@ function renderFavorites() {
     // 只读描述和标签属于选区，编辑控件及操作按钮保留各自的点击行为。
     const check = window.favoriteMarks.checkbox(item);
     card.onclick = (event) => {
-      if (event.target.closest('button,input,textarea:not([readonly]),a,[contenteditable=true]'))
+      if (
+        event.target.closest(
+          'button,input,select,option,textarea:not([readonly]),a,[contenteditable=true]',
+        )
+      )
         return;
       check.click();
     };
@@ -2478,7 +2583,8 @@ function editFavorite(item = null, current = false) {
  <strong>${item ? t('编辑收藏', 'Edit favorite') : current ? t('收藏当前', 'Save current') : t('新增收藏', 'New favorite')}</strong>
  <label>${t('分组', 'Group')}<select name="groupChoice" required></select></label>
  <label class="new-group">${t('新分组', 'New group')}<input name="group" maxlength="48" placeholder="${t('输入分组名称', 'Enter group name')}"></label>
- <div class="draft-list"></div><button type="button" class="draft-add">＋ ${t('添加条件', 'Add condition')}</button>
+ <div class="draft-head"><span>${t('匹配条件', 'Match conditions')}</span><button type="button" class="draft-add">＋ ${t('添加条件', 'Add condition')}</button></div>
+ <div class="draft-list"></div>
  <label>${t('描述', 'Notes')}<textarea maxlength="1000" name="description" rows="2" placeholder="${t('选填', 'Optional')}"></textarea></label>
  <small role="alert"></small>
  <div class="question-actions"><button type="button" class="draft-cancel">${t('取消', 'Cancel')}</button><button class="primary" type="submit">${t('保存', 'Save')}</button></div></form>`;
@@ -2493,7 +2599,13 @@ function editFavorite(item = null, current = false) {
   choice.add(new Option(t('请选择分组', 'Choose a group'), ''));
   for (const option of groups) choice.add(new Option(option.text, option.value));
   choice.add(new Option(t('＋ 新建分组', '＋ New group'), 'new'));
-  choice.value = item?.group ? '+' + item.group : groups.length ? '' : 'new';
+  choice.value = item?.group
+    ? '+' + item.group
+    : favoriteGroup.value.startsWith('+')
+      ? favoriteGroup.value
+      : groups.length
+        ? ''
+        : 'new';
   function syncGroup() {
     const create = choice.value === 'new';
     group.closest('label').hidden = !create;
@@ -2525,6 +2637,11 @@ function editFavorite(item = null, current = false) {
       color = row.querySelector('[type=color]'),
       term = row.querySelector('[type=text]'),
       remove = row.querySelector('button');
+    row.dataset.first = t('匹配', 'Match');
+    join.setAttribute('aria-label', t('条件关系', 'Operator'));
+    color.setAttribute('aria-label', t('高亮颜色', 'Highlight color'));
+    remove.setAttribute('aria-label', t('移除条件', 'Remove condition'));
+    remove.dataset.tip = remove.getAttribute('aria-label');
     join.value = rule.join || mode;
     color.value = rule.color || window.randomRuleColor();
     term.value = rule.text || '';
@@ -2619,7 +2736,8 @@ $('favorite-new').onclick = () => editFavorite();
 $('favorite-search').oninput = renderFavorites;
 $('favorites-close').onclick = () => ux.close($('favorites-panel'));
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') ux.close($('favorites-panel'));
+  if (event.key === 'Escape' && !event.target.closest('select,dialog'))
+    ux.close($('favorites-panel'));
 });
 
 let historyCursor = 0,
@@ -2679,7 +2797,19 @@ async function locateLine(query, remember = true) {
   lastFetchKey = '';
   $('history-back').disabled = !browseHistory.length;
   notice(L('text0384') + result.id + L('text0385'));
-  await tick();
+  // 优先交付定位所需的原文切片，避免被轮询、预读或命中窗口选区阻塞。
+  let page;
+  try {
+    page = await api.page({ page: result.page });
+  } catch (error) {
+    if (token === navigationToken) locationToReveal = null;
+    throw error;
+  }
+  if (token !== navigationToken) return false;
+  if (page.revision === revision && page.rows.some((row) => row.id === result.id)) {
+    renderView('all', page, true);
+    revealLocatedLine();
+  }
   for (let attempt = 0; attempt < 1200; attempt++) {
     if (token !== navigationToken) return false;
     revealLocatedLine();
@@ -2688,10 +2818,12 @@ async function locateLine(query, remember = true) {
       const viewport = $('all-body').getBoundingClientRect(),
         rect = node.getBoundingClientRect();
       if (rect.bottom > viewport.top && rect.top < viewport.bottom) return true;
+      locationToReveal = { id: result.id };
     }
     if (!ticking) await tick();
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
+  locationToReveal = null;
   throw Error(L('text0386'));
 }
 function revealLocatedLine() {
@@ -3007,7 +3139,16 @@ for (const [type, label] of [
 ]) {
   const button = document.createElement('button');
   button.id = 'favorite-' + type;
-  button.textContent = label;
+  button.setAttribute('aria-label', label);
+  button.dataset.tip = label;
+  button.append(
+    favoriteIcon(
+      type === 'import'
+        ? 'M4 15v5h16v-5M12 3v12M7 10l5 5 5-5'
+        : 'M4 15v5h16v-5M12 15V3M7 8l5-5 5 5',
+    ),
+    type === 'import' ? (filterEn ? 'Import' : '导入') : filterEn ? 'Export' : '导出',
+  );
   button.onclick = () =>
     favoriteAction(async () => {
       const result = await api['favorites-share']({ type });
@@ -3028,7 +3169,7 @@ for (const [type, label] of [
     });
   shareTools.append(button);
 }
-favoriteFilters.before(shareTools);
+$('favorites-close').before(shareTools);
 const cleanBar = document.createElement('div');
 cleanBar.className = 'clean-bar';
 cleanBar.hidden = true;
@@ -3125,7 +3266,7 @@ document.addEventListener(
       !panel.contains(event.target) &&
       // 导入和删除确认框位于顶层，点击其中的选项仍属于收藏面板内部操作。
       !event.target.closest(
-        '#favorite-editor,.app-question:is([data-kind="favorites"],[data-kind="delete-favorites"])',
+        '#favorite-group-dialog,#favorite-editor,#select-popup,.app-question:is([data-kind="favorites"],[data-kind="delete-favorites"])',
       ) &&
       !$('favorites-toggle').contains(event.target)
     )
@@ -3136,7 +3277,7 @@ document.addEventListener(
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     ux.close(cleanBar);
-    ux.close($('favorites-panel'));
+    if (!event.target.closest('select,dialog')) ux.close($('favorites-panel'));
     closeCopyMenu();
   }
 });
@@ -3426,12 +3567,13 @@ function showRuleMenu(event, rule) {
     renderRules();
     action(apply);
   };
-  colorLabel.append(color);
+  colorLabel.append(L('text0422'), color);
   ruleMenu.append(colorLabel);
   ruleMenu.style.width = 'max-content';
-  ruleMenu.style.left = Math.min(rect.left, innerWidth - 205) + 'px';
-  ruleMenu.style.top = rect.bottom + 5 + 'px';
+  // 使用实际菜单宽度，兼顾大字号与英文菜单靠近右侧的情况。
   ruleMenu.hidden = false;
+  ruleMenu.style.left =
+    Math.max(6, Math.min(rect.left, innerWidth - ruleMenu.offsetWidth - 6)) + 'px';
   ruleMenu.style.top = Math.min(rect.bottom + 5, innerHeight - ruleMenu.offsetHeight - 6) + 'px';
   ruleMenu.querySelector('button').focus();
 }

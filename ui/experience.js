@@ -22,8 +22,8 @@
   const title = t('项目通知', 'Project notifications');
   function unread(value) {
     bell.classList.toggle('unread', !!value);
-    bell.title = title + (value ? t(' · 有未读消息', ' · Unread') : '');
-    bell.setAttribute('aria-label', bell.title);
+    bell.dataset.tip = title + (value ? t(' · 有未读消息', ' · Unread') : '');
+    bell.setAttribute('aria-label', bell.dataset.tip);
   }
   const notices = (op, data = {}) => api['project-notices']({ op, ...data });
   unread(false);
@@ -53,6 +53,7 @@
     };
     host.append(' ', link);
   }
+  bell.setAttribute('aria-expanded', 'false');
   bell.onclick = async () => {
     const box = el('dialog', '', 'app-question import-report notice-center');
     const header = el('div', '', 'report-head'),
@@ -60,13 +61,18 @@
       close = el('button', '×');
     close.setAttribute('aria-label', t('关闭', 'Close'));
     const list = el('div', '', 'notice-history');
-    header.append(el('strong', title), clear, close);
+    const count = el('span', '', 'notice-count');
+    count.hidden = true;
+    header.append(el('strong', title), count, clear, close);
+    box.setAttribute('aria-label', title);
+    close.autofocus = true;
     box.append(
       header,
       el('small', t('仅保留当前项目最近 80 条通知', 'Last 80 notifications for this project')),
       list,
     );
     box.onclose = () => {
+      bell.setAttribute('aria-expanded', 'false');
       box.remove();
       if (queuedTip) {
         const message = queuedTip;
@@ -78,6 +84,7 @@
     close.onclick = () => box.close();
     document.body.append(box);
     box.showModal();
+    bell.setAttribute('aria-expanded', 'true');
     ux.play(
       box,
       [
@@ -92,25 +99,47 @@
         const { rows } = await notices(op);
         unread(false);
         list.replaceChildren();
-        if (!rows.length) list.append(el('p', t('本项目暂无通知', 'No notifications yet')));
-        const format = new Intl.DateTimeFormat(en ? 'en' : 'zh-CN', {
+        count.textContent = String(rows.length);
+        count.hidden = !rows.length;
+        if (!rows.length) {
+          const empty = el('p', t('本项目暂无通知', 'No notifications yet'));
+          empty.prepend(bell.firstElementChild.cloneNode(true));
+          list.append(empty);
+        }
+        // 按本地日期归组，使用原始毫秒时间，不改变项目缓存或通知顺序。
+        const locale = en ? 'en' : 'zh-CN';
+        const date = new Intl.DateTimeFormat(locale, {
+          year: 'numeric',
           month: 'short',
           day: 'numeric',
+        });
+        const time = new Intl.DateTimeFormat(locale, {
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
-          hour12: false,
+          hourCycle: 'h23',
         });
+        const today = date.format(Date.now());
+        let lastDay;
+        const fragment = document.createDocumentFragment();
         for (const row of rows.reverse()) {
+          const day = date.format(row.time);
+          if (day !== lastDay) {
+            fragment.append(el('h3', day === today ? t('今天', 'Today') : day));
+            lastDay = day;
+          }
           const item = el('article');
           const content = el('div');
           messageContent(content, row.message, row.folder);
-          item.append(el('small', format.format(row.time)), content);
-          list.append(item);
+          item.append(el('time', time.format(row.time)), content);
+          fragment.append(item);
         }
+        list.append(fragment);
+        clear.classList.remove('confirm-clear');
         clear.disabled = !rows.length;
         clear.textContent = t('清空记录', 'Clear history');
         clear.onclick = () => {
+          clear.classList.add('confirm-clear');
           clear.textContent = t('确认清空', 'Confirm clear');
           clear.onclick = () => load('clear');
         };
@@ -154,6 +183,8 @@
     tip.style.pointerEvents = folder ? 'auto' : 'none';
     tip.hidden = false;
     tip.style.visibility = 'hidden';
+    // 在底部完整可见时，给状态栏和提示入场动画留出高度。
+    const footerTop = bell.closest('.statusbar').getBoundingClientRect().top;
     // 优先底部可容纳整条消息的区域，狭窄时允许折行。
     const visible = (areas || [])
       .map((r) => r.map((n) => n / scale))
@@ -163,8 +194,9 @@
       tip.style.maxWidth = Math.min(560, w - 16) + 'px';
       if (tip.offsetHeight + 8 > h) continue;
       tip.style.left = x + w / 2 + 'px';
-      tip.style.bottom =
-        Math.max(0, innerHeight - y - h) + Math.min(16, (h - tip.offsetHeight) / 2) + 'px';
+      const bottom = Math.max(0, innerHeight - y - h);
+      const inset = Math.max(12, innerHeight - footerTop - bottom + 10);
+      tip.style.bottom = bottom + Math.min(inset, (h - tip.offsetHeight) / 2) + 'px';
       tip.style.visibility = 'visible';
       break;
     }
@@ -271,7 +303,11 @@
       scope.append(new Option(t('文件名', 'Name')), new Option(t('完整路径', 'Path')));
       scope.onchange = render;
       search.placeholder = t('搜索文件', 'Search files');
-      bar.append(scope, search);
+      const field = el('div', '', 'file-search-field');
+      scope.setAttribute('aria-label', t('搜索范围', 'Search scope'));
+      search.setAttribute('aria-label', search.placeholder);
+      field.append(search);
+      bar.append(scope, field);
       const flags = ['Aa', '.*', 'W'].map((icon, i) => {
         const b = el('button', icon);
         const glyph = $('all-find-' + ['case', 'regex', 'word'][i])
@@ -288,7 +324,8 @@
           b.ariaPressed = String(b.ariaPressed !== 'true');
           render();
         };
-        bar.append(b);
+        b.setAttribute('aria-label', b.title);
+        field.append(b);
         return b;
       });
       const list = el('div', '', 'report-list');
@@ -836,8 +873,8 @@
       '#hit-panel .panel-head|#all-switch-view|.panels',
       '命中窗口 · 看结果',
       'Matches · Review results',
-      '这里只展示满足整组搜索条件的行。点击命中行号查看上下文。没有命中时，点击提示中的双箭头可切换窗口。',
-      'Only rows satisfying the full filter appear here. Click a line number for context. If there are no matches, click the double arrow in the message to switch views.',
+      '这里只显示满足整组条件的行。Alt + 单击命中行可展开前后各最多 1000 行原文。按 Esc 收起，点行号跳回全部日志。',
+      'Only rows matching the full filter appear here. Alt-click a match to preview up to 1,000 lines on either side. Esc closes the preview. Click a line number to open All logs.',
     ],
     [
       '#all-switch-view|#hit-switch-view|.header-reading',
@@ -871,8 +908,8 @@
       '.search-capsule|#keyword',
       '搜索与组合条件',
       'Build a filter',
-      '输入关键词后按 Enter。漏斗查看历史，彩虹按钮分配颜色。AND 要求同时满足，OR 匹配任一项。',
-      'Press Enter to search. The funnel shows history and the rainbow picks colors. AND requires both rules. OR matches either.',
+      '输入时会提示收藏和历史关键词。用 ↑ ↓ 选择，Enter 回填，再按 Enter 提交。输入框的 × 只清空草稿。用 OR 匹配任一项，用 AND 要求同时满足。',
+      'Use ↑ and ↓ to choose a favorite or recent term. Enter fills it in. Press Enter again to search. × clears only the draft. OR matches either rule and AND requires both.',
     ],
     [
       '#field-filter|#toolbar-more',
@@ -901,29 +938,43 @@
       '#all-find-toggle|#hit-find-toggle|.panels',
       '窗口内查找与定位',
       'Find and navigate',
-      'Ctrl+F 在当前窗口查找，Enter 前进，Shift+Enter 后退。历史定位可跳到原始行号，↑ / ↓ 跳转相邻命中。',
-      'Ctrl+F searches this view. Enter or Shift+Enter steps through results. History jumps to a line or the previous or next match.',
+      'Ctrl+F 只在当前窗口查找，Enter 向下，Shift+Enter 向上。用跳转到行按钮输入原始行号。命中数旁的时钟可回看最近的搜索结果。',
+      'Ctrl+F searches the current view. Enter moves forward and Shift+Enter moves back. Use Go to line for an original line number. The clock beside the match count opens result history.',
     ],
     [
       '#all-last|#hit-last|.panels',
       '跟随、标注与导出',
       'Follow, annotate and export',
-      '右键点击日志正文查看格式化 JSON。选中时间戳或字节数，右键换算并标注。跟随最新可自动回到底部。Ctrl+A 选择整个窗口，内容过大时可按时间段导出或拆分文件。',
-      'Right-click to format JSON. Select a timestamp or byte count and right-click to annotate the conversion. Follow latest tracks new lines. Ctrl+A selects the entire view. Export large selections by time or split into files.',
+      '快速上滑会暂停跟随，点 » 回到底部，长按可固定跟随。右键日志可查看 JSON 或添加标注，从右侧箭头展开标注列表。导出支持时间范围和分卷。',
+      'Scroll up quickly to pause following. Click » to resume or hold to pin. Right-click for JSON or annotations. The right edge arrow opens your notes. Export by time range or split files.',
     ],
     [
       '#favorites-toggle|#toolbar-more',
       '保存常用条件',
       'Save favorites',
-      '直接使用会替换当前条件，追加会保留已有关键词。勾选带描述的收藏，点「一键标注」可给全部日志中的匹配行添加描述，已有标注会保留。',
-      'Use now replaces your filters. Append keeps existing keywords. Select favorites with descriptions to annotate matching lines across all logs without overwriting existing notes.',
+      '「新增」从空白开始，「收藏当前」带入当前条件。用「新建分组」分类。直接使用会替换条件，追加会保留原条件。勾选带描述的收藏可一键标注。',
+      'Add starts with an empty form. Save current copies your rules. Use New group to organize them. Use now replaces filters and Append keeps them. Select favorites with notes to annotate matches.',
     ],
     [
       '#toolbar-more',
       '项目与偏好设置',
       'Projects and preferences',
-      '点击项目名称右侧的铅笔可改名。在更多菜单新建或管理项目、切换主题、修改快捷键或检查更新。可在这里重新查看使用引导。垃圾桶清理当前项目，请先导出重要日志。',
-      'Click the pencil after the project name to rename it. Use More to manage projects, themes, shortcuts and updates, or replay this tour. Export important logs before clearing a project.',
+      '在更多菜单管理项目或重看引导。打开「语言和偏好设置」，在常规调整搜索方式，在实时采集设置容量，在文件与存储修改路径，在设备工具配置 ADB 和 HDC。',
+      'Use More to manage projects or replay this tour. Under Language and preferences, choose General for search, Live capture for limits, Files and storage for paths, or Device tools for ADB and HDC.',
+    ],
+    [
+      '#keyword-counts|#toolbar-more',
+      '看懂每个关键词的计数',
+      'Count matches per keyword',
+      '开启柱状图后，每个数字表示这条关键词独立匹配的行数。多个关键词可能命中同一行。Alt + 单击条件可临时独看，再次操作恢复组合。',
+      'Enable the bar chart to count lines for each keyword independently. One line can match multiple keywords. Alt-click a rule to isolate it and repeat to restore the combination.',
+    ],
+    [
+      '#project-notices',
+      '项目通知',
+      'Project notifications',
+      '红点表示有未读消息。点击铃铛可按日期查看当前项目最近 80 条通知。错过导出提示时，可从对应记录打开目录。',
+      'A red dot means unread activity. The bell shows the last 80 notifications for this project by date. Open an export folder here after the toast disappears.',
     ],
     [
       '#reading-focus',
@@ -939,7 +990,9 @@
       step[0]
         .split('|')
         .map((selector) => document.querySelector(selector))
-        .find((node) => node?.getClientRects().length && node.offsetWidth) || $('reading-focus')
+        .find(
+          (node) => node?.getClientRects().length && node.offsetWidth && !node.closest('[inert]'),
+        ) || $('reading-focus')
     );
   }
   function orderedSteps() {

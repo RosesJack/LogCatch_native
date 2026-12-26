@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.27-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.28-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -94,7 +94,14 @@ async function open(args) {
       if (item.kind) seen.add(item.kind);
       if (i + 1 < count) await p.keyboard.press('ArrowRight');
     }
-    for (const key of ['rule', 'log', '时钟 · 按时间筛选', '收起或展开工具栏'])
+    for (const key of [
+      'rule',
+      'log',
+      '时钟 · 按时间筛选',
+      '看懂每个关键词的计数',
+      '项目通知',
+      '收起或展开工具栏',
+    ])
       assert.ok(seen.has(key), key);
     await p.keyboard.press('Escape');
   }
@@ -1095,7 +1102,10 @@ async function run() {
     p.setDefaultTimeout(5000);
     await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
     await p.evaluate(() => $('preferences-open').click());
+    await p.waitForSelector('#pref-tab-general[aria-selected=true]');
+    await p.press('#pref-tab-general', 'ArrowDown');
     await p.waitForSelector('#rolling');
+    await p.click('#pref-tab-files');
     // 验证路径与普通控件的选择行为。
     await p.evaluate(() => {
       for (const node of document.querySelectorAll(
@@ -1115,8 +1125,16 @@ async function run() {
     await p.evaluate(() => {
       $('cache-location').value = $('cache-location').defaultValue;
     });
+    await p.click('#pref-tab-capture');
     assert.equal(await p.inputValue('#capture-keep'), '3');
     assert.equal(await p.inputValue('#ask-capture'), 'ask');
+    // 在其他分区保存时，无效的采集参数应自动返回并定位到出错项。
+    await p.fill('#capture-hours', '0');
+    await p.click('#pref-tab-general');
+    await p.click('#preferences-save');
+    await p.waitForSelector('#pref-tab-capture[aria-selected=true]');
+    assert.ok(await p.isVisible('#capture-hours'));
+    await p.fill('#capture-hours', '2');
     await p.selectOption('#ask-capture', 'start');
     await p.selectOption('#rolling', 'rolling');
     assert.ok(await p.isVisible('#capture-keep'));
@@ -1126,6 +1144,14 @@ async function run() {
     assert.ok(await p.evaluate(async () => (await api['capture-limits']()).rolling));
     await p.click('#import-summary');
     await p.fill('.file-filter input', '^1');
+    assert.ok(
+      await p.evaluate(() => {
+        const field = document.querySelector('.file-search-field');
+        return (
+          field.contains(document.activeElement) && field.querySelectorAll('button').length === 3
+        );
+      }),
+    );
     await p.click('.file-filter button:nth-of-type(2)');
     assert.equal(await p.locator('.report-row[data-index]').count(), 1);
     await p.selectOption('.file-filter select', { index: 1 });
@@ -1172,6 +1198,49 @@ async function run() {
     }, root);
     await p.waitForSelector('.notice-history article .export-link');
     assert.equal(await p.evaluate(() => getComputedStyle($('project-notices')).userSelect), 'none');
+    await p.evaluate(() => document.querySelector('.notice-center').close());
+    await p.evaluate(() => $('favorites-toggle').click());
+    await p.click('#favorite-create-group');
+    await p.fill('#favorite-group-dialog input', 'Other');
+    await p.click('#favorite-group-dialog .primary');
+    await p.waitForFunction(() => $('favorite-group').value === '+Other');
+    await p.selectOption('#favorite-group', '+HTTP');
+    await p.selectOption('.favorite-move', '+Other');
+    await p.waitForFunction(() => !document.querySelector('.favorite-card'));
+    await p.selectOption('#favorite-group', '+Other');
+    await p.waitForSelector('.favorite-card');
+    assert.equal(await p.inputValue('.favorite-move'), '+Other');
+    for (const theme of ['midnight', 'dark']) {
+      await p.selectOption('#theme-preset', theme, { force: true });
+      await p.waitForFunction((t) => document.body.dataset.theme === t, theme);
+      await p.waitForSelector('#favorite-group');
+      await p.evaluate(() => {
+        const c = getComputedStyle($('favorite-group'));
+        if (c.color === c.backgroundColor || c.backgroundColor === 'rgb(255, 255, 255)')
+          throw Error('Unreadable group');
+      });
+    }
+    await p.click('#favorites-close');
+    await p.waitForSelector('#favorites-panel', { state: 'hidden' });
+    await p.evaluate(() => $('favorites-toggle').click());
+    await p.waitForFunction(() =>
+      Array.from($('favorite-group').options).some((o) => o.value === '+HTTP'),
+    );
+    await p.click('#favorite-group');
+    if (await p.isVisible('#select-popup')) {
+      await p.locator('#select-popup button').filter({ hasText: 'HTTP' }).click();
+    } else {
+      await p.keyboard.press('Home');
+      await p.keyboard.press('ArrowDown');
+      await p.keyboard.press('ArrowDown');
+      await p.keyboard.press('Enter');
+    }
+    await p.waitForFunction(
+      () =>
+        $('favorite-group').value === '+HTTP' &&
+        !$('favorites-panel').hidden &&
+        !$('favorites-panel').dataset.uxClosing,
+    );
     console.log('PASS library');
     return;
   }
@@ -1262,6 +1331,29 @@ async function run() {
       await p.waitForFunction((theme) => document.body.dataset.theme === theme, theme);
       await p.waitForTimeout(450);
       await p.screenshot({ path: 'build/lc-' + theme + '.png', scale: 'css' });
+      // 普通按钮的悬停背景不能盖住收藏主按钮的主题底色。
+      await p.click('#favorites-toggle');
+      const save = p.locator('#favorite-save');
+      const colors = () =>
+        save.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return [style.backgroundColor, style.color];
+        });
+      await p.waitForSelector('#favorite-search:focus');
+      const normal = await colors();
+      assert.notEqual(normal[0], normal[1]);
+      await p.focus('#favorite-new');
+      await p.keyboard.press('Tab');
+      assert.ok(await save.evaluate((node) => node === document.activeElement));
+      assert.deepEqual(await colors(), normal);
+      await save.hover();
+      await p.waitForTimeout(200);
+      assert.deepEqual(await colors(), normal);
+      await p.mouse.down();
+      assert.deepEqual(await colors(), normal);
+      await p.mouse.move(10, 200);
+      await p.mouse.up();
+      await p.click('#favorites-close');
       await p.click('#toolbar-more');
       await p.waitForTimeout(300);
       await p
@@ -1272,6 +1364,7 @@ async function run() {
       await dialog.waitFor();
       await p.waitForTimeout(200);
       await dialog.screenshot({ path: 'build/settings-' + theme + '.png', scale: 'css' });
+      await p.click('#pref-tab-tools');
       await p.locator('#discover-tools').scrollIntoViewIfNeeded();
       await p.locator('#preferences-save').click();
       await dialog.waitFor({ state: 'hidden' });
@@ -1302,7 +1395,12 @@ async function run() {
     await p.press('#keyword', 'ArrowDown');
     await p.press('#keyword', 'Enter');
     assert.equal(await p.inputValue('#keyword'), 'needle');
-    await p.fill('#keyword', '');
+    // 清除输入只取消未提交的草稿，不能清掉已生效的筛选条件。
+    await p.click('.keyword-clear');
+    assert.equal(await p.inputValue('#keyword'), '');
+    assert.equal(await p.locator('#rules .rule-text').count(), 2);
+    assert.ok(await p.isHidden('.keyword-clear'));
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'keyword');
     const text = p.locator('#hit-body .log-text').first();
     const pos = await text.evaluate((el) => {
       const node = el.querySelector('.file-source').nextSibling;
@@ -1435,6 +1533,33 @@ async function run() {
     await p.click('#all-switch-view');
     await p.waitForSelector('#hit-body .gap-toggle');
     if (await p.locator('.around').count()) throw Error('Preview reopened after switch');
+    await p.waitForFunction(() => !document.querySelector('.panel-swap-running'));
+    await p.locator('#hit-body .log-row[data-id="' + id + '"] .gap-toggle').click();
+    await p.waitForSelector('.around-target');
+    await p.waitForTimeout(300);
+    // 在非命中原文上右键，确认标注与菜单目标没有落到外层命中行。
+    const near = p.locator('.around-line[data-id="' + (Number(id) + 1) + '"] .around-text');
+    await near.click({ button: 'right' });
+    await p.waitForSelector('.copy-menu #view-json');
+    await p.evaluate(() =>
+      [...document.querySelectorAll('.copy-menu button')]
+        .find((b) => b.textContent === L('text0277'))
+        .click(),
+    );
+    await p.fill('#annotation-text', 'preview-note');
+    await p.click('#annotation-save');
+    await p.evaluate(() => apply(true));
+    await p.waitForSelector('.around', { state: 'detached' });
+    await p.evaluate(() => $('note-sidebar-toggle').click());
+    await p.click('.note-card-text');
+    await p.waitForSelector('#all-body .located-row[data-id="' + (Number(id) + 1) + '"]');
+    await p.waitForSelector('.annotation-floats[data-panel="all"] .annotation-float');
+    await p.click('#all-switch-view');
+    await p.waitForFunction(() => !document.querySelector('.panel-swap-running'));
+    assert.equal(
+      await p.locator('.annotation-floats[data-panel="all"] .annotation-float:visible').count(),
+      0,
+    );
     console.log('inline OK');
     return;
   }
@@ -1529,6 +1654,7 @@ async function run() {
     await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
     await p.click('#toolbar-more');
     await p.click('#preferences-open');
+    await p.click('#pref-tab-tools');
     for (const id of ['adb', 'hdc', 'discover-tools'])
       await p.waitForSelector('#preferences-dialog #' + id);
     await p.locator('#preferences-dialog').screenshot({ path: 'build/tools-counts.png' });
@@ -1780,7 +1906,10 @@ async function run() {
     await p.keyboard.press('Escape');
     await p.click('#favorites-toggle');
     await verify('#favorite-search');
-    await verify('#favorite-name');
+    // 新增收藏改用弹框，在实际编辑区验证输入焦点和底层搜索框失焦。
+    await p.click('#favorite-new');
+    await verify('#favorite-editor .draft-list input[type=text]');
+    await verify('#favorite-editor textarea');
     assert.equal(
       await p.locator('#favorite-search').evaluate((e) => getComputedStyle(e).outlineStyle),
       'none',
@@ -1851,8 +1980,31 @@ async function run() {
     await p.waitForSelector('#project-notices.unread');
     await close();
     await open([]);
+    // 工作区变窄或状态信息很长时，图标不能折到状态栏下方。
+    for (const width of [1440, 1050, 720, 510]) {
+      await p.setViewportSize({ width, height: 720 });
+      const fits = await p.evaluate(() => {
+        const bar = document.querySelector('.statusbar').getBoundingClientRect();
+        return ['reading-focus', 'project-notices'].every((id) => {
+          const r = $(id).getBoundingClientRect();
+          return (
+            r.width >= 24 &&
+            r.left >= 0 &&
+            r.right <= innerWidth &&
+            r.top >= bar.top &&
+            r.bottom <= bar.bottom
+          );
+        });
+      });
+      assert.ok(fits, 'Status bar overflow at ' + width);
+    }
     await p.click('#project-notices.unread');
     await p.waitForSelector('.notice-history article');
+    assert.ok(await p.isVisible('.notice-history h3'));
+    assert.equal(
+      await p.innerText('.notice-count'),
+      String(await p.locator('.notice-history article').count()),
+    );
     assert.match(await p.innerText('.notice-history'), /test-notification/);
     assert.equal(await p.locator('#project-notices.unread').count(), 0);
     const clear = p.locator('.notice-center button').first();

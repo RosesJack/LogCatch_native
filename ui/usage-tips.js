@@ -3,6 +3,8 @@
 (() => {
   const tips = [
     L('tipEmptyStart'),
+    L('tipSuggest'),
+    L('tipNotifications'),
     L('tipRolling'),
     L('tipSearchStart'),
     L('tipReportSearch'),
@@ -11,7 +13,7 @@
     L('tipEmptySwitch'),
     L('tipSolo'),
     L('tipTotals'),
-    L('tipSuggest'),
+    L('tipFoldRules'),
     L('tipTokens'),
     L('tipUnread'),
     L('tipMotion'),
@@ -71,10 +73,6 @@
       [
         '默认一并加载非日志文件。偏好设置中可改为每次询问或自动跳过，跳过时会提示数量。',
         'Non-log files are included by default. Choose Ask or Skip in Preferences. A toast reports skipped files.',
-      ],
-      [
-        '点击底部铃铛查看当前项目最近 80 条通知。',
-        'Click the bell below to view the last 80 notifications for this project.',
       ],
       [
         '打开菜单中的“打开最近项目”可直接进入项目管理。',

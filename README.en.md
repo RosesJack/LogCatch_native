@@ -36,13 +36,13 @@ Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other
 
 - **Try the demo.** Open the **More** menu and start the demo to practice filtering and navigating logs without a device.
 - **Local files.** Select files, scan a folder recursively or drop files into the window. Non-log files are included by default. Choose Ask or Skip in Preferences. Start a new project, append in timestamp order or replace the entire list, including unchecked files. Right-click to change file name display.
-- **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable in **More**. Pausing the display keeps capture and its timer running.
-- **Follow latest.** Scroll up quickly to stop following. Click **»** to resume. Hold **»** or **Follow latest** to pin following. Click the pin to release it.
+- **Capture from a device.** Open the device toolbar, select a connected Android or HarmonyOS NEXT device and start capture. LogCatch looks for `adb.exe` and `hdc.exe` automatically. You can also select the executable under **More → Language and preferences → Device tools**. Pausing the display keeps capture and its timer running.
+- **Follow latest.** Scroll up quickly to stop following. Click **»** or the new lines indicator to resume. Hold **»** or **Follow latest** to pin following. Click the pin to release it.
 
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.27-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.28-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 > **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and clears logs, the file list, annotations and filters before importing. This cannot be undone even if the import fails. Source files stay on disk. When logs are present, you are prompted each time you open files.
@@ -70,11 +70,25 @@ Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color
 - **Combine conditions.** AND and OR evaluate from left to right. For example, `timeout OR retry AND Network` means `(timeout OR retry) AND Network`. With regex enabled, try `timeout|retry|HTTP 5[0-9]{2}` to catch several failure patterns.
 - **Tune each rule.** Rules keep their own color, case sensitivity, regex and whole-word settings. Right-click a rule to change several options together, exclude it or temporarily disable it.
 - **Narrow results by process and severity.** Check up to 10 processes. Close the list to apply the selection or press **Esc** to discard changes. Selected processes appear first when you reopen the list. During capture, LogCatch periodically looks up selected names to follow restarted processes. Process and severity filters affect **Matches** only.
-- **Choose when to search.** In Preferences, automatic mode runs a search when you add or change filters. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search. Save frequently used combinations in Favorites, add descriptions and share them as JSON. Import defaults to appending unique keywords and keeping existing settings. Replace overwrites the collection. Favorites stays open after Use now or Append. Press **Esc** to close it.
+- **Choose when to search.** Under **Language and preferences → General**, automatic mode runs a search when filters change. Manual mode lets you edit several conditions before pressing **Enter** or clicking Search.
+
+#### Try a keyword without losing the current query
+
+Suggestions highlight the matching part of a favorite or recent term. Use **↑ / ↓** to select one. Press **Enter** to fill the field and **Enter** again to submit. The **×** inside the field clears only the draft. The **×** on a filter removes that rule.
+
+![Suggestions for ne with bookmarks for favorites and clocks for history](docs/media/en-search-suggestions.png)
+
+Click the bar chart beside the time filter to **count matching lines for each keyword independently**. Suppose 30 lines contain `timeout`, 70 contain `retry` and 10 contain both. With no other filters, OR returns 90 lines and AND returns 10. The two keyword counts stay at 30 and 70. **Alt-click** a keyword to inspect its matches alone. Repeat to restore the combination.
+
+#### Save a reusable investigation
+
+- Open the star menu. **Save current** starts with your active rules and **Add** starts with a blank form. Create a group separately or move a favorite using the picker at the bottom right of its card.
+- **Use now** replaces the current filters. **Append** keeps existing keywords. Favorites stays open for both actions. Press **Esc** to close it.
+- Select favorites with descriptions to annotate matching lines in bulk. Entries without descriptions are skipped. Share filters as JSON. Import appends unique keywords by default and keeps existing settings. Replace overwrites the entire collection.
 
 ### 2. Find a line and inspect its context
 
-**Read surrounding events.** Hover over a match and click the arrow on its left, or **Alt-click** the row. Scroll independently through up to 1,000 lines on either side. Press **Esc** to collapse the preview or click a line number to jump to All logs.
+**Read surrounding events.** Hover over a match and click the arrow on its left, or **Alt-click** the row. Scroll independently through up to 1,000 lines on either side. Right-click inside the preview to add filters or annotations. Press **Esc** to collapse it or click a line number to jump to All logs. A new query or reload closes the preview.
 
 **Revisit results.** Click the clock beside the match count to search by name or filter. The window keeps up to 20 results. Large indexes can evict older results sooner. Reloading files, switching sources or closing the window clears this history.
 
@@ -113,7 +127,22 @@ Export from **All logs** for full context or from **Matches** for filtered recor
 
 ## Projects, storage and updates
 
-- Choose **Open recent projects** from Open to manage projects. The bell in the status bar keeps the last 80 notifications per project. Clearing the project removes them.
+### Where to find settings
+
+Open **More → Language and preferences**. To revisit the workspace controls, replay the tour from **More**.
+
+| Section | Settings |
+| --- | --- |
+| General | Language, animations and automatic or manual search |
+| Live capture | Stop at a limit or roll over, retention size and capture on search |
+| Files and storage | Non-log files, project cache location and export folder |
+| Device tools | Locate ADB and HDC automatically or set their paths, and configure `hilogtool.exe` |
+
+![Live capture settings with stop limits and the capture on search prompt](docs/media/en-capture-settings.png)
+
+### Find a project or an export
+
+- Choose **Open recent projects** from Open to manage projects. A red dot on the bell indicates unread activity. The bell opens the last 80 notifications for this project, grouped by date. Use **Open folder** on an export notification after the toast disappears. Clearing the project removes its notifications.
 - Each window owns one project. Start a new project to keep the current one for later. Search by project, file or device, rename a project, or open and clear projects in batches. Replay the 13-step guide, including context menus, under **More → Product tour**. **Keep the original local files** because their indexes refer to those files.
 - Capture stops after two cumulative hours per cycle or at 10 GiB per project by default, whichever comes first. Starting another cycle after the time limit keeps earlier logs. At the storage limit, start a new project or adjust the limit in Preferences.
 - Enable rolling capture in Preferences to keep the latest 3 GiB by default without a time limit. The cache volume must support sparse files (NTFS recommended). Eviction clears result history. Older versions cannot read the cache after eviction. Export important logs first.

@@ -371,6 +371,8 @@
     api
       .page({ page: target, filtered: name === 'hit', limit: paused ? data.count : undefined })
       .then((next) => {
+        // 定位已接管视口，丢弃定位前的滚动请求，包括它的旧页码。
+        if (locationToReveal || view.data !== data) return;
         if (
           // 拖动未停时丢弃过期位置，下一帧直接请求最新位置。
           (!selecting && Math.abs(body.scrollTop - top) > 2) ||

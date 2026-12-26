@@ -39,6 +39,7 @@
     const host = select.closest('dialog') || document.body;
     if (menu.parentNode !== host) host.append(menu);
     const bounds = select.getBoundingClientRect();
+    menu.classList.toggle('group-picker', !!select.closest('#favorites-panel,#favorite-editor'));
     menu.style.minWidth = Math.max(112, Math.min(innerWidth - 16, bounds.width)) + 'px';
     menu.style.maxHeight = '300px';
     menu.replaceChildren();

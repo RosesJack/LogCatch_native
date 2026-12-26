@@ -1,6 +1,7 @@
 // 校验搜索条件和采集限制，合并多窗口设置，并处理收藏与主题的导入导出。
 #include "settings.h"
 #include "query.h"
+#include <algorithm>
 #include <set>
 
 namespace {
@@ -131,7 +132,32 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
     auto path = root / "favorites.json";
     auto type = str(input, "type");
     SettingsLock lock;
+    // 单独创建的空分组独立保存，不改变收藏导入导出格式。
+    const auto groupsPath = root / "favorite-groups.json";
     auto items = readJson(path, array);
+    auto rememberGroups = [&](const string& extra) {
+        auto groups = readJson(groupsPath, array);
+        const auto before = groups.size();
+        auto remember = [&](const string& group) {
+            if (!group.empty() && std::find(groups.begin(), groups.end(), group) == groups.end())
+                groups.push_back(group);
+        };
+        for (const auto& item : items)
+            remember(str(item, "group"));
+        remember(extra);
+        if (groups.size() != before)
+            writeJson(groupsPath, groups);
+        return groups;
+    };
+    if (type == "groups" || type == "add-group") {
+        const auto group = cut(str(input, "group"), 48);
+        if (type == "add-group")
+            require(!group.empty(), "text0133");
+        return rememberGroups(group);
+    }
+    // 保存旧分组，最后一条收藏移走或删除后仍可再次使用。
+    if (type == "move-group" || type == "edit" || type == "delete")
+        rememberGroups("");
     if (type == "list")
         return items;
     if (type == "export") {
@@ -241,6 +267,8 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
         require(it != items.end(), "text0141");
         if (type == "rename")
             (*it)["name"] = name;
+        else if (type == "move-group")
+            (*it)["group"] = cut(str(input, "group"), 48);
         else if (type == "edit") {
             auto updated = make(input, str(*it, "name"));
             updated["id"] = id;

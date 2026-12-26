@@ -5,6 +5,7 @@
     wasRunning = false,
     wasScanning = false;
   const timing = document.createElement('span');
+  timing.id = 'search-elapsed';
   document.querySelector('.statusbar').append(timing);
   const task = document.createElement('div');
   task.id = 'search-task';

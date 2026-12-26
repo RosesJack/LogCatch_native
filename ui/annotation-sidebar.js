@@ -35,7 +35,16 @@
   labelAll.append(all, en ? 'Select all' : '全选');
   removeSelected.id = 'note-delete-selected';
   bar.append(labelAll, removeSelected);
-  list.before(bar);
+  // 空状态不插入虚拟列表，避免干扰卡片定位及滚动高度计算。
+  const empty = document.createElement('div');
+  empty.className = 'note-empty';
+  empty.hidden = true;
+  empty.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v10l-6 6H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 21v-6h6M8 8h8M8 12h4"/></svg>';
+  const emptyTitle = document.createElement('strong'),
+    emptyHint = document.createElement('span');
+  empty.append(emptyTitle, emptyHint);
+  list.before(bar, empty);
   function syncSelection() {
     all.disabled = !shown.length;
     all.checked = !!shown.length && selected.size === shown.length;
@@ -302,7 +311,25 @@
       for (const key of selected) if (!visible.has(key)) selected.delete(key);
     }
     syncSelection();
-    $('note-total').textContent = Object.keys(notes).length;
+    const total = Object.keys(notes).length;
+    $('note-total').textContent = query ? shown.length + ' / ' + total : total;
+    empty.hidden = !!shown.length;
+    if (!shown.length) {
+      emptyTitle.textContent = query
+        ? en
+          ? 'No matching annotations'
+          : '没有匹配的标注'
+        : en
+          ? 'No annotations yet'
+          : '暂无标注';
+      emptyHint.textContent = query
+        ? en
+          ? 'Try another keyword or file name.'
+          : '试试其他关键词或文件名。'
+        : en
+          ? 'Right-click a log line to add an annotation.'
+          : '右键点击日志行即可添加标注。';
+    }
     if (reset) list.scrollTop = 0;
     render();
   }

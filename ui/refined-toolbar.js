@@ -339,7 +339,8 @@
   }
   document.querySelector('.top-controls').after($('rules'));
   $('rules').classList.add('rule-strip');
-  $('page-size-status').after($('reading-focus'));
+  // 将收起按钮与编码信息分开，窄窗口隐藏次要文字时仍能展开工具栏。
+  document.querySelector('.status-format').after($('reading-focus'));
   $('reading-focus').classList.add('status-focus');
   const overflow = menus.find((m) => m.button === more),
     extra = overflow.items;

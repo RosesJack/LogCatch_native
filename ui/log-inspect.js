@@ -88,7 +88,7 @@
       for (const name of Object.keys(groups)) CSS.highlights.delete('json-' + name);
     };
   }
-  async function inspect(name, row, selected = '', quiet = false) {
+  async function inspect(name, row, selected = '', quiet = false, sourceRank) {
     const data = views[name].data;
     if (!row || !data) return;
     let text = row.text;
@@ -96,10 +96,10 @@
     if (/\s…\[(?:单行已截断|line truncated)\]$/.test(text) && !values.length) {
       // 菜单打开期间后台轮询可能替换 JS 行对象，用持久行键重新定位。
       const index = data.rows.findIndex((item) => item.noteKey === row.noteKey);
-      if (index < 0) throw Error(L('text0246'));
-      const start = data.start + index;
+      if (sourceRank == null && index < 0) throw Error(L('text0246'));
+      const start = sourceRank ?? data.start + index;
       text = await api['inspect-line']({
-        filtered: name === 'hit',
+        filtered: sourceRank == null && name === 'hit',
         revision: data.revision,
         start,
         end: start + 1,
@@ -200,7 +200,7 @@
     const show = (x) => Number(x.toPrecision(10));
     return show(bytes / 1024 ** 2) + ' MB · ' + show(bytes / 1024 ** 3) + ' GB';
   }
-  window.appendInspectActions = (menu, name, row, text) => {
+  window.appendInspectActions = (menu, name, row, text, sourceRank) => {
     if (!row) return;
     const rev = views[name].data.revision;
     function add(id, label, handler) {
@@ -216,7 +216,7 @@
       return b;
     }
     add('view-json', t('格式化查看 JSON…', 'View formatted JSON…'), () =>
-      viewJson(name, row, text),
+      viewJson(name, row, text, false, sourceRank),
     );
     const selection = text.trim();
     if (!selection || selection.length > 48 || /[\r\n]/.test(selection)) return;

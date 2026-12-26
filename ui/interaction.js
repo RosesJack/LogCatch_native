@@ -93,17 +93,17 @@
     'open-directory': 'M3 5h7l2 2h9v12H3zM3 10h18',
     'recent-projects': 'M3 4v5h5M3 9a9 9 0 1 1 2 9M12 7v5l3 2',
   };
+  // 搜索建议和菜单共用线性图标。静态路径与用户输入分开构造。
+  const glyph = (path) =>
+    '<svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+    path +
+    '"/></svg>';
   for (const item of document.querySelectorAll('.compact-menu > button')) {
     const key = item.dataset.target || item.id;
     if (!Object.hasOwn(symbols, key)) continue;
     item.parentElement.classList.add('command-menu');
     item.classList.add('command-row');
-    item.insertAdjacentHTML(
-      'afterbegin',
-      '<svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
-        symbols[key] +
-        '"/></svg>',
-    );
+    item.insertAdjacentHTML('afterbegin', glyph(symbols[key]));
   }
   // 两行内为折叠按钮留位。只在宽度或条件改变时测量。
   const fold = make('button', 'rule-fold');
@@ -178,6 +178,11 @@
     }
   }).observe(strip);
   // 每次聚焦按需获取一次收藏，输入过程中只检索本地字符串。
+  // 输入时只克隆两个静态图标，无需反复解析 SVG。
+  const icons = document.createElement('template');
+  icons.innerHTML =
+    glyph(symbols['recent-projects']) + glyph('M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z');
+  const [recentGlyph, savedGlyph] = icons.content.children;
   const suggestions = make('div', 'keyword-suggestions');
   suggestions.id = 'keyword-suggestions';
   suggestions.hidden = true;
@@ -186,6 +191,21 @@
   input.setAttribute('aria-controls', suggestions.id);
   input.setAttribute('aria-autocomplete', 'list');
   input.autocomplete = 'off';
+  // 清除草稿不更动已提交的筛选条件，也不触发一次查询。
+  const capsule = input.closest('.search-capsule');
+  const clearDraft = make('button', 'keyword-clear');
+  clearDraft.type = 'button';
+  clearDraft.dataset.tip = tr('清空输入', 'Clear input');
+  clearDraft.setAttribute('aria-label', clearDraft.dataset.tip);
+  clearDraft.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>';
+  clearDraft.onmousedown = (e) => e.preventDefault();
+  clearDraft.onclick = () => {
+    input.value = '';
+    input.focus();
+    dismiss();
+  };
+  input.after(clearDraft);
   let favorites = [],
     cursor = -1,
     composing = false;
@@ -211,26 +231,37 @@
       [window.recentTerms || [], tr('历史', 'History')],
     ]) {
       for (const text of list) {
-        if (text.toLowerCase().includes(q) && text !== input.value && !terms.has(text))
-          terms.set(text, source);
+        const start = text.toLowerCase().indexOf(q);
+        if (start >= 0 && text !== input.value && !terms.has(text))
+          terms.set(text, { source, start });
         if (terms.size >= 8) break;
       }
       if (terms.size >= 8) break;
     }
     if (!terms.size) return;
     suggestions.replaceChildren();
-    for (const [text, source] of terms) {
+    for (const [text, { source, start }] of terms) {
       const option = make('button', '');
       option.type = 'button';
       option.id = 'suggest-' + suggestions.childElementCount;
       option.setAttribute('role', 'option');
       option.tabIndex = -1;
-      option.append(make('span', '', text), make('small', '', source));
+      // 每次最多八项。只生成文本节点，关键词里的 HTML 或正则元字符按原文展示。
+      const label = make('span', '');
+      label.append(
+        text.slice(0, start),
+        make('mark', '', text.slice(start, start + q.length)),
+        text.slice(start + q.length),
+      );
+      const saved = source === tr('收藏', 'Favorite');
+      option.classList.toggle('from-favorites', saved);
+      option.append((saved ? savedGlyph : recentGlyph).cloneNode(true));
+      option.append(label, make('small', '', source));
       option.onmousedown = (e) => e.preventDefault();
       option.onclick = () => accept(text);
       suggestions.append(option);
     }
-    const rect = input.getBoundingClientRect();
+    const rect = capsule.getBoundingClientRect();
     Object.assign(suggestions.style, {
       left: rect.left + 'px',
       top: rect.bottom + 6 + 'px',
@@ -281,7 +312,7 @@
         input.setAttribute('aria-activedescendant', opts[cursor].id);
       } else if (e.key === 'Escape') dismiss();
       else if ((e.key === 'Enter' || e.key === 'Tab') && cursor >= 0)
-        accept(opts[cursor].firstChild.textContent);
+        accept(opts[cursor].querySelector('span').textContent);
       else {
         if (e.key === 'Enter' || e.key === 'Tab') dismiss();
         return;
@@ -395,6 +426,7 @@
     'toolbar-open': ['选择文件、文件夹或最近项目', 'Choose files, folders or recent projects'],
     'favorites-toggle': ['使用、追加或管理收藏条件', 'Apply, append or organize saved filters'],
     'toolbar-more': ['偏好设置、主题和项目管理', 'Preferences, themes and projects'],
+    'project-notices': ['查看当前项目最近的操作记录', 'Review recent activity in this project'],
     'search-history': ['回填最近使用的关键词', 'Reuse recent keywords'],
     'result-history': ['回看当前窗口的搜索结果', 'Revisit results in this window'],
     start: ['控制设备实时日志采集', 'Control live device capture'],

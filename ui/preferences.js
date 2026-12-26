@@ -41,7 +41,7 @@
       </label>
       <small>${L('preferences6')}</small>
       <div>
-        <button value="cancel">${L('preferences7')}</button>
+        <button value="cancel" formnovalidate>${L('preferences7')}</button>
         <button type="button" id="preferences-save">${L('preferences8')}</button>
       </div>
       <p id="preferences-status" role="status"></p>
@@ -173,20 +173,82 @@
   content.className = 'preference-sections';
   const getRow = (id) => form.querySelector('#' + id).closest('label');
   const limitsHint = form.querySelector('small');
-  function group(title, ...rows) {
+  // 各页保留原表单控件，切换页签不会清空尚未保存的路径或数值。
+  const nav = document.createElement('nav');
+  nav.setAttribute('role', 'tablist');
+  nav.setAttribute('aria-labelledby', 'preferences-title');
+  const compact = matchMedia('(max-width: 700px)');
+  const syncDirection = () =>
+    nav.setAttribute('aria-orientation', compact.matches ? 'horizontal' : 'vertical');
+  compact.addEventListener('change', syncDirection);
+  syncDirection();
+  function activate(index) {
+    const changed = content.children[index].hidden;
+    for (const [i, tab] of Array.from(nav.children).entries()) {
+      tab.tabIndex = i === index ? 0 : -1;
+      tab.setAttribute('aria-selected', String(i === index));
+      content.children[i].hidden = i !== index;
+    }
+    content.scrollTop = 0;
+    // 快速连续切换只保留最后一次淡入，沿用全局动画偏好。
+    if (changed && panel.open)
+      ux.play(content, [{ opacity: 0.76 }, { opacity: 1 }], { duration: 120 });
+  }
+  nav.onkeydown = (e) => {
+    const count = nav.children.length;
+    const index = Array.from(nav.children).indexOf(e.target);
+    const next = {
+      Home: 0,
+      End: count - 1,
+      ArrowUp: index - 1,
+      ArrowLeft: index - 1,
+      ArrowRight: index + 1,
+      ArrowDown: index + 1,
+    }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = (next + count) % count;
+    activate(target);
+    nav.children[target].focus();
+  };
+  // 隐藏页也需要校验。让浏览器能在出错字段上显示原生校验提示。
+  form.addEventListener(
+    'invalid',
+    (event) => {
+      const section = event.target.closest('[role="tabpanel"]');
+      if (section?.hidden) activate(Array.from(content.children).indexOf(section));
+    },
+    true,
+  );
+  function group(key, title, icon, ...rows) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.id = 'pref-tab-' + key;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', 'pref-page-' + key);
+    tab.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icon}"/></svg>`;
+    tab.append(title);
+    const index = nav.children.length;
+    tab.onclick = () => activate(index);
+    nav.append(tab);
     const box = document.createElement('section');
+    box.id = 'pref-page-' + key;
+    box.setAttribute('role', 'tabpanel');
+    box.setAttribute('aria-labelledby', tab.id);
     const caption = document.createElement('h3');
     caption.textContent = title;
     box.append(caption, ...rows);
     content.append(box);
   }
   group(
+    'general',
     en ? 'General' : '常规',
+    'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
     getRow('preferences-language'),
     getRow('motion-mode'),
     manual,
     searchHint,
-    nonLog.closest('label'),
   );
   // 滚动保留和普通采集各自保留容量设置。
   const mode = policy('rolling', en ? 'Capture mode' : '采集模式', [
@@ -220,7 +282,9 @@
   };
   toggle.onchange = syncMode;
   group(
+    'capture',
     en ? 'Live capture' : '实时采集',
+    'M2 12h5l3-8 4 16 3-8h5',
     toggle,
     keep,
     warning,
@@ -229,16 +293,31 @@
     limitsHint,
     prompt,
   );
-  group(en ? 'Files and storage' : '文件与存储', cache, hint, getRow('pref-exportDir'));
+  group(
+    'files',
+    en ? 'Files and storage' : '文件与存储',
+    'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18',
+    nonLog.closest('label'),
+    cache,
+    hint,
+    getRow('pref-exportDir'),
+  );
   const sdk = getRow('pref-hilogTool');
-  group(en ? 'Device tools' : '设备工具', tools, sdk, pathHint);
+  group(
+    'tools',
+    en ? 'Device tools' : '设备工具',
+    'M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM10 17h4',
+    tools,
+    sdk,
+    pathHint,
+  );
   tools.querySelector('legend').textContent = en
     ? 'ADB and HDC paths are saved immediately'
     : 'ADB 和 HDC 路径修改后立即保存';
-  form.querySelector('strong').after(content);
+  form.querySelector('strong').after(nav, content);
   form.querySelector('strong').id = 'preferences-title';
   panel.setAttribute('aria-labelledby', 'preferences-title');
-  form.querySelector('div').prepend(form.querySelector('#preferences-status'));
+  form.querySelector(':scope > div').prepend(form.querySelector('#preferences-status'));
   document.body.append(panel);
   button.onclick = async () => {
     $('toolbar-more').click();
@@ -259,8 +338,8 @@
     $('preferences-language').value = en ? 'en' : 'zh-CN';
     $('cache-location').defaultValue = $('cache-location').value = await api['cache-location']();
     $('preferences-status').textContent = '';
+    activate(0);
     panel.showModal();
-    content.scrollTop = 0;
   };
   $('preferences-save').onclick = async () => {
     if (!panel.querySelector('form').reportValidity()) return;

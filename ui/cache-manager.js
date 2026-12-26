@@ -80,6 +80,8 @@
   tools.innerHTML = `<label><input type="checkbox" id="project-select-all">${en ? 'Select all' : '全选'}</label>
     <input type="search" id="project-search" placeholder="${en ? 'Search project, file or device' : '搜索项目名称、文件或设备'}">
     <span id="project-selection"></span>`;
+  // 数量与缓存占用固定在标题旁，长列表滚动时仍可核对项目范围。
+  $('project-cache-title').after($('project-cache-total'));
   list.before(tools);
   const search = $('project-search'),
     all = $('project-select-all'),
