@@ -376,7 +376,11 @@ Json Settings::handle(const string& name, const Json& input, const fs::path& fil
         auto shared = readJson(root / "settings.json");
         auto history = shared.value("searchHistory", array);
         auto text = cut(str(input, "text"), 65536);
-        if (flag(input, "clear"))
+        // Delete by exact value under the settings lock, preserving other windows' additions.
+        const auto removeText = str(input, "remove");
+        if (!removeText.empty())
+            history.erase(std::remove(history.begin(), history.end(), removeText), history.end());
+        else if (flag(input, "clear"))
             history = array;
         else if (!text.empty()) {
             history.erase(std::remove(history.begin(), history.end(), text), history.end());

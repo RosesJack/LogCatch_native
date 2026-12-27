@@ -1,5 +1,6 @@
 // Windows 程序入口。创建 WebView2、提供内嵌资源，并在窗口线程收发页面消息。
 #include "app.h"
+#include "diagnostics.h"
 #include "runtime.h"
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -298,6 +299,7 @@ struct Window {
     }
 
     void fail(HRESULT hr) {
+        diagnostics::record(diagnostics::Event::Startup, DWORD(hr));
         wchar_t message[256];
         swprintf_s(message,
                    en ? L"Cannot start LogCatch. Check Microsoft Edge WebView2 Runtime (0x%08X)."
@@ -393,6 +395,11 @@ struct Window {
         if (id.empty() || name.empty())
             return S_OK;
         try {
+            if (name == "script-fault") {
+                diagnostics::record(diagnostics::Event::Script, packet.value("source", 0u),
+                                    packet.value("line", 0u), packet.value("column", 0u));
+                return S_OK;
+            }
             if (name == "paste-choice") {
                 if (id == std::to_string(pasteSerial))
                     finishPaste(packet.value("accept", false));
@@ -502,6 +509,24 @@ struct Window {
         view->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
         view->add_WebResourceRequested(
             Callback<ICoreWebView2WebResourceRequestedEventHandler>(this, &Window::asset).Get(), &token);
+        // 只读取枚举和退出码，禁止读取可能带 URL、命令行的说明字段。
+        view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
+                                    [](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+                                        COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+                                        COREWEBVIEW2_PROCESS_FAILED_REASON reason{};
+                                        int code = 0;
+                                        args->get_ProcessFailedKind(&kind);
+                                        ComPtr<ICoreWebView2ProcessFailedEventArgs2> info;
+                                        if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&info)))) {
+                                            info->get_Reason(&reason);
+                                            info->get_ExitCode(&code);
+                                        }
+                                        diagnostics::record(diagnostics::Event::Web, DWORD(kind),
+                                                            info ? DWORD(reason) : MAXDWORD, DWORD(code));
+                                        return S_OK;
+                                    })
+                                    .Get(),
+                                &token);
         view->add_WebMessageReceived(
             Callback<ICoreWebView2WebMessageReceivedEventHandler>(this, &Window::receive).Get(), &token);
         view->add_NavigationStarting(
@@ -692,6 +717,7 @@ struct Window {
                 controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
             return 0;
         case WM_CLOSE:
+            diagnostics::record(diagnostics::Event::Close);
             finishPaste();
             mark("quit");
             if (editIcon) {
@@ -799,6 +825,7 @@ int prepareInstall(const wchar_t* target, bool closeWindows) {
 }
 
 int run(HINSTANCE instance, const Launch& args) {
+    diagnostics::Session diagnosticsSession(args.root);
     Window window;
     WNDCLASSEXW cls{sizeof(cls)};
     cls.hInstance = instance;
@@ -816,6 +843,7 @@ int run(HINSTANCE instance, const Launch& args) {
                                 (work.left + work.right - width) / 2, (work.top + work.bottom - height) / 2,
                                 width, height, nullptr, nullptr, instance, &window);
     require(hwnd != nullptr, "CreateWindow");
+    diagnosticsSession.watch(hwnd);
     window.start(args);
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -825,6 +853,7 @@ int run(HINSTANCE instance, const Launch& args) {
     window.app.reset();
     while (PeekMessageW(&msg, nullptr, delivery, delivery, PM_REMOVE))
         delete reinterpret_cast<Message*>(msg.lParam);
+    diagnosticsSession.exitStatus = window.ready ? 0 : 2;
     return window.ready ? 0 : 1;
 }
 } // namespace

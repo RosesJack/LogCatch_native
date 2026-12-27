@@ -3400,6 +3400,10 @@ api.onQueryState((state) => {
       empty.textContent = L('text0415');
       menu.append(empty);
     }
+    // 只有列表滚动，底部清空操作始终占用独立空间。
+    const list = document.createElement('div');
+    list.className = 'history-list';
+    if (rows.length) menu.append(list);
     for (const text of rows) {
       const item = document.createElement('button');
       item.type = 'button';
@@ -3411,11 +3415,37 @@ api.onQueryState((state) => {
         close();
         $('keyword').focus();
       };
-      menu.append(item);
+      const row = document.createElement('div');
+      row.className = 'history-entry';
+      const remove = document.createElement('button');
+      remove.className = 'history-remove';
+      remove.title = L('text0057');
+      remove.setAttribute('aria-label', remove.title + ' ' + text);
+      remove.setAttribute('role', 'menuitem');
+      remove.innerHTML =
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      remove.onclick = () =>
+        action(async () => {
+          const updated = await api['search-history']({ remove: text });
+          // 删除后保持阅读位置，键盘焦点交给相邻记录。
+          const offset = list.scrollTop;
+          const focused = document.activeElement === remove;
+          updateSearchHistory(updated);
+          const next = menu.querySelector('.history-list');
+          if (next) next.scrollTop = offset;
+          if (focused) {
+            const index = Math.min(rows.indexOf(text), updated.length - 1);
+            (next?.children[index]?.lastElementChild || button).focus({ preventScroll: true });
+          }
+        });
+      row.append(item, remove);
+      list.append(row);
     }
     if (rows.length) {
       const clear = document.createElement('button');
-      clear.textContent = L('text0416');
+      clear.innerHTML =
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
+      clear.append(L('text0416'));
       clear.setAttribute('role', 'menuitem');
       clear.className = 'history-clear';
       clear.onclick = () =>

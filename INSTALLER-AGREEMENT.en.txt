@@ -11,6 +11,10 @@ LogCatch reads local logs and connects to devices using ADB or HDC. Only access 
 3. Local storage and cleanup
 The user data folder stores preferences, favorites, search history, shortcuts, project indexes, live log caches and annotations. Clearing a project permanently removes its caches, indexes, annotations and search conditions. Original log files remain intact.
 
+3.1 Local diagnostics (enabled by default)
+To investigate freezes, crashes and unexpected exits, LogCatch records timestamps, version, process and thread IDs, startup and shutdown status, window timeouts and recovery, exception codes, relative instruction offsets in application stack frames, built-in script IDs and line/column numbers, and WebView2 failure kinds, reasons and exit codes in the diagnostics subfolder of your data folder (default %APPDATA%\LogCatchNative\diagnostics). The next launch flags missing exit records. The cause may be unknown.
+These files exclude log text, search terms, user file paths, error messages, call arguments and memory dumps. Diagnostics are separate from saved search history and project caches. LogCatch never uploads diagnostics automatically. Each launch keeps the latest 10 completed sessions plus active windows. To delete the files, close all windows and remove the diagnostics folder. You decide whether to share records with developers. Review them first.
+
 4. Network and feedback
 The interface requires Microsoft Edge WebView2 Runtime. If missing, the standard installer downloads it from Microsoft. The offline installer uses the bundled x64 installer. Microsoft maintains this shared runtime, which remains installed when you uninstall LogCatch.
 Update checks contact GitHub for version information. Downloaded updates are verified before setup starts. Feedback opens GitHub Issues. You choose what to submit. LogCatch does not send your logs automatically.

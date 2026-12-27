@@ -1,16 +1,8 @@
-# LogCatch Native
+# LogCatch Native guide
 
-[简体中文](README.md) · **English**
-
-[![Release](https://img.shields.io/github/v/release/RosesJack/LogCatch_native?label=Release)](https://github.com/RosesJack/LogCatch_native/releases/latest) ![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4) ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C) [![Apache 2.0](https://img.shields.io/badge/License-Apache--2.0-467042)](LICENSE)
-
-Capture Android and HarmonyOS NEXT logs on Windows or open local UTF-8 files. Keep the full log on the left and matching lines on the right. Click a match’s line number to see what happened before and after it.
-
-**[Download the latest release](https://github.com/RosesJack/LogCatch_native/releases/latest)** · [Release notes](https://github.com/RosesJack/LogCatch_native/releases) · [Report an issue](https://github.com/RosesJack/LogCatch_native/issues)
+[Home](../README.md) · [简体中文](guide.zh-CN.md)
 
 [Downloads](#download) · [Quick start](#start) · [Walkthrough](#walkthrough) · [Projects](#projects) · [Benchmarks](#performance) · [Build](#build) · [Contributing](#contributing)
-
-![All 600 log lines on the left and 90 timeout or retry matches on the right](docs/media/en-overview.png)
 
 > The screenshots and recordings use synthetic logs in the v1.18.16 development build. Check the release notes for features available in published builds.
 
@@ -28,6 +20,8 @@ Windows 10 22H2 or Windows 11 is recommended. Under **Assets** on the release pa
 
 Both installers let you choose the destination, create shortcuts and open files or folders from File Explorer’s context menu. The portable edition also saves data in your user profile. The bootstrapper progress indicator covers the initial download only. You can retry failed setup, and uninstalling LogCatch leaves the shared runtime in place.
 
+Setup preselects Simplified Chinese for Chinese Windows display languages and English otherwise. You can change the selection before installation. Silent updates preserve your app language.
+
 <a id="start"></a>
 
 ## Open logs or start capturing
@@ -42,7 +36,7 @@ Open, drop or use Explorer’s context menu to import ZIP, 7z, TAR, GZ and other
 You can also pass file paths on the command line. In PowerShell, replace the executable name and paths with your own.
 
 ~~~powershell
-& ".\LogCatchNative-1.18.29-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.30-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 > **Keep your capture**　For live or restored captures, choose **New project** to preserve this window. **Replace and open** stops capture and clears logs, the file list, annotations and filters before importing. This cannot be undone even if the import fails. Source files stay on disk. When logs are present, you are prompted each time you open files.
@@ -65,7 +59,7 @@ Appending checks Windows paths. Archive members are identified by the original a
 
 Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color, then type `retry` and press **Enter** again. In this example, the match count rises from 30 to 90 while **All logs** keeps all 600 lines.
 
-![Adding timeout and retry as separate filters with different highlight colors](docs/media/en-filter.gif)
+![All 600 log lines on the left and 90 timeout or retry matches on the right](media/en-overview.png)
 
 - **Combine conditions.** AND and OR evaluate from left to right. For example, `timeout OR retry AND Network` means `(timeout OR retry) AND Network`. With regex enabled, try `timeout|retry|HTTP 5[0-9]{2}` to catch several failure patterns.
 - **Tune each rule.** Rules keep their own color, case sensitivity, regex and whole-word settings. Right-click a rule to change several options together, exclude it or temporarily disable it.
@@ -76,7 +70,7 @@ Type `timeout` and press **Enter**. Choose **OR**, pick a second highlight color
 
 Suggestions highlight the matching part of a favorite or recent term. Use **↑ / ↓** to select one. Press **Enter** to fill the field and **Enter** again to submit. The **×** inside the field clears only the draft. The **×** on a filter removes that rule.
 
-![Suggestions for ne with bookmarks for favorites and clocks for history](docs/media/en-search-suggestions.png)
+![Suggestions for ne with bookmarks for favorites and clocks for history](media/en-search-suggestions.png)
 
 Click the bar chart beside the time filter to **count matching lines for each keyword independently**. Suppose 30 lines contain `timeout`, 70 contain `retry` and 10 contain both. With no other filters, OR returns 90 lines and AND returns 10. The two keyword counts stay at 30 and 70. **Alt-click** a keyword to inspect its matches alone. Repeat to restore the combination.
 
@@ -94,7 +88,7 @@ Click the bar chart beside the time filter to **count matching lines for each ke
 
 Focus a panel, press **Ctrl+F** and type `HTTP 503`. Find wraps within that panel without changing the filters above. If **Matches** contains only timeout and retry lines, look for the 503 response in **All logs**.
 
-![Finding HTTP 503 in All logs and moving forward and backward between occurrences](docs/media/en-find.gif)
+![Finding HTTP 503 in All logs and moving forward and backward between occurrences](media/en-find.gif)
 
 | Action | How |
 | --- | --- |
@@ -111,13 +105,13 @@ Find supports case sensitivity, regex, whole words and whole lines. Toggle wrapp
 
 Right-click a log entry and add a note such as “Check the retry delay after HTTP 503”. Drag the bubble or anchor to keep the message readable. Click the bubble to change the connector, colors, stroke width or dash pattern. Lines, borders and text start in red. New notes inherit your latest style. Open the annotations sidebar to search, edit, delete or jump to an annotated line.
 
-![An annotation pointing to HTTP 503 with its source line listed in the sidebar](docs/media/en-notes.png)
+![An annotation pointing to HTTP 503 with its source line listed in the sidebar](media/en-notes.png)
 
 ### 4. Export the interval you need
 
 Export from **All logs** for full context or from **Matches** for filtered records. Press **Ctrl+A** then **Ctrl+C** to copy the entire view. Export selections that exceed the clipboard limit. For a longer interval, click the pane’s export button to set a time range and file size.
 
-<img src="docs/media/en-export.png" width="420" alt="Custom time range with a 100 MB split size">
+<img src="media/en-export.png" width="420" alt="Custom time range with a 100 MB split size">
 
 - Choose all time, the last few hours or a custom start and end time. Continuation lines inherit the preceding timestamp read from the same source. A time filter skips lines whose time cannot be determined.
 - Save a single file or split the output into parts. The default is 100 MiB per part. Each line stays intact, so a single oversized line can exceed the target size.
@@ -138,7 +132,7 @@ Open **More → Language and preferences**. To revisit the workspace controls, r
 | Files and storage | Non-log files, project cache location and export folder |
 | Device tools | Locate ADB and HDC automatically or set their paths, and configure `hilogtool.exe` |
 
-![Live capture settings with stop limits and the capture on search prompt](docs/media/en-capture-settings.png)
+![Live capture settings with stop limits and the capture on search prompt](media/en-capture-settings.png)
 
 ### Find a project or an export
 
@@ -167,9 +161,9 @@ The engine scans chunks in parallel and merges results in file order. The viewer
 <details>
 <summary>Test environment and reproduction steps</summary>
 
-Windows 11 Pro, Intel Core i5-13490F, LogCatch Native v1.18.16 Release x64. The [benchmark](tests/engine.cpp) generates a UTF-8 log with Chinese text and one `ERROR` every 100 lines. Each value is the median of five runs per size. Each run averages 50 reads of 200 rows, including row keys and JSON construction.
+Windows 11 Pro, Intel Core i5-13490F, LogCatch Native v1.18.16 Release x64. The [benchmark](../tests/engine.cpp) generates a UTF-8 log with Chinese text and one `ERROR` every 100 lines. Each value is the median of five runs per size. Each run averages 50 reads of 200 rows, including row keys and JSON construction.
 
-Windows may cache the freshly written file. Timings exclude startup, UI transfer and rendering. Cold disk reads, complex regular expressions and different line lengths can change the results. After [building with `-Tests`](#build-and-test), run these PowerShell commands from the repository root.
+Windows may cache the freshly written file. Timings exclude startup, UI transfer and rendering. Cold disk reads, complex regular expressions and different line lengths can change the results. After [building with `-Tests`](#build), run these PowerShell commands from the repository root.
 
 ```powershell
 foreach ($millions in 1, 10) {
@@ -253,8 +247,4 @@ prettier --check 'ui/*.js' 'ui/*.css' 'ui/*.html' 'tests/*.cjs'
 
 Search [existing issues](https://github.com/RosesJack/LogCatch_native/issues) first. Include the app and Windows versions, log source, steps to reproduce, expected outcome and actual behavior. Prefer synthetic logs. Remove device identifiers, accounts and tokens before sharing.
 
-Include test steps with your change. For UI changes, attach screenshots and update both translations and usage tips. See [AGENTS.md](AGENTS.md) for release checks.
-
-## License
-
-Licensed under Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and the licenses in [third_party](third_party).
+Include test steps with your change. For UI changes, attach screenshots and update both translations and usage tips. See [AGENTS.md](../AGENTS.md) for release checks.

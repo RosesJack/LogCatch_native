@@ -10,6 +10,16 @@
   panel.hidden = true;
   panel.setAttribute('aria-label', L('text0002'));
   panel.innerHTML = L('text0003');
+  const links = document.createElement('div');
+  links.className = 'about-links';
+  const guide = document.createElement('button');
+  guide.textContent = L('projectGuide');
+  guide.onclick = () =>
+    api['project-guide'](document.documentElement.lang).catch(
+      (error) => ($('update-status').textContent = error.message),
+    );
+  links.append(guide, panel.querySelector('#update-release'));
+  panel.append(links);
   document.body.append(panel);
   const banner = document.createElement('section');
   banner.id = 'update-banner';
@@ -24,11 +34,11 @@
   function render(info) {
     state = info;
     const installed = info.channel === 'installer';
-    $('update-policy').textContent = installed ? L('text0005') : L('text0006');
+    const edition = installed ? L('text0005') : L('text0006');
     $('update-run').textContent = installed ? L('text0007') : L('text0008');
     $('update-download').textContent = installed ? L('text0009') : L('text0010');
     $('update-cancel').hidden = info.downloadStatus !== 'downloading';
-    $('about-version').textContent = L('text0011') + info.currentVersion + ' · Windows x64';
+    $('about-version').textContent = 'v' + info.currentVersion + ' · Windows x64 · ' + edition;
     const status =
       info.status === 'checking'
         ? L('text0012')
@@ -47,21 +57,24 @@
           : info.downloadStatus === 'error'
             ? info.downloadError
             : status;
+    // 同一时刻只展示下一步可执行的更新操作。
+    const downloading = info.downloadStatus === 'downloading';
+    const ready = info.downloadStatus === 'ready';
+    const canDownload = info.available && info.downloadUrl && info.sha256;
+    $('update-check').hidden = Boolean(downloading || ready || canDownload);
     $('update-check').disabled =
       checking || info.status === 'checking' || info.downloadStatus === 'downloading';
     $('update-check').setAttribute('aria-busy', String(info.status === 'checking'));
-    $('update-download').hidden =
-      !info.available || !info.downloadUrl || !info.sha256 || info.downloadStatus === 'ready';
+    $('update-download').hidden = !canDownload || ready || downloading;
     $('update-download').disabled = startingDownload || info.downloadStatus === 'downloading';
     $('update-run').hidden = info.downloadStatus !== 'ready';
     $('update-release').hidden = !info.releaseUrl;
-    $('update-notes').hidden = !info.available || !info.notes;
+    $('update-notes').parentElement.hidden = !info.available || !info.notes;
     $('update-notes').textContent = info.notes || '';
     if (info.cleanupMessage) $('update-status').textContent = info.cleanupMessage;
     $('update-last-check').textContent = info.checkedAt
       ? L('text0018') + new Date(info.checkedAt).toLocaleString()
       : '';
-    const downloading = info.downloadStatus === 'downloading';
     $('update-progress').hidden = !downloading;
     $('update-progress-bar').value = info.downloadProgress || 0;
     $('update-progress-text').textContent =

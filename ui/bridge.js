@@ -38,6 +38,7 @@ function invoke(name, data = null, files = null) {
 for (const name of [
   'answer',
   'feedback',
+  'project-guide',
   'processes',
   'shortcuts',
   'rule-state',
@@ -148,3 +149,19 @@ for (const [method, event] of Object.entries({
     return () => events.get(event).delete(fn);
   };
 window.logcatch = api;
+
+// 只上报内置脚本的数字位置，错误消息、Promise 内容和原始堆栈不离开页面。
+(() => {
+  let remaining = 16;
+  function fault(source, line, column) {
+    if (remaining-- <= 0) return;
+    chrome.webview.postMessage({ name: 'script-fault', id: 'fault', source, line, column });
+  }
+  window.addEventListener('error', (event) => {
+    const source = ['bridge.js', 'app.bundle.js', 'theme-bootstrap.js', 'theme-body.js'].indexOf(
+      event.filename?.replace('https://logcatch.invalid/', ''),
+    );
+    fault(source + 1, event.lineno || 0, event.colno || 0);
+  });
+  window.addEventListener('unhandledrejection', () => fault(5, 0, 0));
+})();

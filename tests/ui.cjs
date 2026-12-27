@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.29-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.30-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1263,6 +1263,64 @@ async function run() {
     }
     await p.waitForFunction(() => displayOptions.layout === 'all' && views.all.data?.count > 0);
     console.log('PASS', process.argv[3]);
+    return;
+  }
+  // 隔离目录中模拟上次异常退出，验证轮转、页面故障和敏感文本隔离。
+  if (process.argv[3] === 'diagnostics') {
+    const dir = path.join(profile, 'diagnostics');
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 10; i < 22; i++) fs.writeFileSync(path.join(dir, 'session-' + i + '-1.log'), '');
+    const stale = path.join(dir, 'session-99-2');
+    fs.writeFileSync(stale + '.running', '');
+    await open(files.slice(0, 1));
+    assert.match(fs.readFileSync(stale + '.log', 'utf8'), /missing-exit/);
+    assert.equal(fs.readdirSync(dir).filter((x) => x.endsWith('.log')).length, 10);
+    await p.fill('#keyword', 'private-search-123');
+    await p.evaluate(() => {
+      window.dispatchEvent(
+        new ErrorEvent('error', {
+          filename: 'https://logcatch.invalid/app.bundle.js',
+          message: 'private-error-456',
+          lineno: 17,
+          colno: 9,
+        }),
+      );
+    });
+    await close();
+    const log = fs
+      .readdirSync(dir)
+      .map((x) => fs.readFileSync(path.join(dir, x), 'utf8'))
+      .join('');
+    assert.match(log, /script-location 2 17 9/);
+    assert.match(log, /exit 0 0 0/);
+    assert.doesNotMatch(log, /private-|needle|app.bundle|sample/i);
+    console.log('PASS diagnostics');
+    return;
+  }
+  // 长历史独立滚动；删除单项不回填关键词，也不应误删其他条目。
+  if (process.argv[3] === 'history-delete') {
+    await open([]);
+    await p.evaluate(async () => {
+      await api['search-history']({ clear: true });
+      for (let i = 0; i < 24; i++) await api['search-history']({ text: 'Network ' + i });
+      updateSearchHistory(await api['search-history']());
+      $('search-history').click();
+      document.querySelector('.history-list').scrollTop = 205;
+    });
+    const list = p.locator('.history-list');
+    const clear = p.locator('.history-clear');
+    const box = await list.boundingBox();
+    assert.ok(box.y + box.height <= (await clear.boundingBox()).y);
+    await p.locator('.history-remove').nth(9).click();
+    await p.waitForFunction(() => window.recentTerms.length === 23);
+    assert.ok((await list.evaluate((node) => node.scrollTop)) > 0);
+    assert.equal(await p.inputValue('#keyword'), '');
+    const rows = await p.evaluate(() => api['search-history']());
+    assert.equal(rows.length, 23);
+    assert.ok(!rows.includes('Network 14'));
+    await clear.click();
+    await p.waitForFunction(() => !window.recentTerms.length);
+    console.log('PASS history deletion');
     return;
   }
   // 用动画时间轴模拟中途反向，不依赖测试机的帧率。

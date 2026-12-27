@@ -70,9 +70,16 @@ LangString RuntimeError 1033 "Cannot run the WebView2 prerequisite check. Please
 LangString RuntimeError 2052 "无法执行 WebView2 运行库检查，请检查系统环境后重试。"
 
 Function .onInit
-  ; 交互安装默认简体中文，静默更新不覆盖应用语言。
+  ; 按当前用户的 Windows 显示语言预选，静默更新不覆盖应用语言。
   ${Unless} ${Silent}
-    StrCpy $LANGUAGE 2052
+    ; LANGID 低 10 位是主语言，简体和繁体中文均为 LANG_CHINESE。
+    System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
+    IntOp $0 $0 & 0x03FF
+    ${If} $0 == 4
+      StrCpy $LANGUAGE 2052
+    ${Else}
+      StrCpy $LANGUAGE 1033
+    ${EndIf}
     !insertmacro MUI_LANGDLL_DISPLAY
   ${EndUnless}
   ${IfNot} ${RunningX64}

@@ -1323,40 +1323,69 @@ body.motion-off button::after {
 .about-head button {
   padding: 2px 9px;
 }
-.about-panel h2 {
-  color: #7ce4c6;
-  font-size: 1.846154rem;
-  margin: 14px 0 8px;
+/* 版本、当前更新动作、外部链接分层显示。窄窗口允许操作换行。 */
+#about-panel .about-head strong {
+  font: 600 1.3rem/1.4 var(--ui-font);
 }
-.about-panel p,
-.about-panel small {
-  color: #94a7bd;
-  font-size: 0.923077rem;
-  line-height: 1.8;
+#about-panel #about-version {
+  margin: 3px 0 14px;
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
 }
-.about-policy {
-  border-top: 1px solid var(--ui-border);
-  padding-top: 12px;
-}
-#update-status {
-  margin: 12px 0;
-  color: #b6e5d6;
-  font-size: 0.923077rem;
-  line-height: 1.7;
-}
-#update-last-check {
-  font-size: 0.769231rem;
-  color: #8396ad;
-}
-.update-actions {
+.about-update,
+.about-links {
   display: flex;
-  gap: 7px;
   flex-wrap: wrap;
-  margin: 14px 0;
+  align-items: center;
+  gap: 8px;
 }
-.update-actions button {
-  font-size: 0.923077rem;
-  padding: 6px 10px;
+.about-update {
+  padding: 13px 0;
+  border-block: 1px solid var(--chrome-line);
+  margin-bottom: 10px;
+}
+.about-update > div:first-child {
+  flex: 1 1 13rem;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+#update-last-check,
+#about-panel small {
+  font-size: 0.9rem;
+  color: var(--ui-muted);
+}
+#about-panel #update-progress:not([hidden]) {
+  flex: 1 0 100%;
+}
+#about-panel details {
+  margin-bottom: 10px;
+}
+#about-panel summary {
+  cursor: pointer;
+  color: var(--ui-accent);
+}
+#about-panel button {
+  min-height: 30px;
+  border-radius: var(--control-radius);
+  padding: 4px 10px;
+}
+#about-panel .about-links {
+  margin: 5px -6px -6px;
+}
+#about-panel :is(.about-links button, #about-close) {
+  color: var(--ui-accent);
+  border: none;
+  background: transparent;
+  padding-inline: 6px;
+}
+#about-panel #about-close {
+  color: var(--ui-muted);
+  width: 30px;
+  font-size: 1.35rem;
+}
+#about-panel :is(.about-links button, #about-close):is(:hover, :focus-visible) {
+  background: var(--chrome-hover);
+  color: var(--ui-ink);
 }
 .about-panel pre {
   white-space: pre-wrap;
@@ -1632,7 +1661,6 @@ body
   background: var(--ui-raised);
 }
 body :is(.favorites-head, .about-head) strong,
-body .about-panel h2,
 body .update-banner strong {
   color: var(--ui-accent);
 }
@@ -4260,25 +4288,62 @@ body #search-history[aria-expanded='true'] {
   padding: 10px;
   color: var(--ui-muted);
 }
-#search-history-menu {
+/* 历史列表与操作栏分开布局，滚动时最后一项也能完整露出。 */
+#search-history-menu:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.history-list {
+  overflow-y: auto;
   scrollbar-width: thin;
 }
-#search-history-menu button {
-  min-height: max(32px, 2.45em);
-  border-radius: 5px;
-  padding: 6px 11px;
+.history-entry {
+  display: flex;
+  align-items: center;
+  border-radius: var(--control-radius);
 }
+#search-history-menu button {
+  min-width: 0;
+  min-height: max(30px, 2.25em);
+  border-radius: var(--control-radius);
+  padding: 4px 9px;
+}
+#search-history-menu svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  pointer-events: none;
+}
+.history-entry:is(:hover, :focus-within) {
+  background: var(--chrome-hover);
+}
+#search-history-menu .history-remove,
 #search-history-menu .history-clear {
-  position: sticky;
-  bottom: 0;
-  border-top: 1px solid var(--chrome-line);
-  margin-top: 4px;
-  background: var(--ui-surface);
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--ui-muted);
+  flex: none;
   font-size: 0.94rem;
 }
-#search-history-menu .history-clear:hover {
-  color: var(--ui-ink);
+#search-history-menu .history-remove {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+#search-history-menu .history-clear {
+  border-top: 1px solid var(--chrome-line);
+  margin-top: 4px;
+  border-radius: 0;
+}
+#search-history-menu :is(.history-remove, .history-clear):is(:hover, :focus-visible) {
+  background: var(--chrome-hover);
+  color: var(--ui-accent);
 }
 body .chip.rule-disabled {
   opacity: 0.45;
@@ -5006,7 +5071,7 @@ body .page-find .find-field {
   align-items: center;
   flex: 1 1 230px;
   min-width: min(218px, 100%);
-  height: 32px;
+  height: 30px;
   padding: 0 3px;
   border: 1px solid var(--ui-border);
   border-radius: 6px;
@@ -5172,9 +5237,9 @@ body .chip .rule-text:not(.rule-editing) {
 body .page-find .find-action {
   display: inline-grid;
   place-items: center;
-  flex: 0 0 36px;
-  min-width: 36px;
-  height: 32px;
+  flex: 0 0 30px;
+  min-width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -5185,8 +5250,8 @@ body .page-find .find-action:is(:hover, :focus-visible) {
   color: var(--ui-accent);
 }
 body .page-find .find-action svg {
-  width: 21px;
-  height: 21px;
+  width: 17px;
+  height: 17px;
   pointer-events: none;
 }
 body
