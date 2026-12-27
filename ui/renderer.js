@@ -983,16 +983,18 @@ function renderView(name, data, force = false) {
       const prompt = document.createElement('span');
       prompt.className = 'empty-log-actions';
       const [prefix, middle, suffix] = L('emptyLogActions').split(/\{(?:capture|open)\}/);
-      function link(id, caption, path) {
+      // 图标与动作文字共享点击区，连接词留给各语言自行排版。
+      function link(id, caption, path, label) {
         const button = document.createElement('button');
         button.type = 'button';
         button.title = caption;
-        button.setAttribute('aria-label', caption);
+        button.setAttribute('aria-label', label);
         button.className = id === 'start' ? 'empty-capture' : 'empty-open';
         button.innerHTML =
           '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
           path +
           '</svg>';
+        button.append(label);
         if (id === 'toolbar-open') {
           button.setAttribute('aria-haspopup', 'menu');
           button.setAttribute('aria-expanded', 'false');
@@ -1006,9 +1008,9 @@ function renderView(name, data, force = false) {
       }
       prompt.append(
         prefix,
-        link('start', L('text0096'), capturePath),
+        link('start', L('text0096'), capturePath, L('emptyCaptureLabel')),
         middle,
-        link('toolbar-open', L('text0280'), openLogsPath),
+        link('toolbar-open', L('text0280'), openLogsPath, L('emptyOpenLabel')),
         suffix,
       );
       empty.append(prompt);
@@ -1459,6 +1461,14 @@ setInterval(() => {
   if (!document.hidden) refresh(true).catch(() => {});
 }, 5000);
 $('refresh').onclick = () => action(refresh);
+// 仅在数据源确认打开后调用。沿用单窗过渡，不写入布局偏好，也不改变分屏。
+function revealSourceIfHitsEmpty() {
+  if (displayOptions.layout !== 'hit' || views.hit.data?.count) return;
+  queryAutoSwitch = false;
+  ++displayGeneration;
+  applyDisplay({ ...displayOptions, layout: 'all' });
+}
+
 async function beginCapture(device) {
   if (!device) {
     await refresh(true);
@@ -1493,6 +1503,7 @@ async function beginCapture(device) {
   lastFetchKey = '';
   views.all.page = views.hit.page = 'last';
   $('all-follow').checked = $('hit-follow').checked = true;
+  revealSourceIfHitsEmpty();
   notice(device.kind === 'demo' ? L('text0336') : L('text0334'));
   const source = device.kind === 'demo' ? L('captureDemo') : device.label || device.id;
   window.showLogTip(
@@ -1616,6 +1627,8 @@ async function showOpenedLogs(result) {
   fullPageSelection = null;
   if (selectedLogBody()) getSelection().removeAllRanges();
   projectLoading = !result.lastSource;
+  // 后面的占位渲染会清零命中数，必须先判断原窗口是否为空。
+  if (!result.lastSource) revealSourceIfHitsEmpty();
   for (const name of ['all', 'hit']) {
     views[name].page = 1;
     stopFollowing(name);

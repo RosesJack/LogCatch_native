@@ -493,7 +493,7 @@ h1 {
   color: #96a9c0;
 }
 mark {
-  color: var(--color);
+  color: color-mix(in srgb, var(--color) var(--ui-matchWeight, 50%), var(--ui-ink));
   background: color-mix(in srgb, var(--color) 14%, transparent);
   border-radius: 2px;
   padding: 1px 0;
@@ -1080,8 +1080,11 @@ body.focus-mode header {
   cursor: pointer;
 }
 .located-row {
-  background: #2a4b4380 !important;
-  box-shadow: inset 3px 0 #6be4c1;
+  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-surface)) !important;
+}
+/* 定位标记跟随固定行号，横向滚动仍能看到。 */
+.located-row .line-no {
+  box-shadow: inset 2px 0 var(--ui-accent);
 }
 @media (max-width: 1200px) {
   .history-bar small {
@@ -1732,11 +1735,11 @@ input[type='checkbox'] {
   background: var(--ui-scrollTrack);
 }
 body .panel .counter {
-  background: var(--ui-counter);
+  background: transparent;
   color: var(--ui-counterInk);
 }
 body .panel.filtered .counter {
-  background: var(--ui-hitCounter);
+  background: transparent;
   color: var(--ui-hitCounterInk);
 }
 body .statusbar {
@@ -6272,6 +6275,23 @@ body .log-body .empty button:is(.empty-switch, .empty-capture, .empty-open) {
   box-shadow: none;
   cursor: pointer;
 }
+body[data-theme] .log-body .empty > .empty-log-actions {
+  font-size: 1.12rem;
+  font-weight: 400;
+  color: var(--ui-muted);
+}
+body .log-body .empty .empty-log-actions button:is(.empty-capture, .empty-open) {
+  width: auto;
+  height: 2em;
+  gap: 4px;
+  padding-inline: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+body .log-body .empty .empty-log-actions button:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 body .log-body .empty button svg {
   width: 1.15em;
   height: 1.15em;
@@ -7031,10 +7051,9 @@ body .around button.around-id {
 #rules .rule-count {
   font: 600 0.85rem/1.45 var(--ui-font, 'Segoe UI', sans-serif);
   font-variant-numeric: tabular-nums;
-  color: var(--ui-ink);
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--color) 17%, var(--ui-surface));
-  padding: 0 5px;
+  color: var(--ui-muted);
+  padding: 0 2px 0 6px;
+  border-inline-start: 1px solid var(--ui-border);
   white-space: nowrap;
   cursor: default;
 }
@@ -7233,15 +7252,14 @@ body[data-theme] .top-controls .logic-capsule select {
 body[data-theme] :is(.top-controls .search-capsule, .panel-head .find-field, .file-search-field) {
   border-radius: var(--control-radius);
   border-color: var(--ui-border);
-  /* 焦点边框立刻生效，只有外围柔光做短过渡。 */
-  transition: box-shadow 120ms ease;
+  transition: none;
 }
 body[data-theme]
   :is(.top-controls .search-capsule, .panel-head .find-field, .file-search-field):has(
     > input:focus
   ) {
   border-color: var(--ui-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 14%, transparent) !important;
+  box-shadow: none !important;
 }
 body .top-controls .search-capsule .keyword-clear {
   display: grid;
@@ -7296,11 +7314,10 @@ body[data-theme] .panel-head .switch-log-view:hover {
 }
 body[data-theme] .panel-head strong {
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: normal;
 }
 body[data-theme] .panel-head .counter {
-  border-radius: 5px;
-  padding: 2px 7px;
+  padding: 2px 4px;
   font-size: 0.92rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -7467,8 +7484,19 @@ body[data-theme] #rules :is(.chip, .scope-filter, .rule-fold, .restore-combo) {
 }
 body[data-theme] #rules .chip {
   gap: 5px;
-  background: color-mix(in srgb, var(--color) 9%, var(--ui-surface));
-  border-color: color-mix(in srgb, var(--color) 26%, var(--ui-surface));
+  background: var(--ui-surface);
+  border-color: var(--ui-border);
+}
+body[data-theme] #rules .chip:hover {
+  border-color: var(--ui-muted);
+}
+body #rules .chip .rule-join {
+  color: var(--ui-muted) !important;
+  background: transparent;
+}
+body #rules .chip button.rule-join:hover {
+  color: var(--ui-accent) !important;
+  background: var(--chrome-hover);
 }
 /* 以小色块显示原始高亮色，透明内边距扩展点击范围。 */
 #rules .chip input[type='color'] {
@@ -7498,11 +7526,8 @@ body[data-theme] #rules .chip > button:last-child:hover {
   background: var(--chrome-hover);
 }
 body[data-theme] #rules .chip .rule-text {
-  font-weight: 600;
-  color: color-mix(in srgb, var(--color) 70%, var(--ui-ink));
-}
-body[data-theme='light'] #rules .chip .rule-text {
-  color: color-mix(in srgb, var(--color) 47%, var(--ui-ink));
+  font-weight: 500;
+  color: var(--ui-ink);
 }
 body #rules :is(.chip, .scope-filter) > button:last-child {
   border-radius: 4px;
@@ -7523,10 +7548,9 @@ body[data-theme] .log-body .empty > b {
   display: grid;
   place-items: center;
   color: var(--ui-accent);
-  border-radius: 16px;
-  background: var(--chrome-active);
-  width: 68px;
-  height: 68px;
+  background: transparent;
+  width: 48px;
+  height: 48px;
   flex: none;
   margin-bottom: 4px;
 }
@@ -7540,6 +7564,7 @@ body[data-theme] .log-body .empty small {
   font-size: 1rem;
   line-height: 1.65;
   max-width: min(90%, 48em);
+  line-break: strict;
   text-wrap: balance;
 }
 @media (max-height: 530px) {

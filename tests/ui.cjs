@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.28-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.29-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1242,6 +1242,27 @@ async function run() {
         !$('favorites-panel').dataset.uxClosing,
     );
     console.log('PASS library');
+    return;
+  }
+  // 空命中单窗应展示新数据源，取消打开和分屏不应被自动切换。
+  if (['empty-hit-file', 'empty-hit-capture'].includes(process.argv[3])) {
+    await open([]);
+    await p.waitForFunction(() => views.all.data?.count === 0);
+    await p.evaluate(async () => {
+      applyDisplay({ ...displayOptions, layout: 'split' });
+      revealSourceIfHitsEmpty();
+      if (displayOptions.layout !== 'split') throw Error('Split layout changed');
+      applyDisplay({ ...displayOptions, layout: 'hit' });
+      await showOpenedLogs(null);
+      if (displayOptions.layout !== 'hit') throw Error('Cancelled open changed layout');
+    });
+    if (process.argv[3] === 'empty-hit-file') {
+      await appendBatch([files[0]]);
+    } else {
+      await p.evaluate(() => $('demo').click());
+    }
+    await p.waitForFunction(() => displayOptions.layout === 'all' && views.all.data?.count > 0);
+    console.log('PASS', process.argv[3]);
     return;
   }
   // 用动画时间轴模拟中途反向，不依赖测试机的帧率。
