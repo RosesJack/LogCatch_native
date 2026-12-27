@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.30-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.31-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1263,6 +1263,170 @@ async function run() {
     }
     await p.waitForFunction(() => displayOptions.layout === 'all' && views.all.data?.count > 0);
     console.log('PASS', process.argv[3]);
+    return;
+  }
+  // 长按只切换锁定，不得在松手时再切换一次工具栏。
+  if (process.argv[3] === 'immersive-pin') {
+    await open(files.slice(0, 150));
+    await p.waitForFunction(() => views.all.data?.count === 300);
+    const button = p.locator('#reading-focus');
+    const hold = async (pinned, expanded) => {
+      await button.click({ delay: 700 });
+      assert.equal(await button.getAttribute('aria-pressed'), String(pinned));
+      assert.equal(await button.getAttribute('aria-expanded'), String(expanded));
+    };
+    await hold(true, true);
+    await p.mouse.move(380, 300);
+    await p.mouse.wheel(0, 1200);
+    await p.waitForTimeout(400);
+    assert.equal(await button.getAttribute('aria-expanded'), 'true');
+    await hold(false, true);
+    await button.click();
+    await hold(true, false);
+    await p.mouse.move(340, 2);
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Control+Shift+h');
+    await button.click();
+    assert.equal(await button.getAttribute('aria-expanded'), 'false');
+    await hold(false, false);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-expanded'), 'true');
+    console.log('PASS immersive pin');
+    return;
+  }
+  // 验证长行的原生滚动条确实可拖动，且沉浸时靠近底边不会退出。
+  if (process.argv[3] === 'immersive-scrollbar') {
+    fs.writeFileSync(files[0], ('trace '.repeat(680) + '\n').repeat(120));
+    await open([files[0]]);
+    await p.waitForFunction(() => views.all.data?.count === 120);
+    await p.evaluate(() => applyDisplay({ ...displayOptions, wrap: false }));
+    await p.waitForFunction(() => $('all-body').scrollWidth > $('all-body').clientWidth);
+    await p.waitForSelector('#all-panel .log-horizontal-rail:visible');
+    const [x, y] = await p.evaluate(() => {
+      const log = $('all-body');
+      const box = $('all-panel').querySelector('.log-horizontal-rail').getBoundingClientRect();
+      const status = document.querySelector('.statusbar');
+      if (log.getBoundingClientRect().bottom < status.getBoundingClientRect().bottom - 2)
+        throw Error('No log content behind status bar');
+      if (box.bottom > status.getBoundingClientRect().top + 1)
+        throw Error('Scrollbar covered by status bar');
+      return [box.left + 44, box.bottom - 6];
+    });
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x + 250, y, { steps: 12 });
+    await p.mouse.up();
+    await p.waitForFunction(() => $('all-body').scrollLeft > 0);
+    await p.click('#reading-focus');
+    await p.mouse.move(300, await p.evaluate(() => innerHeight - 3));
+    await p.waitForTimeout(350);
+    assert.equal(await p.isVisible('#all-panel .log-horizontal-rail'), false);
+    assert.ok(await p.evaluate(() => $('all-body').offsetWidth > $('all-body').clientWidth));
+    assert.equal(await p.locator('[data-kind="immersive-intro"]').count(), 0);
+    await p.evaluate(() => ($('all-body').scrollLeft = 160));
+    await p.click('#reading-focus');
+    await p.waitForFunction(() => getComputedStyle($('all-body')).scrollbarWidth === 'auto');
+    await p.waitForFunction(
+      () => Math.abs($('all-panel').querySelector('.log-horizontal-rail').scrollLeft - 160) < 1,
+    );
+    assert.ok(await p.evaluate(() => $('all-body').scrollLeft > 0));
+    console.log('PASS immersive scrollbar');
+    return;
+  }
+  // 验证合成滚动、边缘恢复以及禁用后的状态清理。
+  if (process.argv[3] === 'immersive') {
+    await open(files.slice(0, 150));
+    await p.waitForFunction(() => views.all.data?.count === 300);
+    const setMode = async (mode, glass = 'on') => {
+      await p.evaluate(() => $('preferences-open').click());
+      await p.waitForSelector('#preferences-dialog[open]');
+      await p.selectOption('#immersive-mode', mode);
+      await p.selectOption('#log-glass', glass);
+      await p.click('#preferences-save');
+      await p.waitForSelector('#preferences-dialog[open]', { state: 'detached' });
+    };
+    // 新用户无需先打开偏好设置即可触发自动收起。
+    await p.waitForFunction(() => $('all-body').clientHeight > innerHeight - 5);
+    await p.evaluate(() => ($('all-body').scrollTop = 1200));
+    await p.waitForTimeout(300);
+    const away = 'body.immersive-away';
+    assert.equal(await p.locator(away).count(), 0);
+    await p.mouse.move(360, 300);
+    await p.mouse.wheel(0, 1100);
+    await p.waitForSelector(away);
+    const intro = p.locator('dialog[data-kind="immersive-intro"]');
+    await intro.locator('button').click();
+    await intro.waitFor({ state: 'detached' });
+    const position = () =>
+      p.evaluate(() => {
+        const log = $('all-body');
+        return log.scrollTop - parseFloat(getComputedStyle(log).paddingTop);
+      });
+    const pos = await position();
+    await p.mouse.move(360, 4);
+    await p.waitForSelector(away, { state: 'detached' });
+    assert.ok(Math.abs((await position()) - pos) < 1);
+    await p.mouse.move(360, 300);
+    await p.mouse.wheel(0, -1100);
+    await p.waitForSelector(away);
+    assert.equal(await intro.count(), 0);
+    // 首末行不应再为已隐藏的上下栏留白。
+    await p.waitForTimeout(350);
+    await p.evaluate(() => {
+      $('all-body').scrollTop = 0;
+    });
+    await p.waitForFunction(() => $('all-body').querySelector('.log-row')?.offsetTop < 2);
+    await p.evaluate(() => {
+      const log = $('all-body');
+      log.scrollTop = log.scrollHeight;
+    });
+    // 虚拟切片用实测行高替换占位后，继续滚到实际末端。
+    await p.waitForFunction(() => {
+      const data = views.all.data;
+      return data.start + data.rows.length === data.count;
+    });
+    await p.mouse.wheel(0, 260);
+    await p.waitForFunction(() => {
+      const log = $('all-body');
+      const last =
+        log.querySelector('.log-row:last-of-type') || [...log.querySelectorAll('.log-row')].at(-1);
+      return (
+        last &&
+        Math.abs(last.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom) < 2
+      );
+    });
+    await p.keyboard.press('Escape');
+    await p.waitForSelector(away, { state: 'detached' });
+    await setMode('off');
+    await p.mouse.wheel(0, 1100);
+    await p.waitForTimeout(300);
+    assert.equal(await p.locator(away).count(), 0);
+    assert.match(
+      await p.evaluate(
+        () => getComputedStyle(document.querySelector('main'), '::before').backdropFilter,
+      ),
+      /blur/,
+    );
+    // 手动收起不依赖自动开关，关闭毛玻璃也不影响按钮与快捷键。
+    await setMode('off', 'off');
+    assert.equal(
+      await p.evaluate(() => getComputedStyle(document.querySelector('.statusbar')).backdropFilter),
+      'none',
+    );
+    await p.click('#reading-focus');
+    await p.waitForSelector(away);
+    await p.click('#reading-focus');
+    await p.waitForSelector(away, { state: 'detached' });
+    await p.keyboard.press('Control+Shift+h');
+    await p.waitForSelector(away);
+    await p.keyboard.press('Control+Shift+h');
+    await p.waitForSelector(away, { state: 'detached' });
+    await setMode('on', 'on');
+    assert.match(
+      await p.evaluate(() => getComputedStyle(document.querySelector('.statusbar')).backdropFilter),
+      /blur/,
+    );
+    console.log('PASS immersive');
     return;
   }
   // 隔离目录中模拟上次异常退出，验证轮转、页面故障和敏感文本隔离。
@@ -2968,33 +3132,36 @@ async function run() {
   // 工具栏滑动中反向操作，最终状态以最后一次点击为准。
   await p.evaluate(async () => {
     const toggle = $('reading-focus'),
-      grid = document.querySelector('.reading-grid');
+      grid = document.querySelector('.top-controls');
     const top = grid.getBoundingClientRect().top;
     toggle.click();
     await new Promise((resolve) => setTimeout(resolve, 65));
     const mid = grid.getBoundingClientRect().top;
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !(mid < top && mid > 0))
+    if (
+      !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      !(mid < top && mid > -innerHeight)
+    )
       throw Error('Toolbar did not slide ' + [top, mid]);
     toggle.click();
     toggle.click();
   });
-  await p.waitForFunction(() => document.body.classList.contains('reading-focus'));
+  await p.waitForFunction(() => document.body.classList.contains('immersive-away'));
   await p.keyboard.press('Control+Shift+h');
   await p.waitForFunction(
     () =>
-      !document.body.classList.contains('reading-focus') &&
+      !document.body.classList.contains('immersive-away') &&
       !document.querySelector('.top-controls').getAnimations().length,
   );
   await p.evaluate(() => $('fullscreen').click());
   await p.waitForFunction(() => document.body.classList.contains('focus-mode'));
   await p.waitForFunction(() => !document.querySelector('main').getAnimations().length);
   await p.click('#reading-focus');
-  await p.waitForFunction(() => document.body.classList.contains('reading-focus'));
+  await p.waitForFunction(() => document.body.classList.contains('immersive-away'));
   await p.click('#reading-focus');
   await p.waitForFunction(
     () =>
       !document.querySelector('.top-controls').getAnimations().length &&
-      !document.body.classList.contains('reading-focus'),
+      !document.body.classList.contains('immersive-away'),
   );
   await p.keyboard.press('Escape');
   await p.waitForFunction(() => !document.body.classList.contains('focus-mode'));

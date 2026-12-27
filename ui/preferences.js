@@ -33,13 +33,25 @@
           <option value="off">${L('motionOff')}</option>
         </select>
       </label>
+      <label>${L('immersiveLabel')}
+        <select id="immersive-mode">
+          <option value="off">${L('motionOff')}</option>
+          <option value="on">${L('immersiveOn')}</option>
+        </select>
+      </label>
+      <small id="immersive-hint">${L('immersiveHint')}</small>
+      <label>${L('glassLabel')}
+        <select id="log-glass">
+          <option value="on">${L('immersiveOn')}</option>
+          <option value="off">${L('motionOff')}</option>
+        </select>
+      </label>
       <label>${L('preferences4')}
         <input id="capture-hours" type="number" min="0.01" max="168" step="0.01" required>
       </label>
       <label>${L('preferences5')}
         <input id="capture-gib" type="number" min="0.01" max="1024" step="0.01" required>
       </label>
-      <small>${L('preferences6')}</small>
       <div>
         <button value="cancel" formnovalidate>${L('preferences7')}</button>
         <button type="button" id="preferences-save">${L('preferences8')}</button>
@@ -172,7 +184,6 @@
   const content = document.createElement('section');
   content.className = 'preference-sections';
   const getRow = (id) => form.querySelector('#' + id).closest('label');
-  const limitsHint = form.querySelector('small');
   // 各页保留原表单控件，切换页签不会清空尚未保存的路径或数值。
   const nav = document.createElement('nav');
   nav.setAttribute('role', 'tablist');
@@ -247,6 +258,9 @@
     'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
     getRow('preferences-language'),
     getRow('motion-mode'),
+    getRow('immersive-mode'),
+    form.querySelector('#immersive-hint'),
+    getRow('log-glass'),
     manual,
     searchHint,
   );
@@ -277,7 +291,6 @@
       $(id).disabled = hide;
       getRow(id).style.display = hide ? 'none' : '';
     }
-    limitsHint.hidden = rolling;
     warning.hidden = !rolling;
   };
   toggle.onchange = syncMode;
@@ -290,7 +303,6 @@
     warning,
     getRow('capture-hours'),
     getRow('capture-gib'),
-    limitsHint,
     prompt,
   );
   group(
@@ -326,6 +338,8 @@
     window.showToolPaths(await api.settings());
     for (const [key] of paths) $('pref-' + key).value = prefs.exportPaths[key];
     $('motion-mode').value = ux.mode;
+    $('log-glass').value = localStorage.getItem('log-glass') || 'on';
+    $('immersive-mode').value = localStorage.getItem('immersive-mode') || 'on';
     nonLog.value = prefs.nonLogPolicy || 'include';
     mode.value = limits.rolling ? 'rolling' : 'stop';
     $('capture-keep').value = limits.keep || 3;
@@ -364,6 +378,10 @@
       localStorage.setItem('captureSearch', searchMode.value);
       localStorage.removeItem('skipCapturePrompt');
       ux.setMode($('motion-mode').value);
+      localStorage.setItem('immersive-mode', $('immersive-mode').value);
+      localStorage.setItem('log-glass', $('log-glass').value);
+      window.setLogGlass($('log-glass').value === 'on');
+      window.setImmersiveReading($('immersive-mode').value === 'on');
       panel.close();
     } catch (error) {
       $('preferences-status').textContent = error.message;

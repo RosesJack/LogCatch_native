@@ -207,6 +207,12 @@
     window.updateDeviceConnection();
     const focus = $('reading-focus'),
       hidden = focus.getAttribute('aria-expanded') === 'false';
+    if (focus.getAttribute('aria-pressed') === 'true') {
+      focus.title = L(hidden ? 'barsLockedHidden' : 'barsLockedVisible');
+      focus.setAttribute('aria-label', focus.title);
+      focus.innerHTML = svg('<path d="m14 3 7 7-3 1-4 5 1 3-10-10 3 1 5-4zM10 14l-7 7"/>');
+      return;
+    }
     focus.title = hidden ? L('text0119') : L('text0120');
     focus.setAttribute('aria-label', hidden ? L('text0121') : L('text0122'));
     focus.innerHTML = svg(

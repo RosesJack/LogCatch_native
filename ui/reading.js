@@ -37,52 +37,8 @@
   focus.title = L('text0272');
   document.body.append(focus);
   focus.setAttribute('aria-expanded', 'true');
-  let transition = 0;
-  const toggle = () => {
-    const hidden = focus.getAttribute('aria-expanded') === 'true';
-    const token = ++transition;
-    const toolbar = document.querySelector('.top-controls'),
-      rules = $('rules');
-    const grid = document.querySelector('.reading-grid');
-    // 从当前帧的实际位置继续，连续点击反向时不用等上一次动画结束。
-    const start = grid.getBoundingClientRect().top;
-    const opacity = document.body.classList.contains('reading-focus')
-      ? 0
-      : getComputedStyle(toolbar).opacity;
-    for (const node of [toolbar, rules]) node.getAnimations().forEach((a) => a.cancel());
-    focus.setAttribute('aria-expanded', String(!hidden));
-    const finish = () => {
-      if (token !== transition) return;
-      document.body.classList.toggle('reading-focus', hidden);
-      toolbar.inert = rules.inert = false;
-      window.updateControlIcons?.();
-    };
-    if (!ux.enabled) {
-      finish();
-      return;
-    }
-    document.body.classList.remove('reading-focus');
-    const expanded = grid.getBoundingClientRect().top;
-    const edge = toolbar.closest('main').getBoundingClientRect().top + 5;
-    const from = start - expanded,
-      to = hidden ? edge - expanded : 0;
-    // 只移动工具栏的上边距，让日志视口自然伸缩，正文行和标注仍保持原始比例。
-    const timing = { duration: hidden ? 175 : 220, easing: 'cubic-bezier(.2,.75,.25,1)' };
-    toolbar.inert = rules.inert = hidden;
-    const endOpacity = hidden ? 0 : 1;
-    const slide = ux.play(
-      toolbar,
-      [
-        { marginTop: from + 'px', opacity },
-        { marginTop: to + 'px', opacity: endOpacity },
-      ],
-      timing,
-    );
-    if (rules.childElementCount) ux.play(rules, [{ opacity }, { opacity: endOpacity }], timing);
-    window.updateControlIcons?.();
-    if (slide) slide.finished.then(finish, finish);
-    else finish();
-  };
+  // 手动与滚动收起共用沉浸阅读的布局和动画。
+  const toggle = () => window.toggleImmersiveBars();
   focus.onclick = toggle;
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyH') {

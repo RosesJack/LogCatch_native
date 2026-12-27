@@ -609,7 +609,7 @@ body.motion-off *::after {
   animation: none !important;
   transition: none !important;
 }
-body.motion-off .panel-head .follow-holding::after {
+body.motion-off .follow-holding::after {
   display: none;
 }
 body.focus-mode {
@@ -6547,7 +6547,8 @@ body[data-theme] .panel-head button.follow-pinned {
 .panel-head .follow-holding {
   position: relative;
 }
-.panel-head .follow-holding::after {
+.panel-head .follow-holding::after,
+#reading-focus.follow-holding::after {
   content: '';
   position: absolute;
   bottom: 0;
@@ -8743,4 +8744,142 @@ body[data-theme] .group-picker.select-popup button:is(.highlight, [aria-selected
   max-width: 9em;
   margin-left: auto;
   text-overflow: ellipsis;
+}
+
+/* 让原始滚动层延伸到工具栏下方，首尾留出可读空间。 */
+body.immersive[data-layout] {
+  grid-template-rows: 0 minmax(0, 1fr) 0;
+}
+body.immersive main {
+  row-gap: 0;
+  padding-block: 0;
+}
+body.immersive .reading-grid {
+  margin-top: calc(-1 * var(--glass-top, 0px));
+}
+body.immersive #annotation-sidebar {
+  margin-block: var(--glass-top) var(--glass-bottom);
+}
+body.immersive .panel > .panel-head {
+  margin-top: var(--glass-before);
+}
+body.immersive .panel > .log-body {
+  --cover: calc(var(--glass-before) + var(--glass-head));
+  margin-top: calc(-1 * var(--cover));
+  padding-block: var(--cover) var(--glass-after);
+  scroll-padding-block: var(--cover) var(--glass-after);
+}
+/* 正文绘制到状态栏后方，末行仍可完整滚到轨道上方。 */
+body.immersive:not(.immersive-away):not(.wrap-logs) .panel > .log-body {
+  padding-bottom: calc(var(--glass-after) + var(--rail-height, 0px));
+  scroll-padding-bottom: calc(var(--glass-after) + var(--rail-height, 0px));
+}
+/* Chromium 的非 auto 标准配色会覆盖横向轨道的 WebKit 尺寸。 */
+body.immersive:not(.wrap-logs) .panel > .log-body {
+  scrollbar-color: auto;
+}
+body.immersive .log-body::-webkit-scrollbar:horizontal {
+  height: 0;
+}
+.log-horizontal-rail {
+  position: absolute;
+  left: 0;
+  bottom: var(--glass-after);
+  height: 12px;
+  overflow: scroll hidden;
+  z-index: 5;
+  background: var(--ui-scrollTrack);
+}
+.log-horizontal-rail > div {
+  height: 1px;
+}
+body.immersive-away .log-horizontal-rail {
+  display: none;
+}
+/* 沉浸时隐藏横向轨道，保留右侧滚动条和稳定的正文宽度。 */
+body.immersive-away .panel > .log-body {
+  padding-block: 0;
+  scroll-padding-block: 0;
+}
+/* 搜索与条件共用整块背景，跨越间隙并覆盖面板上边线。 */
+body.immersive main::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: calc(var(--glass-top, 0px) + 2px);
+  pointer-events: none;
+  z-index: 8;
+}
+body.immersive[data-theme] :is(.top-controls, #rules) {
+  z-index: 9;
+  background: transparent !important;
+}
+body.immersive main::before,
+body.immersive[data-theme] :is(.panel > .panel-head, .statusbar) {
+  background: color-mix(in srgb, var(--ui-panelHeader) 54%, transparent) !important;
+  backdrop-filter: blur(5px) saturate(145%);
+}
+/* 上部控件以相同速度和距离滑出，下栏向下退出，不在原地淡出。 */
+body.immersive:not(.motion-off) main::before,
+body.immersive:not(.motion-off) :is(.top-controls, #rules, .panel > .panel-head, .statusbar) {
+  transition: translate 290ms cubic-bezier(0.22, 0.8, 0.22, 1);
+}
+body.immersive-away main::before,
+body.immersive-away :is(.top-controls, #rules, .panel > .panel-head) {
+  translate: 0 calc(-1 * var(--glass-travel));
+  pointer-events: none;
+}
+body.immersive-away .statusbar {
+  translate: 0 105%;
+  pointer-events: none;
+}
+
+/* 分页控件移到面板头后，不能再用实色遮住父层的模糊背景。 */
+body.immersive[data-theme] .panel .panel-head footer.header-pagination {
+  background: transparent !important;
+}
+body.immersive[data-theme] .statusbar {
+  background: linear-gradient(
+    color-mix(in srgb, var(--ui-panelHeader) 25%, transparent),
+    color-mix(in srgb, var(--ui-panelHeader) 52%, transparent)
+  ) !important;
+  backdrop-filter: blur(5px) saturate(155%);
+}
+body.immersive.glass-off main::before,
+body.immersive.glass-off[data-theme] :is(.panel > .panel-head, .statusbar) {
+  backdrop-filter: none;
+  background: var(--ui-panelHeader) !important;
+}
+/* 沉浸时只保留一个小型恢复按钮，避开滚动条。 */
+body.immersive-away > #reading-focus {
+  position: fixed !important;
+  inset: auto 16px 12px auto !important;
+  display: inline-grid !important;
+  place-items: center;
+  z-index: 12;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--control-radius);
+  border: 1px solid var(--chrome-line);
+  background: var(--ui-panelHeader);
+  color: var(--ui-accent);
+  opacity: 0.78;
+}
+body.immersive-away > #reading-focus:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+body.immersive-away > #reading-focus svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* 收起时保留悬浮定位，展开时仅为进度线建立定位上下文。 */
+body .statusbar #reading-focus.follow-holding {
+  position: relative !important;
+}
+body[data-theme] #reading-focus[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-surface)) !important;
+  color: var(--ui-accent) !important;
+  opacity: 1;
 }

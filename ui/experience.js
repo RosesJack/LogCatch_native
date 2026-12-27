@@ -764,6 +764,8 @@
             ['replace', replace],
           ],
         ];
+      case 'immersive-intro':
+        return [L('immersiveIntroTitle'), L('immersiveIntroBody'), []];
       case 'update':
         return [
           t('更新 LogCatch', 'Update LogCatch'),
@@ -796,7 +798,9 @@
       const actions = el('div', '', 'question-actions');
       const cancel = el(
         'button',
-        kind === 'import-failures' ? t('知道了', 'OK') : t('取消', 'Cancel'),
+        ['import-failures', 'immersive-intro'].includes(kind)
+          ? t('知道了', 'OK')
+          : t('取消', 'Cancel'),
       );
       cancel.onclick = () => box.close();
       actions.append(cancel);

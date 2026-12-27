@@ -3,6 +3,7 @@
 (() => {
   const tips = [
     L('tipEmptyStart'),
+    L('tipImmersive'),
     L('tipHistoryDelete'),
     L('tipAutoAll'),
     L('tipQuickGuide'),
@@ -20,6 +21,7 @@
     L('tipTokens'),
     L('tipUnread'),
     L('tipMotion'),
+    L('tipPinBars'),
     L('tipSdk'),
     L('tipPaste'),
     L('tipInline'),
