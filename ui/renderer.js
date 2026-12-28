@@ -2370,7 +2370,7 @@ document.querySelector('.section-title').append(favoritesButton);
 // 手工收藏不带入当前筛选。分组来自收藏记录，可复用或直接输入新组。
 let emptyGroups = [];
 const favoriteGroup = document.createElement('select');
-favoriteGroup.id = 'favorite-group';
+// 保留原有选项模型，供收藏编辑器和卡片的分组选择器复用。
 favoriteGroup.setAttribute('aria-label', filterEn ? 'Filter by group' : '按分组筛选');
 const createGroup = document.createElement('button');
 createGroup.id = 'favorite-create-group';
@@ -2392,8 +2392,7 @@ createGroup.append(
 document.querySelector('.favorite-save').append(createGroup);
 // 使用同一套主题对话框，创建空分组时无需先创建一条收藏。
 createGroup.onclick = () => editGroup('create');
-function editGroup(mode) {
-  let old = favoriteGroup.value.slice(1);
+function editGroup(mode, old = '') {
   const deleting = mode === 'delete';
   const title =
     mode === 'create'
@@ -2411,25 +2410,11 @@ function editGroup(mode) {
  <div class="question-actions"><button type="button">${filterEn ? 'Cancel' : '取消'}</button><button class="primary">${filterEn ? 'Create' : '新建'}</button></div></form>`;
   const input = dialog.querySelector('input');
   const submit = dialog.querySelector('.primary');
-  // 即使正在查看全部收藏，也可直接选择要管理的分组。
-  if (mode !== 'create') {
-    const target = document.createElement('select');
-    target.setAttribute('aria-label', filterEn ? 'Group' : '分组');
-    for (const option of Array.from(favoriteGroup.options).slice(2))
-      target.add(new Option(option.text, option.value.slice(1)));
-    if (old) target.value = old;
-    target.onchange = () => {
-      old = target.value;
-      input.value = old;
-      input.setCustomValidity('');
-    };
-    input.before(target);
-    target.onchange();
-  }
+  if (mode === 'rename') input.value = old;
   if (deleting) {
     input.disabled = input.hidden = true;
     const note = document.createElement('p');
-    note.textContent = L('groupKeep');
+    note.textContent = old + ' · ' + L('groupKeep');
     input.after(note);
     submit.className = 'danger';
     submit.textContent = L('text0057');
@@ -2439,7 +2424,7 @@ function editGroup(mode) {
   dialog.onclose = () => dialog.remove();
   dialog.onsubmit = async (e) => {
     e.preventDefault();
-    const group = input.value.trim();
+    const group = deleting ? old : input.value.trim();
     if (!group) return input.focus();
     try {
       submit.disabled = true;
@@ -2450,10 +2435,10 @@ function editGroup(mode) {
         emptyGroups = result.groups;
       }
       dialog.close();
-      $('favorite-search').value = '';
-      renderFavorites();
-      favoriteGroup.value = deleting ? '-' : '+' + group;
-      renderFavorites();
+      // 管理其他分组时保留正在查看的筛选和搜索词。
+      if (mode === 'create') $('favorite-search').value = '';
+      const switchGroup = mode === 'create' || favoriteGroup.value === '+' + old;
+      renderFavorites(switchGroup ? (deleting ? '-' : '+' + group) : favoriteGroup.value);
     } catch (error) {
       submit.disabled = false;
       if (deleting) {
@@ -2471,22 +2456,121 @@ function editGroup(mode) {
   if (deleting) dialog.querySelector('button').focus();
   else input.select();
 }
-const groupActions = document.createElement('div');
-groupActions.className = 'group-actions';
-for (const [mode, label, path] of [
-  ['rename', 'groupRename', 'M4 20h4L20 8l-4-4L4 16zM13 7l4 4'],
-  ['delete', 'groupDelete', 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
-]) {
-  const b = document.createElement('button');
-  b.title = L(label);
-  b.setAttribute('aria-label', b.title);
-  b.append(
-    favoriteIcon(path),
-    mode === 'rename' ? (filterEn ? 'Rename' : '重命名') : filterEn ? 'Delete' : '删除',
-  );
-  b.onclick = () => editGroup(mode);
-  groupActions.append(b);
+// 原生 option 无法可靠承载多个按钮。只为筛选入口创建带独立操作的弹层。
+const groupTrigger = document.createElement('button'),
+  groupMenu = document.createElement('div');
+groupTrigger.id = 'favorite-group';
+groupTrigger.setAttribute('aria-expanded', 'false');
+groupMenu.id = 'favorite-group-menu';
+groupMenu.popover = 'manual';
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (
+      groupMenu.matches(':popover-open') &&
+      !groupTrigger.contains(e.target) &&
+      !groupMenu.contains(e.target)
+    )
+      groupMenu.hidePopover();
+  },
+  true,
+);
+groupMenu.onfocusout = (e) => {
+  if (
+    e.relatedTarget &&
+    !groupMenu.contains(e.relatedTarget) &&
+    e.relatedTarget !== groupTrigger &&
+    groupMenu.matches(':popover-open')
+  )
+    groupMenu.hidePopover();
+};
+groupTrigger.setAttribute('aria-controls', groupMenu.id);
+groupMenu.ontoggle = () =>
+  groupTrigger.setAttribute('aria-expanded', String(groupMenu.matches(':popover-open')));
+function openGroupMenu() {
+  if (groupMenu.matches(':popover-open')) return groupMenu.hidePopover();
+  groupMenu.replaceChildren();
+  for (const option of favoriteGroup.options) {
+    const row = document.createElement('div'),
+      choose = document.createElement('button');
+    choose.className = 'group-name';
+    choose.value = option.value;
+    choose.textContent = option.text;
+    choose.title = option.text;
+    choose.setAttribute('aria-pressed', String(option.selected));
+    choose.onclick = () => {
+      groupMenu.hidePopover();
+      favoriteGroup.value = option.value;
+      renderFavorites();
+      groupTrigger.focus({ preventScroll: true });
+    };
+    row.append(choose);
+    if (option.value.startsWith('+')) {
+      for (const [mode, label, path] of [
+        ['rename', 'groupRename', 'M4 20h4L20 8l-4-4L4 16zM13 7l4 4'],
+        ['delete', 'groupDelete', 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
+      ]) {
+        const action = document.createElement('button');
+        action.className = 'group-' + mode;
+        action.title = L(label);
+        action.setAttribute('aria-label', L(label) + ' ' + option.text);
+        action.append(favoriteIcon(path));
+        action.onclick = () => {
+          groupMenu.hidePopover();
+          groupTrigger.focus({ preventScroll: true });
+          editGroup(mode, option.value.slice(1));
+        };
+        row.append(action);
+      }
+    }
+    groupMenu.append(row);
+  }
+  const rect = groupTrigger.getBoundingClientRect();
+  const width = Math.min(innerWidth - 16, Math.max(242, rect.width));
+  const above = innerHeight - rect.bottom < 170 && rect.top > innerHeight - rect.bottom;
+  Object.assign(groupMenu.style, {
+    width: width + 'px',
+    left: Math.min(rect.left, innerWidth - width - 8) + 'px',
+    top: above ? 'auto' : rect.bottom + 4 + 'px',
+    bottom: above ? innerHeight - rect.top + 4 + 'px' : 'auto',
+    maxHeight: Math.min(320, (above ? rect.top : innerHeight - rect.bottom) - 12) + 'px',
+  });
+  groupMenu.showPopover();
+  const current = groupMenu.querySelector('[aria-pressed=true]');
+  current.focus({ preventScroll: true });
+  current.scrollIntoView({ block: 'nearest' });
 }
+groupTrigger.onclick = openGroupMenu;
+groupTrigger.onkeydown = (e) => {
+  if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+    e.preventDefault();
+    openGroupMenu();
+  }
+};
+groupMenu.onkeydown = (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    groupMenu.hidePopover();
+    groupTrigger.focus();
+    return;
+  }
+  const names = [...groupMenu.querySelectorAll('.group-name')];
+  const index = names.indexOf(e.target.parentElement.firstElementChild);
+  const next = {
+    Home: 0,
+    End: names.length - 1,
+    ArrowDown: (index + 1) % names.length,
+    ArrowUp: (index + names.length - 1) % names.length,
+  }[e.key];
+  if (typeof next === 'number') {
+    e.preventDefault();
+    names[next].focus();
+  }
+};
+window.addEventListener('resize', () => {
+  if (groupMenu.matches(':popover-open')) groupMenu.hidePopover();
+});
 const favoriteFilters = document.createElement('div');
 favoriteFilters.className = 'favorite-filters';
 $('favorite-search').before(favoriteFilters);
@@ -2496,10 +2580,10 @@ favoriteField.append(
   favoriteIcon('M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM15 15l6 6'),
   $('favorite-search'),
 );
-favoriteFilters.append(favoriteGroup, groupActions, favoriteField);
-favoriteGroup.onchange = renderFavorites;
-function renderFavorites() {
-  const selectedGroup = favoriteGroup.value;
+favoriteFilters.append(groupTrigger, groupMenu, favoriteField);
+function renderFavorites(selection) {
+  const selectedGroup = typeof selection === 'string' ? selection : favoriteGroup.value;
+  if (groupMenu.matches(':popover-open')) groupMenu.hidePopover();
   const groups = [
     ...new Set([...emptyGroups, ...favoriteItems.map((x) => x.group).filter(Boolean)]),
   ].sort();
@@ -2511,7 +2595,10 @@ function renderFavorites() {
   );
   favoriteGroup.value = selectedGroup;
   if (favoriteGroup.selectedIndex < 0) favoriteGroup.selectedIndex = 0;
-  for (const button of groupActions.children) button.disabled = !groups.length;
+  groupTrigger.value = favoriteGroup.value;
+  const caption = document.createElement('span');
+  caption.textContent = groupTrigger.title = favoriteGroup.selectedOptions[0].text;
+  groupTrigger.replaceChildren(caption, favoriteIcon('M6 9l6 6 6-6'));
   const list = $('favorite-list'),
     query = $('favorite-search').value.trim().toLowerCase();
   list.replaceChildren();
@@ -2585,12 +2672,12 @@ function renderFavorites() {
     const use = document.createElement('button');
     const add = document.createElement('button');
     add.className = 'favorite-append';
-    add.textContent = english ? 'Append' : '追加条件';
+    add.textContent = english ? 'Append' : '追加';
     add.title = english
       ? 'Keep existing keywords and append new ones'
       : '保留已有关键词，只追加新条件';
     use.className = 'favorite-use';
-    use.textContent = english ? 'Use now' : '直接使用';
+    use.textContent = english ? 'Use' : '使用';
     use.title = english ? 'Replace current rules and search' : '替换当前条件并搜索';
     // 鼠标连续套用规则时保留列表位置，键盘导航仍由浏览器正常滚动。
     for (const button of [use, add]) {
@@ -2651,6 +2738,7 @@ function renderFavorites() {
     const move = favoriteGroup.cloneNode(true);
     move.removeAttribute('id');
     move.className = 'favorite-move';
+    move.title = item.group || (english ? 'Ungrouped' : '未分组');
     move.remove(0);
     move.value = item.group ? '+' + item.group : '-';
     move.setAttribute('aria-label', english ? 'Move to group' : '切换分组');
@@ -3516,13 +3604,20 @@ api.onQueryState((state) => {
   menu.setAttribute('role', 'menu');
   menu.hidden = true;
   document.body.append(menu);
-  let history = [];
+  // 三个入口共享菜单和历史，回填只更新当前输入框。
+  let history = [],
+    owner = button,
+    field = $('keyword'),
+    opening = 0;
   const close = () => {
+    opening++;
     menu.hidden = true;
-    button.setAttribute('aria-expanded', 'false');
+    owner.setAttribute('aria-expanded', 'false');
   };
   window.updateSearchHistory = (rows) => {
     window.recentTerms = history = rows;
+    // 窗口内查找也会更新词库，只在菜单展开时构建历史条目。
+    if (menu.hidden) return;
     menu.replaceChildren();
     if (!rows.length) {
       const empty = document.createElement('span');
@@ -3540,9 +3635,10 @@ api.onQueryState((state) => {
       item.title = text;
       item.setAttribute('role', 'menuitem');
       item.onclick = () => {
-        $('keyword').value = text;
+        field.value = text;
+        if (field !== $('keyword')) field.dispatchEvent(new Event('input', { bubbles: true }));
         close();
-        $('keyword').focus();
+        field.focus();
       };
       const row = document.createElement('div');
       row.className = 'history-entry';
@@ -3574,41 +3670,70 @@ api.onQueryState((state) => {
       const clear = document.createElement('button');
       clear.innerHTML =
         '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
-      clear.append(L('text0416'));
+      clear.append(L('text0416') + ' (' + rows.length + ')');
       clear.setAttribute('role', 'menuitem');
       clear.className = 'history-clear';
       clear.onclick = () =>
         api['search-history']({ clear: true }).then((rows) => {
           updateSearchHistory(rows);
           close();
-          button.focus();
+          owner.focus();
         });
       menu.append(clear);
     }
   };
-  button.onclick = () => {
-    if (!menu.hidden) {
-      close();
-      return;
-    }
-    updateSearchHistory(history);
-    const rect = button.closest('.search-capsule').getBoundingClientRect();
-    menu.style.width = rect.width + 'px';
-    menu.style.left = rect.left + 'px';
-    menu.style.top = rect.bottom + 5 + 'px';
+  window.openSearchHistory = (trigger, target) => {
+    if (!menu.hidden && owner === trigger) return close();
+    close();
+    owner = trigger;
+    field = target;
+    const ticket = opening;
+    const rect = trigger.closest('.search-capsule,.find-field').getBoundingClientRect();
+    const width = Math.min(innerWidth - 16, Math.max(240, Math.min(rect.width, 560)));
+    const below = innerHeight - rect.bottom - 12;
+    const above = below < 185 && rect.top > below;
+    Object.assign(menu.style, {
+      width: width + 'px',
+      left: Math.min(rect.left, innerWidth - width - 8) + 'px',
+      top: above ? 'auto' : rect.bottom + 5 + 'px',
+      bottom: above ? innerHeight - rect.top + 5 + 'px' : 'auto',
+      maxHeight: Math.min(360, above ? rect.top - 12 : below) + 'px',
+    });
     menu.hidden = false;
-    button.setAttribute('aria-expanded', 'true');
-    menu.querySelector('button')?.focus();
+    updateSearchHistory(history);
+    owner.setAttribute('aria-expanded', 'true');
+    menu.querySelector('button')?.focus({ preventScroll: true });
+    // 其他项目窗口可能添加或删除过关键词。只在打开时同步，避免每次按键访问磁盘。
+    const before = history;
+    api['search-history']()
+      .then((rows) => {
+        if (
+          ticket !== opening ||
+          history !== before ||
+          (rows.length === before.length && rows.every((v, i) => v === before[i]))
+        )
+          return;
+        updateSearchHistory(rows);
+        menu.querySelector('button')?.focus({ preventScroll: true });
+      })
+      .catch(() => {});
   };
+  button.onclick = () => openSearchHistory(button, $('keyword'));
   document.addEventListener('pointerdown', (e) => {
-    if (!button.contains(e.target) && !menu.contains(e.target)) close();
+    if (!owner.contains(e.target) && !menu.contains(e.target)) close();
   });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !menu.hidden) {
-      close();
-      button.focus();
-    }
-  });
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape' && !menu.hidden) {
+        close();
+        owner.focus();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
   window.addEventListener('resize', close);
   api['search-history']()
     .then(updateSearchHistory)

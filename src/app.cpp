@@ -538,8 +538,8 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         // 固定到已发布的双语快速上手章节，避免主分支重命名 README 后旧客户端失效。
         if (name == "project-guide")
             url = input == "zh-CN"
-                      ? L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.31/README.zh-CN.md#start"
-                      : L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.31/README.md#start";
+                      ? L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.32/README.zh-CN.md#start"
+                      : L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.32/README.md#start";
         require(INT_PTR(ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL)) > 32,
                 "projectOpenError");
         return true;

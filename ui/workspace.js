@@ -380,6 +380,11 @@
       api['find-cancel']({ channel: name });
       return;
     }
+    // 仅提交新查找时记一次，连续上一个/下一个不重复写设置。
+    if (!advance && query.trim() && window.recentTerms?.[0] !== query)
+      api['search-history']({ text: query })
+        .then(window.updateSearchHistory)
+        .catch(() => {});
     const token = (state.token = (state.token || 0) + 1);
     state.pinned = true;
     const body = $(name + '-body'),

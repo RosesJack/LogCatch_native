@@ -140,9 +140,20 @@
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.focus();
     };
+    const history = document.createElement('button');
+    history.type = 'button';
+    history.id = name + '-find-history';
+    history.className = 'find-history';
+    history.title = L('text0413');
+    history.setAttribute('aria-label', L('text0414'));
+    history.setAttribute('aria-haspopup', 'menu');
+    history.setAttribute('aria-expanded', 'false');
+    history.innerHTML = svg('<path d="M3 4v5h5M3.5 9a9 9 0 1 1 .5 7M12 7v5l3 2"/>');
+    history.onclick = () => window.openSearchHistory(history, field);
     field.before(group);
     group.append(
       field,
+      history,
       clear,
       $(name + '-find-case').closest('label'),
       $(name + '-find-regex').closest('label'),

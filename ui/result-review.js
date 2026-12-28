@@ -58,8 +58,8 @@
       'small',
       '',
       t(
-        '仅当前窗口 · 最近 20 次 · 重载文件后重置',
-        'This window only · Last 20 · Resets on file reload',
+        '当前窗口最多 20 次 · 索引超过 64 MiB 时优先保留最新结果 · 重载后重置',
+        'Up to 20 in this window · Newest kept above 64 MiB · Resets on reload',
       ),
     ),
   );

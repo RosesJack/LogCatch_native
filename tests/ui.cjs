@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.31-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.32-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1211,21 +1211,30 @@ async function run() {
     await p.fill('#favorite-group-dialog input', 'Other');
     await p.click('#favorite-group-dialog .primary');
     await p.waitForFunction(() => $('favorite-group').value === '+Other');
-    await p.selectOption('#favorite-group', '+HTTP');
+    await p.click('#favorite-group');
+    await p.click('#favorite-group-menu .group-name[value="+HTTP"]');
     await p.selectOption('.favorite-move', '+Other');
     await p.waitForFunction(() => !document.querySelector('.favorite-card'));
-    await p.selectOption('#favorite-group', '+Other');
+    await p.click('#favorite-group');
+    await p.click('#favorite-group-menu .group-name[value="+Other"]');
     await p.waitForSelector('.favorite-card');
     assert.equal(await p.inputValue('.favorite-move'), '+Other');
     // 删除分组不能删除该组的条件。
-    await p.selectOption('#favorite-group', '');
-    await p.click('.group-actions button:first-child');
-    await p.selectOption('#favorite-group-dialog select', 'Other');
+    await p.click('#favorite-group');
+    await p.click('#favorite-group-menu .group-name[value=""]');
+    await p.click('#favorite-group');
+    assert.equal(await p.locator('#favorite-group-menu .group-rename').count(), 2);
+    await p.click('#favorite-group-menu [value="+Other"] ~ .group-rename');
+    assert.equal(await p.inputValue('#favorite-group-dialog input'), 'Other');
     await p.fill('#favorite-group-dialog input', 'Network');
     await p.click('#favorite-group-dialog .primary');
-    await p.waitForFunction(() => $('favorite-group').value === '+Network');
+    await p.waitForFunction(() => document.querySelector('.favorite-move')?.value === '+Network');
+    assert.equal(await p.evaluate(() => $('favorite-group').value), '');
+    await p.click('#favorite-group');
+    await p.click('#favorite-group-menu [value="+Network"]');
     assert.equal(await p.inputValue('.favorite-move'), '+Network');
-    await p.click('.group-actions button:last-child');
+    await p.click('#favorite-group');
+    await p.click('#favorite-group-menu [value="+Network"] ~ .group-delete');
     await p.click('#favorite-group-dialog .danger');
     await p.waitForFunction(() => $('favorite-group').value === '-');
     await p.waitForSelector('.favorite-card');
@@ -1246,18 +1255,14 @@ async function run() {
     await p.click('#favorites-close');
     await p.waitForSelector('#favorites-panel', { state: 'hidden' });
     await p.evaluate(() => $('favorites-toggle').click());
-    await p.waitForFunction(() =>
-      Array.from($('favorite-group').options).some((o) => o.value === '+HTTP'),
-    );
     await p.click('#favorite-group');
-    if (await p.isVisible('#select-popup')) {
-      await p.locator('#select-popup button').filter({ hasText: 'HTTP' }).click();
-    } else {
-      await p.keyboard.press('Home');
-      await p.keyboard.press('ArrowDown');
-      await p.keyboard.press('ArrowDown');
-      await p.keyboard.press('Enter');
-    }
+    await p.keyboard.press('Escape');
+    assert.ok(await p.isVisible('#favorites-panel'));
+    await p.click('#favorite-group');
+    await p.keyboard.press('Home');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Enter');
     await p.waitForFunction(
       () =>
         $('favorite-group').value === '+HTTP' &&
@@ -1327,6 +1332,13 @@ async function run() {
     await p.waitForSelector('#all-panel .log-horizontal-rail:visible');
     const [x, y] = await p.evaluate(() => {
       const log = $('all-body');
+      // 滚动轨道沿用容器的箭头，正文仍提供文本选择光标。
+      if (
+        getComputedStyle(log).cursor !== 'default' ||
+        getComputedStyle(log, '::-webkit-scrollbar-thumb').cursor !== 'default' ||
+        getComputedStyle(log.querySelector('.log-text')).cursor !== 'text'
+      )
+        throw Error('Unexpected cursor on log scrollbar or text');
       const box = $('all-panel').querySelector('.log-horizontal-rail').getBoundingClientRect();
       const status = document.querySelector('.statusbar');
       if (log.getBoundingClientRect().bottom < status.getBoundingClientRect().bottom - 2)
@@ -1485,6 +1497,47 @@ async function run() {
     return;
   }
   // 长历史独立滚动；删除单项不回填关键词，也不应误删其他条目。
+  // 窗内查找和全局搜索共享词库，回填不自动执行，也不改变另一个输入框。
+  if (process.argv[3] === 'shared-history') {
+    await open(files.slice(0, 3));
+    p.setDefaultTimeout(4500);
+    await p.waitForFunction(() => views.all.data?.count === 6 && !projectLoading);
+    await p.fill('#keyword', 'needle');
+    await p.press('#keyword', 'Enter');
+    await p.waitForFunction(() => views.hit.data?.count === 3 && !queryPending);
+    for (const name of ['hit', 'all']) {
+      await p.evaluate((name) => {
+        applyDisplay({ ...displayOptions, layout: name });
+        $(name + '-find-toggle').click();
+      }, name);
+      const field = '#' + name + '-find-query';
+      await p.waitForSelector(field);
+      await p.fill(field, 'nee');
+      await p.waitForSelector('#keyword-suggestions button');
+      await p.press(field, 'ArrowDown');
+      await p.press(field, 'Enter');
+      assert.equal(await p.inputValue(field), 'needle');
+      const value = name === 'hit' ? 'ActivityManager' : 'sample';
+      await p.fill(field, value);
+      await p.press(field, 'Enter');
+      await p.waitForFunction((v) => window.recentTerms?.[0] === v, value);
+      await p.click('#' + name + '-find-history');
+      await p.locator('.history-entry button:first-child').last().click();
+      assert.equal(await p.inputValue(field), 'needle');
+      await p.click('#' + name + '-find-close');
+    }
+    await p.evaluate(() => api['search-history']({ text: 'outside' }));
+    await p.click('#search-history');
+    await p.waitForFunction(() => document.querySelectorAll('.history-entry').length === 4);
+    assert.deepEqual(await p.locator('.history-entry button:first-child').allTextContents(), [
+      'outside',
+      'sample',
+      'ActivityManager',
+      'needle',
+    ]);
+    console.log('PASS shared history');
+    return;
+  }
   if (process.argv[3] === 'history-delete') {
     await open([]);
     await p.evaluate(async () => {
@@ -2011,6 +2064,7 @@ async function run() {
     );
     await p.click('#result-history');
     await p.waitForTimeout(300);
+    assert.equal(await p.locator('.review-item').count(), 2);
     await p.locator('.result-menu').screenshot({ path: 'build/history.png' });
     await p.locator('.review-item').last().click();
     await p.waitForFunction(() => views.hit.data?.rows[0]?.id === 2);

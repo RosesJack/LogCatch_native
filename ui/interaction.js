@@ -188,11 +188,14 @@
   suggestions.hidden = true;
   suggestions.setAttribute('role', 'listbox');
   document.body.append(suggestions);
-  input.setAttribute('aria-controls', suggestions.id);
-  input.setAttribute('aria-autocomplete', 'list');
-  input.autocomplete = 'off';
-  // 清除草稿不更动已提交的筛选条件，也不触发一次查询。
-  const capsule = input.closest('.search-capsule');
+  // 全部日志、命中窗口和顶部关键词框共用一份候选数据及一个浮层。
+  let field = input;
+  const fields = [input, $('all-find-query'), $('hit-find-query')];
+  for (const target of fields) {
+    target.setAttribute('aria-controls', suggestions.id);
+    target.setAttribute('aria-autocomplete', 'list');
+    target.autocomplete = 'off';
+  }
   const clearDraft = make('button', 'keyword-clear');
   clearDraft.type = 'button';
   clearDraft.dataset.tip = tr('清空输入', 'Clear input');
@@ -212,19 +215,20 @@
   function dismiss() {
     suggestions.hidden = true;
     cursor = -1;
-    input.setAttribute('aria-expanded', 'false');
-    input.removeAttribute('aria-activedescendant');
+    field.setAttribute('aria-expanded', 'false');
+    field.removeAttribute('aria-activedescendant');
   }
   function accept(text) {
-    input.value = text;
-    input.focus();
-    input.setSelectionRange(text.length, text.length);
+    field.value = text;
+    if (field !== input) field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.focus();
+    field.setSelectionRange(text.length, text.length);
     dismiss();
   }
   function suggest() {
     dismiss();
-    const q = input.value.trim().toLowerCase();
-    if (!q || composing || document.activeElement !== input) return;
+    const q = field.value.trim().toLowerCase();
+    if (!q || composing || document.activeElement !== field) return;
     const terms = new Map();
     for (const [list, source] of [
       [favorites, tr('收藏', 'Favorite')],
@@ -232,7 +236,7 @@
     ]) {
       for (const text of list) {
         const start = text.toLowerCase().indexOf(q);
-        if (start >= 0 && text !== input.value && !terms.has(text))
+        if (start >= 0 && text !== field.value && !terms.has(text))
           terms.set(text, { source, start });
         if (terms.size >= 8) break;
       }
@@ -261,7 +265,7 @@
       option.onclick = () => accept(text);
       suggestions.append(option);
     }
-    const rect = capsule.getBoundingClientRect();
+    const rect = field.closest('.search-capsule,.find-field').getBoundingClientRect();
     Object.assign(suggestions.style, {
       left: rect.left + 'px',
       top: rect.bottom + 6 + 'px',
@@ -269,59 +273,79 @@
       maxHeight: Math.min(300, innerHeight - rect.bottom - 16) + 'px',
     });
     suggestions.hidden = false;
-    input.setAttribute('aria-expanded', 'true');
+    field.setAttribute('aria-expanded', 'true');
   }
-  input.addEventListener('focus', () => {
-    api
-      .favorites({ type: 'list' })
-      .then((items) => {
-        favorites = items.flatMap((item) => item.rules.map((r) => r.text));
-        suggest();
-      })
-      .catch(() => {});
-  });
-  input.addEventListener('input', suggest);
-  input.addEventListener('blur', dismiss);
   window.addEventListener('resize', dismiss);
-  input.addEventListener('compositionstart', () => {
-    composing = true;
-    dismiss();
-  });
-  input.addEventListener('compositionend', () => {
-    composing = false;
-    suggest();
-  });
-  input.addEventListener(
-    'keydown',
-    (e) => {
-      if (e.isComposing || composing) {
-        if (e.key === 'Enter') e.stopImmediatePropagation();
-        return;
-      }
-      if (suggestions.hidden) return;
-      const opts = [...suggestions.children];
-      if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
-        cursor =
-          cursor < 0
-            ? e.key === 'ArrowDown'
-              ? 0
-              : opts.length - 1
-            : (cursor + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
-        opts.forEach((n, i) => n.setAttribute('aria-selected', String(cursor === i)));
-        opts[cursor].scrollIntoView({ block: 'nearest' });
-        input.setAttribute('aria-activedescendant', opts[cursor].id);
-      } else if (e.key === 'Escape') dismiss();
-      else if ((e.key === 'Enter' || e.key === 'Tab') && cursor >= 0)
-        accept(opts[cursor].querySelector('span').textContent);
-      else {
-        if (e.key === 'Enter' || e.key === 'Tab') dismiss();
-        return;
-      }
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    },
-    true,
-  );
+  for (const target of fields) {
+    target.addEventListener('focus', () => {
+      field = target;
+      composing = false;
+      const draft = field.value;
+      const before = window.recentTerms;
+      api['search-history']()
+        .then((rows) => {
+          if (
+            field !== target ||
+            document.activeElement !== target ||
+            before !== window.recentTerms
+          )
+            return;
+          window.updateSearchHistory(rows);
+          if (field.value !== draft && cursor < 0 && suggestions.hidden) suggest();
+        })
+        .catch(() => {});
+      api
+        .favorites({ type: 'list' })
+        .then((items) => {
+          favorites = items.flatMap((item) => item.rules.map((r) => r.text));
+          if (field === target && field.value !== draft && cursor < 0) suggest();
+        })
+        .catch(() => {});
+    });
+    target.addEventListener('input', () => {
+      if (document.activeElement === target) suggest();
+    });
+    target.addEventListener('blur', dismiss);
+    target.addEventListener('compositionstart', () => {
+      composing = true;
+      dismiss();
+    });
+    target.addEventListener('compositionend', () => {
+      composing = false;
+      suggest();
+    });
+    target.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.isComposing || composing) {
+          if (e.key === 'Enter') e.stopImmediatePropagation();
+          return;
+        }
+        if (suggestions.hidden) return;
+        const opts = [...suggestions.children];
+        if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+          cursor =
+            cursor < 0
+              ? e.key === 'ArrowDown'
+                ? 0
+                : opts.length - 1
+              : (cursor + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+          opts.forEach((n, i) => n.setAttribute('aria-selected', String(cursor === i)));
+          opts[cursor].scrollIntoView({ block: 'nearest' });
+          field.setAttribute('aria-activedescendant', opts[cursor].id);
+        } else if (e.key === 'Escape') dismiss();
+        else if ((e.key === 'Enter' || e.key === 'Tab') && cursor >= 0)
+          accept(opts[cursor].querySelector('span').textContent);
+        else {
+          if (e.key === 'Enter' || e.key === 'Tab') dismiss();
+          return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      true,
+    );
+  }
   // 双击定位文本节点，跨越关键词高亮标签，跳过行号和文件名。
   const token =
     /https?:\/\/[^\s<>"'，。]+|\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?|[\w$]+(?:\.[\w$-]+)*/gi;

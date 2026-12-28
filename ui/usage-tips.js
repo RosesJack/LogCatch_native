@@ -4,6 +4,8 @@
   const tips = [
     L('tipEmptyStart'),
     L('tipImmersive'),
+    L('tipSharedHistory'),
+    L('tipGroupActions'),
     L('tipHistoryDelete'),
     L('tipAutoAll'),
     L('tipQuickGuide'),
