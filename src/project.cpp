@@ -155,7 +155,7 @@ Project::Project(const Launch& args) : root(args.root) {
     else if (!args.fresh && args.paths.empty()) {
         auto previous = str(readJson(root / "last-project.json"), "id");
         if (!claim(previous) && previous.empty()) {
-            for (const auto& row : list())
+            for (const auto& row : list(true))
                 if (!flag(row, "active") && claim(str(row, "id")))
                     break;
         }
@@ -266,7 +266,7 @@ uint64_t Project::bytes() const {
     return diskUsage(dir);
 }
 
-Json Project::list() const {
+Json Project::list(bool quick, bool sizesOnly) const {
     auto names = readJson(root / "project-names.json");
     auto result = array;
     for (const auto& folder : fs::directory_iterator(cache)) {
@@ -275,13 +275,22 @@ Json Project::list() const {
             continue;
         try {
             auto p = directory(key);
-            auto info = readJson(p / "project.json");
+            auto info = sizesOnly ? Json{{"id", key}, {"files", array}} : readJson(p / "project.json");
             if (str(info, "id") != key || !info["files"].is_array() || flag(info, "cleared"))
                 continue;
-            info["name"] = names.value(key, "");
-            info["current"] = id == key;
-            info["active"] = key == id || active(p);
+            if (!sizesOnly) {
+                info["name"] = names.value(key, "");
+                info["current"] = id == key;
+                info["active"] = key == id || active(p);
+            }
             info["breakdown"] = array;
+            // 首屏与启动恢复只读取项目元数据，空间统计稍后按 ID 合并。
+            if (quick) {
+                info.erase("query");
+                info.erase("inactiveFiles");
+                result.push_back(std::move(info));
+                continue;
+            }
             uint64_t archiveBytes = 0;
             try {
                 archiveBytes = archiveUsage(p);
@@ -294,6 +303,8 @@ Json Project::list() const {
         } catch (...) {
         }
     }
+    if (sizesOnly)
+        return result;
     std::sort(result.begin(), result.end(),
               [](const Json& a, const Json& b) { return a.at("createdAt") > b.at("createdAt"); });
     return result;

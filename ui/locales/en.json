@@ -1,4 +1,9 @@
 {
+  "groupRename": "Rename group",
+  "groupDelete": "Delete group",
+  "groupKeep": "Favorites will move to Ungrouped and will not be deleted.",
+  "groupMissing": "Group no longer exists. Reopen Favorites.",
+  "groupDuplicate": "Group name already exists.",
   "projectGuide": "Quick start ↗",
   "projectOpenError": "Could not open GitHub.",
   "tipImmersive": "By default, scrolling one screen hides the bars. Press Esc to restore. Auto-hide and blur can be turned off separately in Preferences.",

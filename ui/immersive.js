@@ -48,11 +48,11 @@
   const reveal = () => setHidden(false);
   // 毛玻璃与自动收起独立，工具栏尺寸变化才重新测量。
   function measure() {
-    const top = grid.getBoundingClientRect().top - parseFloat(getComputedStyle(grid).marginTop);
+    const top = Math.max(0, grid.offsetTop - parseFloat(getComputedStyle(grid).marginTop));
     const bottom = status.offsetHeight;
     const stacked = root.dataset.layout === 'stacked';
     const reversed = grid.querySelector('.panels').classList.contains('panes-reversed');
-    const sizes = panes.map((p) => p.head.getBoundingClientRect().height);
+    const sizes = panes.map((p) => p.head.offsetHeight);
     const set = (node, key, value) => {
       const px = value + 'px';
       if (node.style.getPropertyValue(key) !== px) node.style.setProperty(key, px);
@@ -139,7 +139,14 @@
   measure();
   const sizing = new ResizeObserver(measure);
   for (const bar of [...bars, grid]) sizing.observe(bar);
+  // 动画临时类不应重置手动收起状态或强制读取布局。
+  const currentLayout = () =>
+    root.dataset.layout + grid.querySelector('.panels').classList.contains('panes-reversed');
+  let layoutKey = currentLayout();
   const layout = new MutationObserver(() => {
+    const key = currentLayout();
+    if (key === layoutKey) return;
+    layoutKey = key;
     reveal();
     measure();
   });
@@ -174,10 +181,13 @@
         if (e.deltaY && !e.ctrlKey && !e.shiftKey && !e.target.closest('.around-scroll')) arm(log);
       });
       listen(log, 'pointerdown', (e) => {
-        if (
-          e.pointerType === 'touch' ||
-          e.clientX >= log.getBoundingClientRect().left + log.clientWidth
-        ) {
+        // 拖动滑块时保持轨道和工具栏不动，跟随状态仍由日志窗口处理。
+        if (e.clientX >= log.getBoundingClientRect().left + log.clientWidth) {
+          tracking = null;
+          drag = null;
+          return;
+        }
+        if (e.pointerType === 'touch' && !e.target.closest('.around-scroll')) {
           drag = log;
           arm(log);
         }
@@ -227,11 +237,13 @@
     toggle.classList.remove('follow-holding');
   }
   toggle.setAttribute('aria-pressed', 'false');
+  // 捕获指针后，按压期间图标更新或轻微移动不会吞掉松手点击。
   toggle.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || !event.isPrimary) return;
     cancelHold();
     held = false;
     pointer = event.pointerId;
+    if (event.isTrusted) toggle.setPointerCapture(pointer);
     toggle.classList.add('follow-holding');
     timer = setTimeout(() => {
       held = true;
@@ -253,7 +265,20 @@
       );
     }, 550);
   });
-  for (const type of ['pointerleave', 'pointerup', 'pointercancel'])
+  toggle.addEventListener('pointermove', (event) => {
+    if (pointer !== event.pointerId) return;
+    const r = toggle.getBoundingClientRect();
+    if (
+      event.clientX < r.left - 5 ||
+      event.clientX > r.right + 5 ||
+      event.clientY < r.top - 5 ||
+      event.clientY > r.bottom + 5
+    ) {
+      cancelHold();
+      held = true;
+    }
+  });
+  for (const type of ['lostpointercapture', 'pointerup', 'pointercancel'])
     toggle.addEventListener(type, (event) => {
       if (pointer === event.pointerId) cancelHold();
     });
@@ -296,5 +321,10 @@
   window.addEventListener('resize', reveal);
   window.setLogGlass = (enabled) => root.classList.toggle('glass-off', !enabled);
   window.setLogGlass(localStorage.getItem('log-glass') !== 'off');
+  // 多项目共享设置，其他窗口保存偏好后立即同步。
+  window.addEventListener('storage', ({ key, newValue }) => {
+    if (key === 'immersive-mode') window.setImmersiveReading(newValue !== 'off');
+    if (key === 'log-glass') window.setLogGlass(newValue !== 'off');
+  });
   window.setImmersiveReading(localStorage.getItem('immersive-mode') !== 'off');
 })();

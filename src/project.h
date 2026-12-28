@@ -29,7 +29,7 @@ public:
     string title() const;
     void rename(const string& key, const string& name);
     void launch(const Json& paths = array, const Json& capture = object) const;
-    Json list() const;
+    Json list(bool quick = false, bool sizesOnly = false) const;
     uint64_t bytes() const;
     Json open(const string& key);
     Json poll(const string& requestId);

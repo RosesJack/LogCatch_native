@@ -484,6 +484,9 @@ struct Writer {
     Writer(Path p, const Json& hdr)
         : target(p), f(p.wstring() + L".part", GENERIC_READ | GENERIC_WRITE, CREATE_ALWAYS) {
         auto h = hdr.dump();
+        // 对齐后仍须能用索引格式的 32 位长度表示，禁止截断后写入。
+        if (h.size() > UINT32_MAX - 3u)
+            fail("index header too large");
         u32 size = (u32)h.size();
         h.resize((size + 3) & ~3u);
         u32 words[2] = {0x4c430004, size};
@@ -541,6 +544,9 @@ struct Reader {
     // 显式偏移读取。每个工作线程独占一个缓冲和文件句柄。
     const char* load(const Path& path, u64 pos, u64 end) {
         auto& f = open(path);
+        // 损坏的块偏移不能回绕成较小的缓冲区长度。
+        if (end < pos || end - pos > UINT32_MAX)
+            fail("text0126");
         if (pos < base || end > limit) {
             u32 need = (u32)(end - pos);
             if (buffer.size() < need)
@@ -566,7 +572,10 @@ struct Reader {
     string_view text(const Block& b, u32 i, bool en) {
         auto off = b.pos(i);
         if (b.source->live()) {
-            auto n = b.nextPos(i) - off - liveHeader;
+            const auto next = b.nextPos(i);
+            if (off < base || next > limit || next < off || next - off < liveHeader)
+                fail("text0126");
+            auto n = next - off - liveHeader;
             return {buffer.data() + (off - base) + liveHeader, (size_t)n};
         }
         auto p = buffer.data() + (off - base);

@@ -1,4 +1,9 @@
 {
+  "groupRename": "重命名分组",
+  "groupDelete": "删除分组",
+  "groupKeep": "组内收藏将移至「未分组」，不会删除收藏。",
+  "groupMissing": "分组已不存在，请重新打开收藏。",
+  "groupDuplicate": "分组名称已存在",
   "projectGuide": "快速上手 ↗",
   "projectOpenError": "无法打开 GitHub。",
   "tipImmersive": "滚动一屏默认收起上下栏，按 Esc 恢复。偏好设置中可分别关闭自动收起和毛玻璃。",

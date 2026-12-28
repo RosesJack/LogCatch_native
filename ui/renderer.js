@@ -915,6 +915,34 @@ function renderView(name, data, force = false) {
     top = body.scrollTop,
     left = body.scrollLeft,
     fragment = document.createDocumentFragment();
+  // 阅读旧切片时仅更新末尾占位，避免每次实时追加都摘挂整屏行节点。
+  if (
+    !force &&
+    previous &&
+    !data.indexing &&
+    !previous.indexing &&
+    previous.revision === data.revision &&
+    previous.orderVersion === data.orderVersion &&
+    previous.start === data.start &&
+    data.rows.length &&
+    !$(name + '-follow').checked &&
+    data.rows.length === previous.rows.length &&
+    data.count > previous.count &&
+    previous.rows[0].id === data.rows[0].id &&
+    previous.rows.at(-1).id === data.rows.at(-1).id &&
+    body.lastElementChild?.classList.contains('scroll-space')
+  ) {
+    // 超长日志的占位缩放会随总行数变化。按浏览器实际像素差补偿，避免反复舍入造成漂移。
+    const firstRow = body.children[1];
+    const oldTop = previous.scale !== scale ? firstRow.getBoundingClientRect().top : null;
+    if (oldTop !== null) body.firstElementChild.style.height = data.start * scale + 'px';
+    body.lastElementChild.style.height =
+      Math.max(0, (data.count - data.start - data.rows.length) * scale) + 'px';
+    if (oldTop !== null) body.scrollTop += firstRow.getBoundingClientRect().top - oldTop;
+    if (String(previous.lastLineId).length !== String(data.lastLineId).length)
+      body.style.setProperty('--line-number-width', String(data.lastLineId).length + 'ch');
+    return;
+  }
   // 以当前窗口完整结果集的最大行号定宽，ch 随日志字体和字号缩放。
   const digits = String(data.lastLineId ?? data.count).length;
   body.style.setProperty('--line-number-width', digits + 'ch');
@@ -927,7 +955,7 @@ function renderView(name, data, force = false) {
           (n) => n.offsetTop + n.offsetHeight > top && n.offsetTop < top + body.clientHeight,
         )
       : null;
-  const offset = anchor ? anchor.offsetTop - top : 0;
+  const offset = anchor ? anchor.getBoundingClientRect().top : 0;
   // 相同行号在新数据源或不同排序下可能指向不同内容，只有两个版本均未变化时才复用 DOM 节点。
   if (name === 'hit') window.resultReview?.beforeRender();
   const reusable = new Map(
@@ -1083,7 +1111,7 @@ function renderView(name, data, force = false) {
     !force && $(name + '-follow').checked
       ? body.scrollHeight
       : anchor && body.contains(anchor)
-        ? anchor.offsetTop - offset
+        ? body.scrollTop + (anchor.getBoundingClientRect().top - offset)
         : Math.min(top, Math.max(0, body.scrollHeight - body.clientHeight));
   if (data.seek) {
     const { position, ratio } = data.seek;
@@ -1376,6 +1404,7 @@ for (const name of ['all', 'hit']) {
   };
   $(name + '-follow').onchange = () => {
     distance = 0;
+    ++sizeGeneration;
     if (!$(name + '-follow').checked) stopFollowing(name);
     else window.resetUnread?.(name);
     views[name].page = $(name + '-follow').checked ? 'last' : views[name].data?.page || 1;
@@ -1387,35 +1416,68 @@ for (const name of ['all', 'hit']) {
   const viewport = $(name + '-body');
   let start = 0,
     distance = 0;
+  function upward(pixels) {
+    const follow = $(name + '-follow');
+    if (
+      views[name].pinned ||
+      !follow.checked ||
+      !$('live-dot').classList.contains('live') ||
+      pixels <= 0
+    ) {
+      distance = 0;
+      return;
+    }
+    const now = performance.now();
+    if (!distance || now - start > 450) {
+      start = now;
+      distance = 0;
+    }
+    distance += pixels;
+    if (distance >= 240) {
+      follow.checked = false;
+      follow.onchange();
+    }
+  }
   viewport.addEventListener(
     'wheel',
     (event) => {
-      const follow = $(name + '-follow');
-      if (
-        views[name].pinned ||
-        !follow.checked ||
-        !$('live-dot').classList.contains('live') ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.deltaY >= 0 ||
-        viewport.scrollTop <= 0
-      ) {
-        distance = 0;
-        return;
-      }
-      const now = performance.now();
-      if (!distance || now - start > 450) {
-        start = now;
-        distance = 0;
-      }
+      if (event.ctrlKey || event.shiftKey || viewport.scrollTop <= 0) return;
       const unit =
         event.deltaMode === 1 ? logRowHeight() : event.deltaMode === 2 ? viewport.clientHeight : 1;
-      distance -= event.deltaY * unit;
-      if (distance >= 240) {
-        distance = 0;
-        follow.checked = false;
-        follow.onchange();
-      }
+      upward(-event.deltaY * unit);
+    },
+    { passive: true },
+  );
+  // WebView2 原生滚动条会接管按下事件，在进入轨道时记录滚动起点。
+  let onTrack = false,
+    last = 0;
+  const detect = (e) => {
+    if (e.buttons && onTrack) return;
+    // 正文上的高频移动无需同步测量布局。
+    if (e.target !== viewport) {
+      onTrack = false;
+      return;
+    }
+    onTrack =
+      e.target === viewport &&
+      e.clientX >= viewport.getBoundingClientRect().left + viewport.clientWidth;
+    last = viewport.scrollTop;
+  };
+  viewport.addEventListener('pointerdown', detect);
+  viewport.addEventListener('pointermove', detect);
+  viewport.addEventListener('pointerleave', (e) => {
+    if (!e.buttons) onTrack = false;
+  });
+  window.addEventListener('pointerup', () => {
+    onTrack = false;
+  });
+  viewport.addEventListener(
+    'scroll',
+    () => {
+      if (!onTrack) return;
+      const top = viewport.scrollTop;
+      upward(last - top);
+      last = top;
     },
     { passive: true },
   );
@@ -2329,14 +2391,49 @@ createGroup.append(
 );
 document.querySelector('.favorite-save').append(createGroup);
 // 使用同一套主题对话框，创建空分组时无需先创建一条收藏。
-createGroup.onclick = () => {
+createGroup.onclick = () => editGroup('create');
+function editGroup(mode) {
+  let old = favoriteGroup.value.slice(1);
+  const deleting = mode === 'delete';
+  const title =
+    mode === 'create'
+      ? filterEn
+        ? 'New group'
+        : '新建分组'
+      : deleting
+        ? L('groupDelete')
+        : L('groupRename');
   const dialog = document.createElement('dialog');
   dialog.className = 'app-question';
   dialog.id = 'favorite-group-dialog';
-  dialog.innerHTML = `<form><strong>${filterEn ? 'New group' : '新建分组'}</strong>
+  dialog.innerHTML = `<form><strong>${title}</strong>
  <input required maxlength="48" placeholder="${filterEn ? 'Group name' : '分组名称'}">
  <div class="question-actions"><button type="button">${filterEn ? 'Cancel' : '取消'}</button><button class="primary">${filterEn ? 'Create' : '新建'}</button></div></form>`;
   const input = dialog.querySelector('input');
+  const submit = dialog.querySelector('.primary');
+  // 即使正在查看全部收藏，也可直接选择要管理的分组。
+  if (mode !== 'create') {
+    const target = document.createElement('select');
+    target.setAttribute('aria-label', filterEn ? 'Group' : '分组');
+    for (const option of Array.from(favoriteGroup.options).slice(2))
+      target.add(new Option(option.text, option.value.slice(1)));
+    if (old) target.value = old;
+    target.onchange = () => {
+      old = target.value;
+      input.value = old;
+      input.setCustomValidity('');
+    };
+    input.before(target);
+    target.onchange();
+  }
+  if (deleting) {
+    input.disabled = input.hidden = true;
+    const note = document.createElement('p');
+    note.textContent = L('groupKeep');
+    input.after(note);
+    submit.className = 'danger';
+    submit.textContent = L('text0057');
+  } else if (mode === 'rename') submit.textContent = filterEn ? 'Save' : '保存';
   dialog.querySelector('button').onclick = () => dialog.close();
   dialog.onkeydown = (e) => e.stopPropagation();
   dialog.onclose = () => dialog.remove();
@@ -2345,13 +2442,25 @@ createGroup.onclick = () => {
     const group = input.value.trim();
     if (!group) return input.focus();
     try {
-      emptyGroups = await api.favorites({ type: 'add-group', group });
+      submit.disabled = true;
+      if (mode === 'create') emptyGroups = await api.favorites({ type: 'add-group', group });
+      else {
+        const result = await api.favorites({ type: mode + '-group', old, group });
+        favoriteItems = result.items;
+        emptyGroups = result.groups;
+      }
       dialog.close();
       $('favorite-search').value = '';
       renderFavorites();
-      favoriteGroup.value = '+' + group;
+      favoriteGroup.value = deleting ? '-' : '+' + group;
       renderFavorites();
     } catch (error) {
+      submit.disabled = false;
+      if (deleting) {
+        dialog.close();
+        window.showLogTip(error.message);
+        return;
+      }
       input.setCustomValidity(error.message);
       input.reportValidity();
     }
@@ -2359,8 +2468,25 @@ createGroup.onclick = () => {
   input.oninput = () => input.setCustomValidity('');
   document.body.append(dialog);
   dialog.showModal();
-  input.focus();
-};
+  if (deleting) dialog.querySelector('button').focus();
+  else input.select();
+}
+const groupActions = document.createElement('div');
+groupActions.className = 'group-actions';
+for (const [mode, label, path] of [
+  ['rename', 'groupRename', 'M4 20h4L20 8l-4-4L4 16zM13 7l4 4'],
+  ['delete', 'groupDelete', 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
+]) {
+  const b = document.createElement('button');
+  b.title = L(label);
+  b.setAttribute('aria-label', b.title);
+  b.append(
+    favoriteIcon(path),
+    mode === 'rename' ? (filterEn ? 'Rename' : '重命名') : filterEn ? 'Delete' : '删除',
+  );
+  b.onclick = () => editGroup(mode);
+  groupActions.append(b);
+}
 const favoriteFilters = document.createElement('div');
 favoriteFilters.className = 'favorite-filters';
 $('favorite-search').before(favoriteFilters);
@@ -2370,7 +2496,7 @@ favoriteField.append(
   favoriteIcon('M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM15 15l6 6'),
   $('favorite-search'),
 );
-favoriteFilters.append(favoriteGroup, favoriteField);
+favoriteFilters.append(favoriteGroup, groupActions, favoriteField);
 favoriteGroup.onchange = renderFavorites;
 function renderFavorites() {
   const selectedGroup = favoriteGroup.value;
@@ -2385,6 +2511,7 @@ function renderFavorites() {
   );
   favoriteGroup.value = selectedGroup;
   if (favoriteGroup.selectedIndex < 0) favoriteGroup.selectedIndex = 0;
+  for (const button of groupActions.children) button.disabled = !groups.length;
   const list = $('favorite-list'),
     query = $('favorite-search').value.trim().toLowerCase();
   list.replaceChildren();
@@ -2945,8 +3072,10 @@ function applyDisplay(options, swapping = false) {
     requestAnimationFrame(() => {
       if (displayOptions !== options || locationToReveal) return;
       const body = $(name + '-body');
-      if ($(name + '-follow').checked) body.scrollTop = body.scrollHeight;
-      window.trackLog?.(name);
+      const data = views[name].data;
+      if ($(name + '-follow').checked && data && data.start + data.rows.length >= data.count)
+        body.scrollTop = body.scrollHeight;
+      window.trackLog?.(name, true);
     });
     return;
   }

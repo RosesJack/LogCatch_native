@@ -149,6 +149,28 @@ Json Settings::favorites(const Json& input, const fs::path& file) {
             writeJson(groupsPath, groups);
         return groups;
     };
+    // 只修改该组引用，删除分组时保留所有收藏和匹配规则。跨窗口修改以锁内的最新数据为准。
+    if (type == "rename-group" || type == "delete-group") {
+        auto groups = rememberGroups("");
+        const auto old = str(input, "old");
+        const auto target = type == "delete-group" ? string{} : cut(str(input, "group"), 48);
+        auto pos = std::find(groups.begin(), groups.end(), old);
+        require(!old.empty() && pos != groups.end(), "groupMissing");
+        if (type == "rename-group") {
+            require(!target.empty(), "text0133");
+            require(old == target || std::find(groups.begin(), groups.end(), target) == groups.end(),
+                    "groupDuplicate");
+            *pos = target;
+        } else {
+            groups.erase(pos);
+        }
+        for (auto& item : items)
+            if (str(item, "group") == old)
+                item["group"] = target;
+        writeJson(path, items);
+        writeJson(groupsPath, groups);
+        return {{"groups", groups}, {"items", items}};
+    }
     if (type == "groups" || type == "add-group") {
         const auto group = cut(str(input, "group"), 48);
         if (type == "add-group")

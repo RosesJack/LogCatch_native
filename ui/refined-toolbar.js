@@ -267,6 +267,10 @@
     const caption = followBox.closest('label');
     const arrows = latest.innerHTML;
     const pin = icon('<path d="m14 3 7 7-3 1-4 5 1 3-10-10 3 1 5-4zM10 14l-7 7"/>');
+    const pinNotice = (message) => {
+      const label = $(name + '-panel').querySelector('.panel-head strong')?.textContent || name;
+      window.showLogTip(message, undefined, label + ' · ' + message);
+    };
     const view = views[name];
     view.setPinned = (value) => {
       view.pinned = value;
@@ -310,7 +314,7 @@
             ],
             { duration: 160, easing: 'ease-out' },
           );
-          window.showLogTip(L(view.pinned ? 'followPinOn' : 'followPinOff'));
+          pinNotice(L(view.pinned ? 'followPinOn' : 'followPinOff'));
         }, 550);
       });
       for (const type of ['pointerleave', 'pointercancel', 'pointerup'])
@@ -330,7 +334,7 @@
             event.stopImmediatePropagation();
           } else if (target === latest && view.pinned) {
             view.setPinned(false);
-            window.showLogTip(L('followPinOff'));
+            pinNotice(L('followPinOff'));
           }
         },
         true,

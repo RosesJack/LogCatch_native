@@ -476,6 +476,14 @@
     await paint(ctx);
   }
   // 保留命中行本身作为容器，避免改变虚拟列表的节点顺序。内层有独立的滚动位置。
+  // 玻璃工具栏覆盖在滚动层上方。用实际留白计算可读范围，兼容分屏和手动收起。
+  function previewBounds() {
+    const rect = hit.getBoundingClientRect(),
+      style = getComputedStyle(hit);
+    const top = rect.top + hit.clientTop + parseFloat(style.paddingTop);
+    const bottom = rect.top + hit.clientTop + hit.clientHeight - parseFloat(style.paddingBottom);
+    return { top, bottom, height: Math.max(0, bottom - top) };
+  }
   function place(ctx) {
     if (gap !== ctx || !hit.clientWidth || !hit.clientHeight) return;
     const line = rowFor(ctx.id);
@@ -484,9 +492,10 @@
       line.classList.add('context-open');
       line.append(ctx.panel);
     }
+    const available = previewBounds().height;
     const h = Math.min(
-      hit.clientHeight - 4,
-      Math.max(108, Math.min(hit.clientHeight * 0.54, ctx.count * ctx.height + 53)),
+      Math.max(0, available - 4),
+      Math.max(108, Math.min(available * 0.54, ctx.count * ctx.height + 53)),
     );
     ctx.panel.style.width = hit.clientWidth + 'px';
     ctx.panel.style.height = h + 'px';
@@ -496,13 +505,13 @@
   function unfold(ctx, previous) {
     const line = rowFor(ctx.id);
     if (!line) return;
-    const rect = hit.getBoundingClientRect();
+    const rect = previewBounds();
     const h = line.offsetHeight;
     const upper = Math.max(
       0,
       Math.min(h - previous.height, previous.top - rect.top, (h - previous.height) / 2),
     );
-    const aim = Math.max(rect.top, Math.min(previous.top - upper, rect.top + hit.clientHeight - h));
+    const aim = Math.max(rect.top, Math.min(previous.top - upper, rect.bottom - h));
     hit.scrollTop += line.getBoundingClientRect().top - aim;
     const current = line.getBoundingClientRect();
     const a = Math.max(0, Math.min(h - previous.height, previous.top - current.top));

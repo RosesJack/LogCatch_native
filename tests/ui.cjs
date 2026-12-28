@@ -1143,6 +1143,13 @@ async function run() {
     await p.waitForFunction(() => !$('preferences-dialog').open);
     assert.ok(await p.evaluate(async () => (await api['capture-limits']()).rolling));
     await p.click('#import-summary');
+    // 先验证联想和历史，再切换正则和范围，确认选项按钮不受弹层影响。
+    await p.fill('.file-filter input', '1');
+    await p.waitForSelector('.file-recent button');
+    await p.keyboard.press('Enter');
+    await p.fill('.file-filter input', '');
+    assert.equal(await p.locator('.file-recent button').first().textContent(), '1');
+    await p.locator('.file-recent button').last().click();
     await p.fill('.file-filter input', '^1');
     assert.ok(
       await p.evaluate(() => {
@@ -1210,6 +1217,22 @@ async function run() {
     await p.selectOption('#favorite-group', '+Other');
     await p.waitForSelector('.favorite-card');
     assert.equal(await p.inputValue('.favorite-move'), '+Other');
+    // 删除分组不能删除该组的条件。
+    await p.selectOption('#favorite-group', '');
+    await p.click('.group-actions button:first-child');
+    await p.selectOption('#favorite-group-dialog select', 'Other');
+    await p.fill('#favorite-group-dialog input', 'Network');
+    await p.click('#favorite-group-dialog .primary');
+    await p.waitForFunction(() => $('favorite-group').value === '+Network');
+    assert.equal(await p.inputValue('.favorite-move'), '+Network');
+    await p.click('.group-actions button:last-child');
+    await p.click('#favorite-group-dialog .danger');
+    await p.waitForFunction(() => $('favorite-group').value === '-');
+    await p.waitForSelector('.favorite-card');
+    assert.equal(
+      await p.evaluate(async () => (await api.favorites({ type: 'list' }))[0].group),
+      '',
+    );
     for (const theme of ['midnight', 'dark']) {
       await p.selectOption('#theme-preset', theme, { force: true });
       await p.waitForFunction((t) => document.body.dataset.theme === t, theme);
@@ -1807,6 +1830,58 @@ async function run() {
     return;
   }
   // 中间命中，前后各留出超过预览上限的原文，覆盖跨分段快速拖动。
+  // 首尾命中行的展开区域都应避开上下栏，拖动滑块不应改变布局。
+  if (process.argv[3] === 'preview-edges') {
+    fs.writeFileSync(files[0], 'timeout sample\n'.repeat(180));
+    await open([files[0]]);
+    p.setDefaultTimeout(5000);
+    await p.waitForFunction(() => views.all.data?.count === 180 && !projectLoading);
+    await p.fill('#keyword', 'timeout');
+    await p.press('#keyword', 'Enter');
+    await p.waitForFunction(
+      () => views.hit.data?.count === 180 && !document.querySelector('.panel-swap-running'),
+    );
+    const [x, y] = await p.evaluate(() => {
+      const log = $('hit-body');
+      log.scrollTop = 0;
+      const r = log.getBoundingClientRect();
+      return [r.right - 6, r.top + parseFloat(getComputedStyle(log).paddingTop) + 25];
+    });
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    await p.mouse.move(x, y + 270, { steps: 12 });
+    await p.mouse.up();
+    await sleep(350);
+    assert.ok(
+      await p.evaluate(
+        () => $('hit-body').scrollTop > 500 && !document.body.classList.contains('immersive-away'),
+      ),
+    );
+    for (const bottom of [false, true]) {
+      await p.evaluate((end) => {
+        const log = $('hit-body');
+        log.scrollTop = end ? log.scrollHeight : 0;
+      }, bottom);
+      await sleep(120);
+      const arrows = p.locator('#hit-body .gap-toggle');
+      await (bottom ? arrows.last() : arrows.first()).evaluate((node) => node.click());
+      await p.waitForSelector('.around');
+      await sleep(300);
+      const margins = await p.evaluate(() => {
+        const preview = document.querySelector('.around').getBoundingClientRect();
+        return [
+          preview.top -
+            document.querySelector('#hit-panel .panel-head').getBoundingClientRect().bottom,
+          document.querySelector('.statusbar').getBoundingClientRect().top - preview.bottom,
+        ];
+      });
+      console.log('Margins', margins);
+      assert.ok(Math.min(...margins) >= -1);
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('.around', { state: 'detached' });
+    }
+    return;
+  }
   if (process.argv[3] === 'preview-scroll') {
     const sample = path.join(root, 'preview.log');
     fs.writeFileSync(

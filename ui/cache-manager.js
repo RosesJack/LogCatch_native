@@ -126,8 +126,11 @@
   function render() {
     resetEdit();
     const query = search.value.trim().toLowerCase();
-    visible = rows.filter((r) =>
-      [r.name, r.source, ...r.files].some((v) => v?.toLowerCase().includes(query)),
+    visible = rows.filter(
+      (r) =>
+        !query ||
+        [r.name, r.source].some((v) => v?.toLowerCase().includes(query)) ||
+        r.files.some((v) => v.toLowerCase().includes(query)),
     );
     selected = new Set(chosen().map((r) => r.id));
     list.replaceChildren();
@@ -153,11 +156,15 @@
         .join('、');
       title.textContent = [row.name, files || row.source].filter(Boolean).join(' · ') || row.id;
       title.title = title.textContent;
-      info.textContent =
-        (row.createdAt ? new Date(row.createdAt).toLocaleString() + ' · ' : '') +
-        size(row.bytes) +
-        (row.archiveBytes ? (en ? ' · Extracted ' : ' · 解压缓存 ') + size(row.archiveBytes) : '') +
-        (row.current ? L('text0067') : row.active ? L('text0068') : L('text0069'));
+      const describe = () =>
+        (info.textContent =
+          (row.createdAt ? new Date(row.createdAt).toLocaleString() + ' · ' : '') +
+          (row.bytes == null ? '…' : size(row.bytes)) +
+          (row.archiveBytes
+            ? (en ? ' · Extracted ' : ' · 解压缓存 ') + size(row.archiveBytes)
+            : '') +
+          (row.current ? L('text0067') : row.active ? L('text0068') : L('text0069')));
+      describe();
       heading.append(check, title, info);
       const details = document.createElement('details'),
         summary = document.createElement('summary');
@@ -172,14 +179,51 @@
         details.append(text);
       };
       card.append(heading, details);
+      card.refreshSize = () => {
+        describe();
+        if (details.open) {
+          details.querySelector('pre')?.remove();
+          details.ontoggle();
+        }
+      };
       list.append(card);
     }
     update();
   }
-  async function load(updated) {
-    rows = updated ?? (await api['project-caches']());
-    $('project-cache-total').textContent =
-      rows.length + L('text0064') + size(rows.reduce((n, r) => n + r.bytes, 0));
+  async function load(updated, quick = false) {
+    rows = updated ?? (await api['project-caches']({ quick }));
+    const total = () =>
+      ($('project-cache-total').textContent =
+        rows.length +
+        L('text0064') +
+        (rows.some((r) => r.bytes == null) ? '…' : size(rows.reduce((n, r) => n + r.bytes, 0))));
+    total();
+    // 不重绘卡片，保留用户的搜索、展开和编辑状态。
+    if (quick && rows.length) {
+      const snapshot = rows;
+      setTimeout(async () => {
+        if (rows !== snapshot || overlay.hidden) return;
+        try {
+          const sizes = await api['project-caches']({ sizesOnly: true });
+          if (rows !== snapshot || overlay.hidden) return;
+          const index = new Map(sizes.map((r) => [r.id, r]));
+          for (const row of rows) {
+            const stat = index.get(row.id);
+            if (stat)
+              Object.assign(row, {
+                bytes: stat.bytes,
+                archiveBytes: stat.archiveBytes,
+                breakdown: stat.breakdown,
+              });
+          }
+          total();
+          for (const card of list.children) card.refreshSize?.();
+        } catch {
+          if (rows === snapshot)
+            $('project-cache-total').textContent = en ? 'Size unavailable' : '空间统计不可用';
+        }
+      }, 100);
+    }
     selected.clear();
     render();
   }
@@ -248,6 +292,12 @@
   const close = () => {
     if (!busy) {
       overlay.hidden = true;
+      // 关闭后释放可能含数万条路径的详情及卡片闭包，使迟到的统计响应失效。
+      rows = [];
+      visible = [];
+      selected.clear();
+      resetEdit();
+      list.replaceChildren();
       $('toolbar-more').focus();
     }
   };
@@ -256,7 +306,7 @@
     if ($('toolbar-more').getAttribute('aria-expanded') === 'true') $('toolbar-more').click();
     overlay.hidden = false;
     search.value = '';
-    await run(load);
+    await run(() => load(undefined, true));
     search.focus();
   };
   $('project-cache-close').onclick = close;
@@ -279,7 +329,11 @@
         : '');
     // 解压日志是项目的读取来源，随项目一起清理，外部原包保留。
     const extracted = items.reduce((total, row) => total + (row.archiveBytes || 0), 0);
-    if (extracted)
+    if (items.some((row) => row.archiveBytes == null))
+      $('project-cache-warning').textContent += en
+        ? ' Extracted caches will also be deleted. Original archives are kept.'
+        : ' 解压缓存也会清理，原压缩包会保留。';
+    else if (extracted)
       $('project-cache-warning').textContent += en
         ? ' This includes ' + size(extracted) + ' of extracted cache. Original archives are kept.'
         : ' 其中包含 ' + size(extracted) + ' 解压缓存，原压缩包会保留。';

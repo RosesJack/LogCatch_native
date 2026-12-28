@@ -609,7 +609,111 @@
         page();
         list.scrollTop = next;
       };
-      search.oninput = render;
+      // 文件搜索独立保存近期确认的关键词，不为每个按键写入历史。
+      const keyStore = 'file-search-recent',
+        menu = el('div', '', 'file-recent');
+      field.append(menu);
+      menu.hidden = true;
+      let cleared = null,
+        recent = [],
+        cursor = -1,
+        options = [];
+      try {
+        const saved = JSON.parse(localStorage.getItem(keyStore));
+        if (Array.isArray(saved))
+          recent = saved.filter((v) => typeof v === 'string' && v.length <= 256).slice(0, 20);
+      } catch {}
+      function remember() {
+        const value = search.value.trim();
+        if (!value || value === cleared || value.length > 256 || !search.validity.valid) return;
+        recent = [value, ...recent.filter((v) => v !== value)].slice(0, 20);
+        try {
+          localStorage.setItem(keyStore, JSON.stringify(recent));
+        } catch {}
+      }
+      function suggest() {
+        menu.replaceChildren();
+        cursor = -1;
+        const key = search.value.trim().toLowerCase();
+        const values = new Set(
+          recent.filter((v) => v.toLowerCase().includes(key)).slice(0, key ? 4 : 10),
+        );
+        if (key && flags[1].ariaPressed !== 'true') {
+          for (const path of matches.slice(0, 40)) {
+            const full = display(path);
+            values.add(
+              scope.selectedIndex
+                ? full
+                : full
+                    .split(/[\\\/›]/)
+                    .pop()
+                    .trim(),
+            );
+            if (values.size >= 10) break;
+          }
+        }
+        options = [...values].map((value) => {
+          const item = el('button', value);
+          item.onclick = () => {
+            search.value = value;
+            render();
+            remember();
+            search.focus();
+            menu.hidden = true;
+          };
+          menu.append(item);
+          return item;
+        });
+        if (recent.length) {
+          const clear = el('button', t('清空文件搜索历史', 'Clear file search history'));
+          clear.onclick = () => {
+            recent = [];
+            cleared = search.value.trim();
+            try {
+              localStorage.removeItem(keyStore);
+            } catch {}
+            menu.hidden = true;
+          };
+          menu.append(clear);
+        }
+        menu.hidden = !menu.childElementCount;
+      }
+      menu.onmousedown = (e) => e.preventDefault();
+      search.oninput = () => {
+        cleared = null;
+        render();
+        suggest();
+      };
+      search.onclick = suggest;
+      search.onblur = () => {
+        remember();
+        menu.hidden = true;
+      };
+      search.onkeydown = (e) => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (!menu.hidden && cursor >= 0) options[cursor].click();
+          else {
+            remember();
+            menu.hidden = true;
+          }
+        } else if (e.key === 'Escape' && !menu.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          menu.hidden = true;
+        } else if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+          if (menu.hidden) suggest();
+          if (!options.length) return;
+          e.preventDefault();
+          options[cursor]?.classList.remove('current');
+          cursor =
+            (cursor + (e.key === 'ArrowUp' ? (cursor < 0 ? 0 : -1) : 1) + options.length) %
+            options.length;
+          options[cursor].classList.add('current');
+          options[cursor].scrollIntoView({ block: 'nearest' });
+        }
+      };
       box.append(header);
       if (plan.importPlan) {
         const totals = [t('本次扫描 ', 'Scanned ') + num(plan.found) + t(' 项', ' entries')];

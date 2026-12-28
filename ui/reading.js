@@ -258,7 +258,9 @@
 
   // 原生 scroll 事件已随绘制帧合并，直接接住这一帧，避免先绘制空白占位。
   // 其余来源仍合并到下一帧；滚动先到时取消重复测量。
-  window.trackLog = (name) => {
+  window.trackLog = (name, immediate = false) => {
+    // 切换窗口的首帧已在绘制回调内，不能再等下一帧才保护未加载区域。
+    if (immediate) return trackViewport(name);
     if (frames[name]) return;
     frames[name] = requestAnimationFrame(() => {
       frames[name] = 0;

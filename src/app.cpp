@@ -381,7 +381,7 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
         return true;
     }
     if (name == "project-caches")
-        return project.list();
+        return project.list(flag(input, "quick"), flag(input, "sizesOnly"));
     if (name == "project-open")
         return project.open(str(input, "id"));
     if (name == "project-window-state")

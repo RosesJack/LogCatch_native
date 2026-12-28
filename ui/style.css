@@ -8883,3 +8883,137 @@ body[data-theme] #reading-focus[aria-pressed='true'] {
   color: var(--ui-accent) !important;
   opacity: 1;
 }
+
+/* 限制浏览器自动滚入焦点时的滚动范围，竖向滑块只在可见区域移动。 */
+body.immersive main,
+body.immersive .reading-grid,
+body.immersive .panels,
+body.immersive .panels > .panel {
+  overflow: clip;
+}
+body.immersive .panel > .log-body {
+  scrollbar-color: auto;
+  overflow-anchor: none;
+}
+body.immersive:not(.immersive-away) .log-body::-webkit-scrollbar-track:vertical {
+  margin-top: var(--cover);
+  margin-bottom: calc(var(--glass-after) + var(--rail-height, 0px));
+}
+body.immersive .log-body::-webkit-scrollbar-button:vertical {
+  display: none;
+}
+body.immersive[data-theme]:not(.glass-off)
+  :is(.top-controls, #rules, .statusbar, .panel, .panel-head, .panels) {
+  border-block-color: transparent !important;
+  box-shadow: none !important;
+}
+body.immersive:not(.glass-off) main::before {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+body.immersive .panel button.unread-jump {
+  bottom: calc(var(--glass-after) + 23px);
+}
+body.immersive-away .panel button.unread-jump {
+  bottom: 12px;
+  right: 56px;
+}
+/* 二级页面的选择器共用主题色、基线和菜单留白。 */
+body[data-theme]
+  :is(dialog, .overlay, #theme-panel, #preferences-panel, #favorites-panel, .app-question)
+  select {
+  padding-block: 0 !important;
+  line-height: normal !important;
+  min-height: 32px;
+  align-items: center;
+  border-radius: var(--control-radius);
+  background-color: var(--ui-input);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+}
+@supports (appearance: base-select) {
+  body[data-theme]
+    :is(dialog, .overlay, #theme-panel, #preferences-panel, #favorites-panel, .app-question)
+    select {
+    display: inline-flex;
+    align-items: center;
+  }
+  body[data-theme] select::picker-icon {
+    margin-inline-start: auto;
+    align-self: center;
+  }
+  body[data-theme] select::picker(select) {
+    background: var(--ui-surface);
+    color: var(--ui-ink);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--control-radius);
+    padding: 4px;
+  }
+}
+.favorite-filters:has(.group-actions:not([hidden])) {
+  grid-template-columns: minmax(0, 32%) auto minmax(0, 1fr);
+}
+.group-actions:not([hidden]) {
+  display: flex;
+  gap: 2px;
+}
+#favorites-panel .group-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 32px;
+  white-space: nowrap;
+}
+.group-actions svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+}
+.file-search-field {
+  position: relative;
+}
+.file-recent {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 15;
+  max-height: 30vh;
+  overflow: auto;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--control-radius);
+  box-shadow: 0 6px 22px #0002;
+  padding: 4px;
+}
+#import-report .file-filter .file-recent button {
+  display: block;
+  width: 100%;
+  height: 30px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: left;
+  padding: 0 8px;
+  color: var(--ui-ink);
+  margin: 0;
+}
+.file-filter .file-recent button::before {
+  display: none;
+}
+#import-report .file-recent button:is(:hover, .current) {
+  background: color-mix(in srgb, var(--ui-accent) 16%, transparent);
+}
+
+/* 快速定位的模糊快照只覆盖正文，不能盖住面板标题、条件和底部轨道。 */
+body.immersive:not(.immersive-away) .panel > .seek-preview {
+  clip-path: inset(
+    calc(var(--glass-before) + var(--glass-head)) 0
+      calc(var(--glass-after) + var(--rail-height, 0px))
+  );
+}
+#favorite-group-dialog select {
+  width: 100%;
+  margin-top: 14px;
+}
