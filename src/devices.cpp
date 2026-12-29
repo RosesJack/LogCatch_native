@@ -615,6 +615,18 @@ struct Devices::Impl {
         queued = 0;
     }
 
+    // 在同一采集线程中写入首尾标记，PID/TID 以 0 区分设备进程，时间使用电脑本地时钟。
+    void captureMarker(bool begin, bool en, const string& source) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        char header[80];
+        std::snprintf(header, sizeof(header), "%02d-%02d %02d:%02d:%02d.%03d  0  0  I  LogCatch: ",
+                      t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+        const char* message = begin ? (en ? "▶ Live capture started" : "▶ 已开始采集实时日志")
+                                    : (en ? "■ Live capture stopped" : "■ 已停止采集实时日志");
+        publish({string(header) + message + " · " + source});
+    }
+
     void demo() {
         static constexpr const char* tags[] = {"ActivityManager: activity resumed",
                                                "Network: request completed in 28ms",
@@ -690,7 +702,7 @@ struct Devices::Impl {
         return code;
     }
 
-    void start(std::unique_ptr<Child> child, const string& name) {
+    void start(std::unique_ptr<Child> child, const string& name, string source) {
         std::lock_guard guard(lifecycle);
         stop();
         ResetEvent(cancel);
@@ -702,13 +714,18 @@ struct Devices::Impl {
             active = true;
         }
         try {
-            worker = std::thread([this, child = std::move(child)]() mutable {
+            // 固定本轮设备信息，断开连接或刷新设备列表后仍能写出对应的停止标记。
+            worker = std::thread([this, child = std::move(child), source = std::move(source)]() mutable {
                 DWORD code = 0;
                 try {
+                    const bool en = english.load();
+                    captureMarker(true, en, source);
                     if (child)
                         code = stream(*child);
                     else
                         demo();
+                    // stream 已刷新解码器中的末行。手动停止和设备流自然结束共用此出口。
+                    captureMarker(false, en, source);
                 } catch (const std::exception& e) {
                     std::lock_guard lock(state);
                     error = e.what();
@@ -818,7 +835,7 @@ Json Devices::call(const string& name, const Json& data, Json& settings, const s
     if (name == "start") {
         language(en);
         if (kind == "demo") {
-            impl_->start(nullptr, {});
+            impl_->start(nullptr, {}, en ? "Demo" : "演示日志");
             return nullptr;
         }
     }
@@ -856,6 +873,19 @@ Json Devices::call(const string& name, const Json& data, Json& settings, const s
     std::vector<wstring> args = adb ? std::vector<wstring>{L"-s", wide(id), L"logcat", L"-v", L"threadtime"}
                                     : std::vector<wstring>{L"-t", wide(id), L"hilog"};
     auto label = field(data, "label");
-    impl_->start(std::make_unique<Child>(exe, args), label.empty() ? id : label);
+    // 按采集协议区分系统，优先显示型号，并保留连接标识以区分同型号设备。
+    string source = adb ? "Android · " : (en ? "HarmonyOS NEXT · " : "鸿蒙 HarmonyOS NEXT · ");
+    if (adb) {
+        const auto pos = label.find("model:");
+        if (pos != string::npos) {
+            string_view rest(label);
+            rest.remove_prefix(pos + 6);
+            const auto model = token(rest);
+            if (!model.empty() && model != id)
+                source += string(model) + " · ";
+        }
+    }
+    source += id;
+    impl_->start(std::make_unique<Child>(exe, args), label.empty() ? id : label, std::move(source));
     return nullptr;
 }

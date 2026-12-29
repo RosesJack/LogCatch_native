@@ -40,5 +40,11 @@
     const value = match[1];
     return value === 'A' ? 'F' : value === 'TRACE' ? 'V' : value[0];
   }
-  return { logLevel };
+  // 仅识别采集器生成的固定头，普通正文中出现 LogCatch 不会触发整行强调。
+  function captureMarker(text) {
+    if (!text.startsWith('  0  0  I  LogCatch: ', 18)) return '';
+    const symbol = text[39];
+    return symbol === '▶' ? 'start' : symbol === '■' ? 'stop' : '';
+  }
+  return { logLevel, captureMarker };
 });

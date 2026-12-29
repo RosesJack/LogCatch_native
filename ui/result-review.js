@@ -416,6 +416,8 @@
     }
     highlight(text, r.text, r.highlights);
     const level = LogCatchLevels.logLevel(r.text);
+    const marker = LogCatchLevels.captureMarker(r.text);
+    if (marker) line.dataset.capture = marker;
     if (level) line.style.color = 'var(--ui-level' + level + ',var(--log-foreground))';
     line.append(number, text);
     return line;

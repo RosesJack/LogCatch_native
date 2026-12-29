@@ -1076,6 +1076,8 @@ function renderView(name, data, force = false) {
     // 定位后虚拟列表可能立即重建当前行，保留定位高亮。
     line.className = name === 'all' && row.id === historyCursor ? 'log-row located-row' : 'log-row';
     const level = LogCatchLevels.logLevel(row.text);
+    const marker = LogCatchLevels.captureMarker(row.text);
+    if (marker) line.dataset.capture = marker;
     if (level) line.dataset.level = level;
     line.dataset.id = row.id;
     const no = document.createElement(name === 'hit' ? 'button' : 'span');

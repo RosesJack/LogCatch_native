@@ -9193,3 +9193,17 @@ body .panel-head .find-field .find-history:is(:hover, [aria-expanded='true']) {
     justify-self: end;
   }
 }
+
+/* 采集边界用内侧色条和浅底强调，不改变行高、行号或选区。 */
+body[data-theme] :is(.log-row, .around-line)[data-capture] {
+  --marker-color: var(--ui-accent);
+  background-color: color-mix(in srgb, var(--marker-color) 13%, var(--log-background));
+  box-shadow: inset 3px 0 var(--marker-color);
+}
+body[data-theme] :is(.log-row, .around-line)[data-capture='stop'] {
+  --marker-color: var(--ui-levelW);
+}
+body[data-theme] [data-capture] > :is(.log-text, .around-text) {
+  font-weight: 600;
+  color: var(--marker-color) !important;
+}

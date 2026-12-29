@@ -2388,6 +2388,30 @@ async function run() {
   }
   // 即使已记住追加，采集期间及停止之后仍需明确选择是否覆盖。
   // 每次真实启停只产生一条项目通知，重复停止不应生成消息。
+  // 连续采集保留上一段的结束行，重复停止不应产生额外标记。
+  if (process.argv[3] === 'capture-markers') {
+    await open([]);
+    p.setDefaultTimeout(6000);
+    for (let i = 1; i <= 2; i++) {
+      await p.evaluate(() => $('demo').click());
+      await p.waitForFunction(
+        (n) => document.querySelectorAll('#all-body [data-capture=start]').length === n,
+        i,
+      );
+      await p.click('#stop');
+      await p.evaluate(() => api.stop());
+      await p.waitForFunction(
+        (n) => document.querySelectorAll('#all-body [data-capture=stop]').length === n,
+        i,
+      );
+    }
+    const marks = await p
+      .locator('#all-body [data-capture]')
+      .evaluateAll((rows) => rows.map((r) => r.dataset.capture));
+    assert.deepEqual(marks, ['start', 'stop', 'start', 'stop']);
+    console.log('PASS capture markers');
+    return;
+  }
   if (process.argv[3] === 'capture-notices') {
     await open([]);
     p.setDefaultTimeout(5000);

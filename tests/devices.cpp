@@ -201,12 +201,17 @@ int wmain(int argc, wchar_t** argv) {
     auto stats = api.stats();
     assert(stats["source"] == "Device stream ended (18)");
     assert(stats["error"].get<std::string>().ends_with("中文诊断"));
+    assert(sample.size() == 8 && sample.front().ends_with("LogCatch: ▶ Live capture started · Android · Pixel · usb1"));
+    assert(sample.back().ends_with("LogCatch: ■ Live capture stopped · Android · Pixel · usb1"));
+    sample.pop_back();
+    sample.erase(sample.begin());
     assert(sample.size() == 6 && sample[0].empty() && sample[1] == "first" && sample[2] == "中文");
     assert(sample[3] == std::string(16384, 'x') + " …[line truncated]");
     assert(sample[4] == "�tail" && sample[5] == "最后一行");
     api.stop();
 
     count = 0;
+    sample.clear();
     api.call("start", harmony, settings);
     auto probe = std::async(std::launch::async,
                             [&, copy = settings]() mutable { return api.call("devices", nullptr, copy); });
@@ -216,6 +221,8 @@ int wmain(int argc, wchar_t** argv) {
     api.stop();
     assert(!api.running() && GetTickCount64() - start < 1500);
     assert(api.stats()["source"] == "Stopped");
+    assert(sample.front().ends_with("Live capture started · HarmonyOS NEXT · 鸿蒙1"));
+    assert(sample.back().ends_with("Live capture stopped · HarmonyOS NEXT · 鸿蒙1"));
     assert(probe.get() == devices);
 
     count = 0;
@@ -225,14 +232,14 @@ int wmain(int argc, wchar_t** argv) {
     api.stop();
     auto stopped = count.load();
     Sleep(160);
-    assert(count.load() == stopped && stopped % 100 == 0 && changed > 0);
-    assert(sample.at(2).ends_with("1203  E  error: connection timeout  trace=3"));
+    assert(count.load() == stopped && stopped % 100 == 2 && changed > 0);
+    assert(sample.at(3).ends_with("1203  E  error: connection timeout  trace=3"));
 
     count = 0;
     start = GetTickCount64();
     api.call("start", dev("stream"), settings);
     waitFor([&] { return !api.running(); });
-    assert(count == 200000);
+    assert(count == 200002);
     std::cout << "pipe + decoder: " << count << " rows in " << GetTickCount64() - start << " ms\n";
     api.stop();
     reject = true;
