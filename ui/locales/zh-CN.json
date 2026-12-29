@@ -6,6 +6,7 @@
   "groupDuplicate": "分组名称已存在",
   "projectGuide": "快速上手 ↗",
   "projectOpenError": "无法打开 GitHub。",
+  "tipCaptureMarkers": "搜索 LogCatch: 可定位采集起止行，查看系统类型和设备标识。分享日志前请检查设备信息。",
   "tipImmersive": "滚轮滚动一屏默认收起上下栏，按 Esc 恢复。拖动右侧滚动条会保持工具栏状态。",
   "tipPinBars": "长按右下角箭头可固定展开或收起状态，再次长按图钉解锁。",
   "immersiveIntroTitle": "已自动收起工具栏",

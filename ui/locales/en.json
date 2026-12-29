@@ -6,6 +6,7 @@
   "groupDuplicate": "Group name already exists.",
   "projectGuide": "Quick start ↗",
   "projectOpenError": "Could not open GitHub.",
+  "tipCaptureMarkers": "Search for LogCatch: to find capture boundaries, platform and device ID. Review device details before sharing logs.",
   "tipImmersive": "Scroll one screen to hide the bars by default. Esc restores them. Dragging the scrollbar keeps the layout unchanged.",
   "tipPinBars": "Hold the bottom-right arrow to lock the bars open or closed. Hold the pin again to unlock.",
   "immersiveIntroTitle": "Toolbars hidden automatically",

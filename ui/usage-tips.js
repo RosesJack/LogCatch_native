@@ -3,6 +3,7 @@
 (() => {
   const tips = [
     L('tipEmptyStart'),
+    L('tipCaptureMarkers'),
     L('tipImmersive'),
     L('tipSharedHistory'),
     L('tipGroupActions'),
