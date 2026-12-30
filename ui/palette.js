@@ -45,7 +45,6 @@ function palette(data = {}) {
     panelHeader: light ? mix(bg, ink, 0.045) : mix(bg, '#3b5369', 0.12),
     // 浅底压低荧光色，暗底提亮深色关键词，保留原色作为标记底纹。
     matchWeight: light ? '40%' : '64%',
-    hmosFilter: light ? 'invert(1)' : 'none',
     levelV: normalized.levelColors.V || (light ? '#586675' : '#98a6b5'),
     levelD: normalized.levelColors.D || (light ? '#205fad' : '#78b4ff'),
     levelI: normalized.levelColors.I || (light ? '#167047' : '#78d6a3'),

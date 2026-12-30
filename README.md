@@ -92,4 +92,4 @@ If LogCatch Native helped you track down a bug, consider starring the repository
 
 ## License
 
-Licensed under Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE) and the licenses in [third_party](third_party).
+Original LogCatch Native code is licensed under [Apache-2.0](LICENSE). Third-party components retain their own terms. See [NOTICE](NOTICE) and [third_party](third_party), or open **About → Licenses and notices** offline.

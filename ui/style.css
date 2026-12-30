@@ -1325,10 +1325,21 @@ body.motion-off button::after {
 }
 /* 版本、当前更新动作、外部链接分层显示。窄窗口允许操作换行。 */
 #about-panel .about-head strong {
-  font: 600 1.3rem/1.4 var(--ui-font);
+  font: 600 1.25rem/1.4 var(--ui-font);
+  color: var(--ui-ink);
 }
+#about-panel .about-head {
+  gap: 12px;
+  margin-bottom: 16px;
+}
+#about-panel .about-head img {
+  width: 42px;
+  height: 42px;
+}
+#about-panel .about-head > div { flex: 1; }
 #about-panel #about-version {
-  margin: 3px 0 14px;
+  margin: 2px 0 0;
+  font-size: .94rem;
   color: var(--ui-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1342,7 +1353,7 @@ body.motion-off button::after {
 .about-update {
   padding: 13px 0;
   border-block: 1px solid var(--chrome-line);
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 .about-update > div:first-child {
   flex: 1 1 13rem;
@@ -1357,12 +1368,44 @@ body.motion-off button::after {
 #about-panel #update-progress:not([hidden]) {
   flex: 1 0 100%;
 }
-#about-panel details {
-  margin-bottom: 10px;
-}
+#about-panel details { margin: 0; }
 #about-panel summary {
   cursor: pointer;
-  color: var(--ui-accent);
+  color: var(--ui-ink);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 8px;
+  margin-inline: -8px;
+  border-radius: var(--control-radius);
+  list-style: none;
+}
+#about-panel summary svg {
+  width: 17px;
+  height: 17px;
+  color: var(--ui-muted);
+}
+#about-panel summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 0 auto;
+  border: solid var(--ui-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 150ms ease;
+}
+#about-panel details[open] summary::after { transform: rotate(45deg); }
+#about-panel summary:is(:hover, :focus-visible) { background: var(--chrome-hover); }
+#about-panel details[open] summary,
+#about-panel details[open] summary svg { color: var(--ui-accent); }
+#about-panel details pre {
+  margin: 3px 0 8px;
+  padding: 12px;
+  border-radius: var(--control-radius);
+  background: var(--ui-surface);
+  line-height: 1.65;
 }
 #about-panel button {
   min-height: 30px;
@@ -1370,7 +1413,15 @@ body.motion-off button::after {
   padding: 4px 10px;
 }
 #about-panel .about-links {
-  margin: 5px -6px -6px;
+  margin: 6px 0 -6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--chrome-line);
+  gap: 4px;
+}
+#about-panel .about-links button:first-child { margin-left: -6px; }
+#about-panel .about-links small {
+  margin-left: auto;
+  white-space: nowrap;
 }
 #about-panel :is(.about-links button, #about-close) {
   color: var(--ui-accent);
@@ -1386,6 +1437,11 @@ body.motion-off button::after {
 #about-panel :is(.about-links button, #about-close):is(:hover, :focus-visible) {
   background: var(--chrome-hover);
   color: var(--ui-ink);
+}
+#about-panel :is(#license-text, #agreement-text) {
+  color: var(--ui-ink);
+  user-select: text;
+  max-height: min(35vh, 320px);
 }
 .about-panel pre {
   white-space: pre-wrap;
@@ -3866,11 +3922,6 @@ body .inline-app-actions .header-reading {
   padding: 0;
   border: 0;
 }
-body #hdc img.hmos-icon {
-  display: block;
-  object-fit: contain;
-  filter: var(--ui-hmosFilter, none);
-}
 body.reading-focus {
   grid-template-rows: 0 minmax(0, 1fr) 24px;
 }
@@ -3878,12 +3929,6 @@ body.reading-focus .statusbar {
   display: flex !important;
 }
 
-body .compact-menu .hmos-icon {
-  display: inline-block;
-  vertical-align: middle;
-  margin-right: 7px;
-  filter: var(--ui-hmosFilter, none);
-}
 body.reading-focus .statusbar #notice {
   display: block !important;
 }

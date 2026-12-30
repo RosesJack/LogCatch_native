@@ -92,4 +92,4 @@
 
 ## 许可证
 
-本项目使用 [Apache License 2.0](LICENSE)。版权声明见 [NOTICE](NOTICE)，第三方许可见 [third_party](third_party)。
+LogCatch Native 自有代码采用 [Apache License 2.0](LICENSE)。第三方组件遵循各自的许可条款。详见 [NOTICE](NOTICE) 和 [third_party](third_party)，也可在「关于 → 许可证与版权声明」中离线查看。

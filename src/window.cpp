@@ -32,8 +32,7 @@ constexpr Asset files[] = {{L"index.html", 101, L"text/html"},
                            {L"theme-bootstrap.js", 105, L"application/javascript"},
                            {L"theme-body.js", 106, L"application/javascript"},
                            {L"app.bundle.js", 107, L"application/javascript"},
-                           {L"assets/logcatch.svg", 108, L"image/svg+xml"},
-                           {L"assets/hmos.svg", 109, L"image/svg+xml"}};
+                           {L"assets/logcatch.svg", 108, L"image/svg+xml"}};
 
 std::string_view resource(int id) {
     HRSRC item = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);

@@ -41,12 +41,6 @@
       button.classList.add('header-icon');
       button.title = label;
       button.setAttribute('aria-label', label);
-      if (id === 'hdc') {
-        if (!button.querySelector('img.hmos-icon'))
-          button.innerHTML =
-            '<img class="hmos-icon" src="assets/hmos.svg" alt="" width="18" height="18">';
-        continue;
-      }
       if (button.dataset.headerIcon !== path) {
         button.dataset.headerIcon = path;
         button.innerHTML =

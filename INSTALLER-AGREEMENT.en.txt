@@ -3,21 +3,21 @@ LogCatch installation and usage notes
 Read these notes before installation. By accepting, you acknowledge the following information.
 
 1. Open source license
-LogCatch is provided under the Apache License 2.0. See LICENSE and NOTICE in the distribution. These notes do not replace the license or limit any rights it grants.
+Original LogCatch Native code is licensed under Apache License 2.0. Third-party components retain their own terms. See the licenses folder or About → Licenses and notices. These notes do not limit your license rights.
 
 2. Logs and permissions
-LogCatch reads local logs and connects to devices using ADB or HDC. Only access devices, files and processes you are authorized to use. Logs may contain account details, tokens, personal information or business data. Review and redact them before sharing.
+LogCatch reads local logs and connects to devices using ADB or HDC. Only access devices, files and processes you are authorized to use. Logs may contain account details, tokens, personal information or business data. Capture markers may include device models and IDs in exports. Review and redact logs before sharing.
 
 3. Local storage and cleanup
-The user data folder stores preferences, favorites, search history, shortcuts, project indexes, live log caches and annotations. Clearing a project permanently removes its caches, indexes, annotations and search conditions. Original log files remain intact.
+The user data folder stores preferences, favorites, search history, shortcuts, project indexes, live log caches and annotations. Clearing a project permanently removes its caches, indexes, annotations and search conditions. Original log files remain intact. Extracted and decoded files may also be cached. Retired caches are queued in .logcatch-trash under the cache folder for background deletion. Leftovers are retried at startup. Clear global favorites and search history separately.
 
 3.1 Local diagnostics (enabled by default)
 To investigate freezes, crashes and unexpected exits, LogCatch records timestamps, version, process and thread IDs, startup and shutdown status, window timeouts and recovery, exception codes, relative instruction offsets in application stack frames, built-in script IDs and line/column numbers, and WebView2 failure kinds, reasons and exit codes in the diagnostics subfolder of your data folder (default %APPDATA%\LogCatchNative\diagnostics). The next launch flags missing exit records. The cause may be unknown.
 These files exclude log text, search terms, user file paths, error messages, call arguments and memory dumps. Diagnostics are separate from saved search history and project caches. LogCatch never uploads diagnostics automatically. Each launch keeps the latest 10 completed sessions plus active windows. To delete the files, close all windows and remove the diagnostics folder. You decide whether to share records with developers. Review them first.
 
 4. Network and feedback
-The interface requires Microsoft Edge WebView2 Runtime. If missing, the standard installer downloads it from Microsoft. The offline installer uses the bundled x64 installer. Microsoft maintains this shared runtime, which remains installed when you uninstall LogCatch.
-Update checks contact GitHub for version information. Downloaded updates are verified before setup starts. Feedback opens GitHub Issues. You choose what to submit. LogCatch does not send your logs automatically.
+The interface requires Microsoft Edge WebView2 Runtime. If missing, the standard installer downloads it from Microsoft. The offline installer uses the bundled x64 installer. Microsoft license terms apply to the Runtime. Microsoft maintains this shared runtime, which remains installed when you uninstall LogCatch.
+Automatic checks after startup and manual update checks contact GitHub for version information. Downloaded updates are verified before setup starts. Feedback opens GitHub Issues. You choose what to submit. LogCatch does not send your logs automatically.
 
 5. Integration
 Setup may create shortcuts and context menu entries. The app uses the ADB or HDC tools you select or that it detects automatically. You initiate device connections and log capture.
@@ -26,5 +26,5 @@ Setup may create shortcuts and context menu entries. The app uses the ADB or HDC
 Log format detection, time ordering, process identification and severity detection may vary by device and format. Keep source files and verify important results. The software is provided as is under the warranty and liability terms of the Apache License 2.0.
 
 7. Removal and contact
-Uninstalling removes the app and its system integration. To remove personal preferences and caches, clear projects in the app or clean up the user data folder after exiting.
+Uninstalling removes the app and its system integration. To remove personal preferences and caches, clear projects in the app or clean up the user data folder and any custom project cache folder after exiting.
 Feedback https://github.com/RosesJack/LogCatch_native/issues

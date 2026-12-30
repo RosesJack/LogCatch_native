@@ -36,7 +36,7 @@
 也可以从命令行打开文件。以下示例使用 PowerShell，将程序名和文件路径换成本机实际值。
 
 ~~~powershell
-& ".\LogCatchNative-1.18.34-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
+& ".\LogCatchNative-1.18.35-win-x64.exe" "D:\logs\client.log" "D:\logs\network.log"
 ~~~
 
 > **保留采集记录**　查看实时或已恢复的采集记录时，选择 **新建项目** 可保留当前窗口。**覆盖并打开** 会停止采集并先清空项目日志、标注和筛选条件。已有日志时，每次打开文件都会询问如何处理当前项目。

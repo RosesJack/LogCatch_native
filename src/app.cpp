@@ -533,13 +533,21 @@ Json Workbench::dispatch(const string& name, Json& input, const Json& files) {
     // 工具和偏好设置独立于项目日志，缓存加载失败时仍允许查看、调整配置。
     if (name == "capture-limits")
         return settings.handle(name, input);
+    // Read only bundled resources, on demand, for both portable and installed editions.
+    if (name == "license-text" || name == "agreement-text") {
+        const int resourceId = name == "license-text" ? 112 : (english ? 115 : 114);
+        auto item = FindResourceW(nullptr, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
+        auto data = item ? LockResource(LoadResource(nullptr, item)) : nullptr;
+        require(data != nullptr, "licenseError");
+        return std::string(static_cast<const char*>(data), SizeofResource(nullptr, item));
+    }
     if (name == "feedback" || name == "project-guide") {
         const wchar_t* url = L"https://github.com/RosesJack/LogCatch_native/issues/new";
         // 固定到已发布的双语快速上手章节，避免主分支重命名 README 后旧客户端失效。
         if (name == "project-guide")
             url = input == "zh-CN"
-                      ? L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.34/README.zh-CN.md#start"
-                      : L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.34/README.md#start";
+                      ? L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.35/README.zh-CN.md#start"
+                      : L"https://github.com/RosesJack/LogCatch_native/blob/v1.18.35/README.md#start";
         require(INT_PTR(ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL)) > 32,
                 "projectOpenError");
         return true;

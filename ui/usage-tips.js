@@ -3,6 +3,7 @@
 (() => {
   const tips = [
     L('tipEmptyStart'),
+    L('tipLegal'),
     L('tipLiveClear'),
     L('tipImportProgress'),
     L('tipToolbarKeys'),

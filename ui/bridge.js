@@ -39,6 +39,8 @@ for (const name of [
   'answer',
   'feedback',
   'project-guide',
+  'license-text',
+  'agreement-text',
   'processes',
   'shortcuts',
   'rule-state',

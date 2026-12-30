@@ -10,6 +10,38 @@
   panel.hidden = true;
   panel.setAttribute('aria-label', L('text0002'));
   panel.innerHTML = L('text0003');
+  // Keep legal documents offline. Only request a document when its section is expanded.
+  for (const id of ['agreement-text', 'license-text']) {
+    const text = panel.querySelector('#' + id);
+    const section = text.closest('details');
+    section.ontoggle = async () => {
+      if (!section.open || text.dataset.loaded) return;
+      text.dataset.loaded = 'pending';
+      try {
+        text.textContent = await api[id]();
+        text.dataset.loaded = 'true';
+      } catch {
+        delete text.dataset.loaded;
+        text.textContent = L('licenseError');
+      }
+    };
+  }
+  // Group identity and version together. Keep the two offline documents in equal rows.
+  const head = panel.querySelector('.about-head');
+  const brand = document.createElement('div');
+  const logo = document.createElement('img');
+  logo.src = 'assets/logcatch.svg';
+  logo.alt = '';
+  brand.append(head.querySelector('strong'), panel.querySelector('#about-version'));
+  head.prepend(logo, brand);
+  for (const [id, path] of [
+    ['agreement', 'M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z M9 12l2 2 4-4'],
+    ['licenses', 'M14 3H5v18h14V8z M14 3v5h5 M9 12h6 M9 16h5'],
+  ]) {
+    const summary = panel.querySelector('#' + id + ' summary');
+    summary.insertAdjacentHTML('afterbegin',
+      '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="' + path + '"/></svg>');
+  }
   const links = document.createElement('div');
   links.className = 'about-links';
   const guide = document.createElement('button');
@@ -19,6 +51,9 @@
       (error) => ($('update-status').textContent = error.message),
     );
   links.append(guide, panel.querySelector('#update-release'));
+  const license = panel.querySelector('small');
+  license.textContent = 'Apache License 2.0';
+  links.append(license);
   panel.append(links);
   document.body.append(panel);
   const banner = document.createElement('section');

@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.34-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.35-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1274,6 +1274,33 @@ async function run() {
   }
   // 空命中单窗应展示新数据源，取消打开和分屏不应被自动切换。
   // Exercise both native clear paths and the same successful import callback used by file pickers.
+  // Verify the portable app can show both agreements and complete bundled notices offline.
+  if (process.argv[3] === 'legal') {
+    await open([]);
+    p.setDefaultTimeout(6000);
+    for (const lang of ['zh-CN', 'en']) {
+      if (lang === 'en') {
+        await p.evaluate(() => api.preferences({ language: 'en' }));
+        await p.waitForFunction(() => document.documentElement.lang === 'en' && window.logcatch && document.getElementById('about-toggle'));
+      }
+      await p.evaluate(() => document.getElementById('about-toggle').click());
+      for (const [section, id] of [['agreement', 'agreement-text'], ['licenses', 'license-text']]) {
+        await p.click('#' + section + ' summary');
+        await p.waitForFunction(key => document.getElementById(key).dataset.loaded === 'true', id);
+        const content = await p.textContent('#' + id);
+        const sources = section === 'agreement'
+          ? [lang === 'en' ? 'INSTALLER-AGREEMENT.en.txt' : 'INSTALLER-AGREEMENT.txt']
+          : ['LICENSE', 'NOTICE', 'third_party/RE2-LICENSE.txt', 'third_party/WebView2-LICENSE.txt',
+            'third_party/WebView2-NOTICE.txt', 'third_party/nlohmann/LICENSE.MIT',
+            'third_party/unrar/license.txt', 'third_party/NSIS-COPYING.txt'];
+        for (const source of sources)
+          assert.ok(content.includes(fs.readFileSync(path.resolve(__dirname, '..', source), 'utf8').replace(/^\uFEFF/, '')), source);
+        await p.click('#' + section + ' summary');
+      }
+      console.log('PASS offline notices', lang);
+    }
+    return;
+  }
   if (process.argv[3] === 'project-layout') {
     await open([]);
     p.setDefaultTimeout(5000);
