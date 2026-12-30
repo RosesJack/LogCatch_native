@@ -272,7 +272,9 @@ void Workbench::selectImport(const string& id, Json paths) {
     Paths found;
     size_t unknown = 0, unpacked = 0, pending = 0;
     Json skipped = array;
-    string archive;
+    string archive, decoding;
+    Json selected = array, failed = array;
+    archives::Batch batch{project.dir, closing, {}, failed, en};
     // 遍历时总数未知，格式识别时按实际文件数推进。限频以免大量小文件挤占界面线程。
     ULONGLONG nextUpdate = GetTickCount64() + 100;
     size_t checked = 0;
@@ -285,6 +287,9 @@ void Workbench::selectImport(const string& id, Json paths) {
                               {"shellScan", true},
                               {"found", found.size()},
                               {"archive", archive},
+                              {"decoding", decoding},
+                              {"member", batch.currentMember},
+                              {"expandedBytes", (8ull << 30) - batch.remaining},
                               {"unpacked", unpacked + pending},
                               {"checked", checked},
                               {"checking", checking}});
@@ -313,23 +318,26 @@ void Workbench::selectImport(const string& id, Json paths) {
     }
     // 已同意一并加载时跳过文件样本读取。
     const bool trusted = str(context, "nonLogPolicy") == "include";
-    Json selected = array, failed = array;
-    // 外壳、拖入和应用内选择共用递归解包与非日志确认。
-    archives::Batch batch{project.dir, closing,
-                          [&](size_t count) {
-                              pending = count;
-                              report();
-                          },
-                          failed, en};
+    // Count usable outputs separately from bytes written for nested archives.
+    batch.progress = [&](size_t count) {
+        pending = count;
+        report();
+    };
     Json tools = {{"hdc", context["hdc"]},
                   {"hilogTool", context["exportPaths"]["hilogTool"]},
                   {"language", en ? "en" : "zh-CN"}};
     batch.parse = [&](const fs::path& input, const fs::path& dict, const fs::path& out) {
-        archive = "HiLog · " + pathText(input.filename());
+        decoding = pathText(input.filename());
         report(false, true);
-        devices.call("parse-hilog",
+        try {
+            devices.call("parse-hilog",
                      {{"input", pathText(input)}, {"dict", pathText(dict)}, {"output", pathText(out)}}, tools,
-                     &closing);
+                         &closing);
+        } catch (...) {
+            decoding.clear();
+            throw;
+        }
+        decoding.clear();
     };
     // 只在用户选中的集合中匹配，单独选文件时不扫描同目录的其他内容。
     std::map<fs::path, fs::path> dictionaries, pairs;
@@ -350,6 +358,7 @@ void Workbench::selectImport(const string& id, Json paths) {
         }
     for (const auto& [file, dict] : pairs)
         found.erase(dict.native());
+    bool firstArchive = true;
     std::vector<wstring> expanded;
     for (auto it = found.begin(); it != found.end();) {
         if (!archives::supported(*it)) {
@@ -360,7 +369,11 @@ void Workbench::selectImport(const string& id, Json paths) {
             return;
         try {
             pending = 0;
+            batch.currentMember.clear();
             archive = pathText(fs::path(*it).filename());
+            // Show the first archive before the decoder allocates its dictionary.
+            report(false, firstArchive);
+            firstArchive = false;
             auto pair = pairs.find(*it);
             auto members = batch.extract(*it, pair == pairs.end() ? fs::path{} : pair->second);
             unpacked += members.size();

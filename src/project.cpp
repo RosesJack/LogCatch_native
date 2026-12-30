@@ -52,6 +52,37 @@ uint64_t diskUsage(const fs::path& dir, Json* breakdown = nullptr) {
     return bytes;
 }
 
+// 同卷重命名后交给同一队列。只回收专用目录下带前缀的 UUID，不遍历联接点。
+Queue& recycler() {
+    static Queue worker;
+    return worker;
+}
+fs::path trashRoot(const fs::path& cache) {
+    auto path = cache / L".logcatch-trash";
+    fs::create_directory(path);
+    auto flags = GetFileAttributesW(path.c_str());
+    require(flags != INVALID_FILE_ATTRIBUTES && !(flags & FILE_ATTRIBUTE_REPARSE_POINT), "text0259");
+    return path;
+}
+void discard(const fs::path& p) {
+    auto name = pathText(p.filename());
+    if (!name.starts_with("gc-") || !valid(name.substr(3))) return;
+    std::error_code ec;
+    fs::remove_all(p, ec);
+}
+void retire(const fs::path& p) {
+    if (!fs::exists(p)) return;
+    auto destination = trashRoot(p.parent_path().parent_path()) / wide("gc-" + uuid());
+    fs::rename(p, destination);
+    recycler().post([destination]{discard(destination);});
+}
+void retireFiles(const fs::path& dir) {
+    for (auto name : {L"logs.bin", L"lines.idx", L"hits.idx", L"annotations.json"}) {
+        retire(dir/name);
+        retire(dir/(wstring(name)+L".part"));
+    }
+    retire(dir/L"notifications.json");
+}
 // 仅处理由本程序生成的项目子目录，不跟随链接或联接点。
 bool archiveDirectory(const fs::path& path) {
     auto name = pathText(path.filename());
@@ -74,8 +105,7 @@ void recoverArchives(const fs::path& project, const Json& files) {
     }
     for (const auto& item : fs::directory_iterator(project)) {
         if (!used.contains(item.path()) && archiveDirectory(item.path())) {
-            std::error_code ec;
-            fs::remove_all(item.path(), ec);
+            try { retire(item.path()); } catch (const std::exception&) {}
         }
     }
 }
@@ -150,6 +180,11 @@ Project::Project(const Launch& args) : root(args.root) {
     if (!cache.is_absolute())
         cache = root / "projects";
     fs::create_directories(cache);
+    recycler().post([path=cache]{
+        auto trash = path / L".logcatch-trash";
+        if (fs::exists(trash))
+            for (const auto& item : fs::directory_iterator(trashRoot(path))) discard(item.path());
+    });
     if (!args.reopen.empty())
         require(claim(args.reopen), "text0232");
     else if (!args.fresh && args.paths.empty()) {
@@ -362,16 +397,16 @@ Json Project::poll(const string& token) {
 static void clearArchives(const fs::path& dir) {
     for (const auto& item : fs::directory_iterator(dir)) {
         if (archiveDirectory(item.path()))
-            fs::remove_all(item.path());
+            retire(item.path());
     }
 }
 
 void Project::erase(const string& key) {
     auto p = directory(key);
     if (key == id) {
-        DeleteFileW((dir / "notifications.json").c_str());
+
         clearArchives(dir);
-        Engine::erase(dir);
+        retireFiles(dir);
         meta["cleared"] = true;
         meta["captureElapsed"] = 0;
         meta["files"] = array;
@@ -387,9 +422,9 @@ void Project::erase(const string& key) {
     require(handle != INVALID_HANDLE_VALUE, "text0260");
     try {
         require(str(readJson(p / "project.json"), "id") == key, "text0259");
-        DeleteFileW((p / "notifications.json").c_str());
+
         clearArchives(p);
-        Engine::erase(p);
+        retireFiles(p);
         require(DeleteFileW((p / "project.json").c_str()), "text0259");
     } catch (...) {
         CloseHandle(handle);

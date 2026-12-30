@@ -10,7 +10,7 @@ const { chromium } = require(
 const { setTimeout: sleep } = require('node:timers/promises');
 const exe = process.argv[2]
   ? path.resolve(process.argv[2])
-  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.33-win-x64.exe');
+  : path.resolve(__dirname, '../dist/LogCatchNative-1.18.34-win-x64.exe');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-native-'));
 const profile = path.join(root, '配置');
 const files = Array.from({ length: 350 }, (_, i) => {
@@ -1273,6 +1273,40 @@ async function run() {
     return;
   }
   // 空命中单窗应展示新数据源，取消打开和分屏不应被自动切换。
+  // Exercise both native clear paths and the same successful import callback used by file pickers.
+  if (process.argv[3] === 'project-layout') {
+    await open([]);
+    p.setDefaultTimeout(5000);
+    for (const layout of ['hit', 'split', 'stacked']) {
+      const expected = layout === 'hit' ? 'all' : layout;
+      await p.evaluate(async layout => {
+        applyDisplay({ ...displayOptions, layout });
+        views.hit.data = { ...views.hit.data, count: 5 };
+        await showOpenedLogs(null);
+        if (displayOptions.layout !== layout) throw Error('Cancelled open changed layout');
+      }, layout);
+      await appendBatch([files[0]]);
+      await p.waitForFunction(() => views.all.data?.count === 2);
+      assert.equal(await p.evaluate(() => displayOptions.layout), expected);
+      await p.evaluate(async layout => {
+        applyDisplay({ ...displayOptions, layout });
+        await api.clear({ confirmed: true });
+      }, layout);
+      await p.waitForFunction(() => views.all.data?.count === 0);
+      assert.equal(await p.evaluate(() => displayOptions.layout), expected);
+      await appendBatch([files[0]]);
+      await p.waitForFunction(() => views.all.data?.count === 2);
+      await p.evaluate(async layout => {
+        applyDisplay({ ...displayOptions, layout });
+        const current = (await api['project-caches']()).find(row => row.current);
+        await api['project-cache-clear']({ ids: [current.id], confirmed: true });
+      }, layout);
+      await p.waitForFunction(() => views.all.data?.count === 0);
+      assert.equal(await p.evaluate(() => displayOptions.layout), expected);
+    }
+    console.log('PASS project-layout');
+    return;
+  }
   if (['empty-hit-file', 'empty-hit-capture'].includes(process.argv[3])) {
     await open([]);
     await p.waitForFunction(() => views.all.data?.count === 0);
@@ -2569,6 +2603,25 @@ async function run() {
     await close();
     await checkFolderReport();
     console.log('PASS folder details');
+    return;
+  }
+  // The fixture contains 106 numbered one-line logs and no other entries.
+  if (process.argv[3] === 'rar-list') {
+    await open([path.resolve(__dirname, 'fixtures/numbered.rar')]);
+    await p.waitForFunction(() => views.all.data?.count === 106 && !projectLoading);
+    const paths = await p.evaluate(() => views.all.data.rows.map(r => r.file));
+    assert.equal(new Set(paths.map(file => path.basename(file))).size, 106);
+    for (const file of paths)
+      assert.equal(fs.readFileSync(file, 'utf8').trim(), 'log ' + path.basename(file, '.log'));
+    await p.click('#import-summary');
+    await p.click('.report-expand');
+    await p.evaluate(() => document.querySelector('.report-list').scrollTop = 999999);
+    await p.waitForSelector('.report-row[data-index="105"]');
+    assert.ok(await p.locator('.report-row').count() <= 36);
+    await p.fill('#import-report input[type=search]', '106.log');
+    assert.match(await p.innerText('.report-head'), /1 \/ 106/);
+    await p.click('#import-report .report-head button');
+    console.log('PASS RAR contents, virtual list, match count');
     return;
   }
   if (process.argv[3] === 'archive') return checkArchive();

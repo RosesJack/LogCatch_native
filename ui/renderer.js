@@ -1,15 +1,72 @@
 // 日志界面状态和事件：条件搜索、连续滚动渲染、选择复制、上下文菜单及面板切换动画。
 // ruleGeneration 标记查询条件版本，sizeGeneration 标记取数范围的版本。异步返回时两者都须匹配。
 // 外部打开在进入索引前还有枚举、检查和可能的格式确认阶段。
+const importText=(zh,en)=>document.documentElement.lang==='en'?en:zh;
+
+// Keep the scan start across the handoff from the import worker to the indexer.
+let importStartedAt = window.logcatch.initialTheme.shellScan ? performance.now() : null;
 let shellScan = window.logcatch.initialTheme.shellScan ? {} : null;
+let indexProgress = {}, loadClock;
+
+// Only checking and indexing have reliable denominators. Archive output counts
+// are cumulative across nested packages and are not a completion percentage.
+function loadDetails() {
+  const t = importText;
+  const size = n => (n / 1048576).toFixed(1) + ' MiB';
+  const files = n => n.toLocaleString() + t(' 个文件', ' files');
+  if (!shellScan) {
+    const { progress = 0, queryTotal = 0 } = indexProgress;
+    return [t('正在建立日志索引', 'Indexing logs'), t('建立索引后即可检索和定位日志', 'Preparing logs for search and navigation'),
+      size(progress) + (queryTotal ? ' / ' + size(queryTotal) : ''), progress, queryTotal];
+  }
+  const { found = 0, checked = 0, checking, archive, decoding, member, unpacked = 0, expandedBytes = 0 } = shellScan;
+  if (decoding) return [t('正在解码鸿蒙日志', 'Decoding HiLog'), decoding,
+    t('已提取 ', 'Extracted ') + files(unpacked), 0, 0, archive];
+  if (archive) return [t('正在解压日志', 'Extracting logs'), member || t('正在读取压缩包目录', 'Reading archive directory'),
+    t('已提取 ', 'Extracted ') + files(unpacked) + '  ·  ' + size(expandedBytes), 0, 0, archive];
+  if (checking) return [t('正在检查文件格式', 'Checking file formats'), t('识别日志和其他文件', 'Identifying logs and other files'),
+    checked.toLocaleString() + ' / ' + files(found), checked, found];
+  return [t('正在扫描文件', 'Scanning files'), t('查找日志和压缩包', 'Finding logs and archives'),
+    t('已找到 ', 'Found ') + files(found)];
+}
 function scanLabel() {
-  if (!shellScan) return L('fileLoadingHint');
-  const { found = 0, checked = 0, checking } = shellScan;
-  if (shellScan.archive)
-    return L('unpackingArchive') + shellScan.archive + ' · ' + shellScan.unpacked;
-  return checking
-    ? L('checkingFiles') + checked.toLocaleString() + ' / ' + found.toLocaleString()
-    : L('scanningFiles') + (found ? ' ' + found.toLocaleString() : '');
+  const [stage, , detail] = loadDetails();
+  return stage + ' · ' + detail;
+}
+function paintLoad(stats) {
+  if (stats) indexProgress = stats;
+  const panel = document.querySelector('#all-body .import-progress');
+  if (!panel) return;
+  const [stage, file, detail, done, total, source] = loadDetails();
+  const set = (part, value) => {
+    const node = panel.querySelector('.load-' + part);
+    if (node.textContent !== value) node.textContent = value;
+  };
+  set('stage', stage);
+  set('source', source || '');
+  set('file', file);
+  set('detail', detail);
+  const bar = panel.querySelector('.load-bar');
+  const percent = total ? Math.min(100, Math.floor(done * 100 / total)) : null;
+  bar.classList.toggle('indeterminate', percent === null);
+  if (percent === null) bar.removeAttribute('aria-valuenow');
+  else bar.setAttribute('aria-valuenow', percent);
+  bar.style.setProperty('--ratio', percent === null ? 1 : percent / 100);
+  set('percent', percent === null ? '' : percent + '%');
+  const tick = () => {
+    if (!panel.isConnected) {
+      clearInterval(loadClock.id);
+      loadClock = null;
+      return;
+    }
+    const seconds = Math.floor((performance.now() - (importStartedAt ?? performance.now())) / 1000);
+    set('time', Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+  };
+  if (panel !== loadClock?.panel) {
+    clearInterval(loadClock?.id);
+    tick();
+    loadClock = {panel, id: setInterval(tick, 1000)};
+  }
 }
 let projectLoading = !!window.logcatch.initialTheme.loadingFiles;
 const $ = (id) => document.getElementById(id),
@@ -139,6 +196,7 @@ api.onProjectLoad((state) => {
   if (state.importPlan) return window.recordImportPlan?.(state);
   // 扫描取消时只撤销预扫描提示，保留原日志与正在运行的查询。
   if (state.scanEnded) {
+    importStartedAt = null;
     if (shellScan) {
       shellScan = null;
       window.updateSearchProgress?.({});
@@ -154,15 +212,18 @@ api.onProjectLoad((state) => {
   }
   if (state.shellScan) {
     const starting = !shellScan;
+    if (starting || importStartedAt === null) {
+      indexProgress = {};
+      importStartedAt = performance.now();
+    }
     shellScan = state;
+    paintLoad();
     if (starting && !views.all.data?.rows.length)
       renderView(
         'all',
         views.all.data || { rows: [], count: 0, pages: 1, page: 1, revision },
         true,
       );
-    const hint = $('all-body').querySelector('[data-loading-hint]');
-    if (hint) hint.textContent = scanLabel();
     window.updateSearchProgress?.({});
     return;
   }
@@ -172,6 +233,8 @@ api.onProjectLoad((state) => {
   }
   if (state.loading) window.resultReview?.closePreview();
   projectLoading = !!state.loading;
+  if (state.loading) importStartedAt ??= performance.now();
+  else importStartedAt = null;
   notice(state.error || (state.loading ? L('text0294') : ''));
   // 加载事件可早于首批索引，空面板立即反馈，避免出现“等待日志流入”。
   if (!views.all.data?.rows.length)
@@ -1054,6 +1117,20 @@ function renderView(name, data, force = false) {
     if (data.loadingFiles) small.dataset.loadingHint = 'true';
     empty.prepend(icon);
     empty.append(text, small);
+    if (data.loadingFiles && name === 'all') {
+      const panel = document.createElement('section');
+      panel.className = 'import-progress';
+      panel.dataset.loadingHint = 'true';
+      panel.innerHTML =
+        '<div class="load-heading"><strong class="load-stage" aria-live="polite"></strong><time class="load-time"></time></div>' +
+        '<div class="load-source"></div><div class="load-file"></div>' +
+        '<div class="load-bar" role="progressbar"><i></i></div>' +
+        '<div class="load-summary"><span class="load-detail"></span><span class="load-percent"></span></div>';
+      panel.querySelector('.load-heading').prepend(icon);
+      panel.querySelector('.load-bar').setAttribute('aria-label', L('fileLoadingTitle'));
+      empty.replaceChildren(panel);
+      queueMicrotask(() => paintLoad());
+    }
     fragment.append(empty);
   }
   const visibleRows = data.rows;
@@ -1259,12 +1336,17 @@ async function tick() {
     $('running-badge').textContent = stats.running ? 'LIVE' : 'IDLE';
     $('metrics').textContent =
       `${L('text0311')}${(stats.bytes / 1048576).toFixed(1)}${L('text0312')}${stats.evicted.toLocaleString()}${L('text0313')}${stats.queued}${L('text0314')}${stats.memory} MiB`;
+    const live=!!stats.running && !stats.fileMode;
+    const mode = live ? (stats.captureLimits?.rolling
+      ? importText('循环轮转', 'Rolling') : importText('达到上限停止', 'Stop at limit')) : '';
+    if (live) $('metrics').textContent = mode + ' · ' + $('metrics').textContent;
+    $('storage-text').title = mode;
     const capacity = stats.captureLimits?.rolling
       ? stats.captureLimits.keep
       : stats.captureLimits?.gib || 10;
     $('storage-fill').style.width =
       `${Math.min(100, (stats.projectBytes / (capacity * 1073741824)) * 100)}%`;
-    $('storage-text').textContent = `${(stats.bytes / 1048576).toFixed(1)} MiB / ${capacity} GiB`;
+    $('storage-text').textContent = `${(stats.bytes / 1048576).toFixed(1)} MiB / ${capacity} GiB` + (live?' · '+$('storage-text').title:'');
     $('filter-state').textContent = dirtyRules
       ? L('text0315')
       : stats.indexing
@@ -1282,7 +1364,12 @@ async function tick() {
         (stats.progress / 1048576).toFixed(1) +
         L('text0317');
     }
-    if (projectLoading && stats.fileMode && !stats.indexing) {
+    if (!shellScan && projectLoading && stats.fileMode && !stats.indexing && !stats.scanning) {
+      if (importStartedAt !== null) {
+        $('search-elapsed').textContent =
+          L('loadElapsed') + ' ' + ((performance.now() - importStartedAt) / 1000).toFixed(2) + ' s';
+        importStartedAt = null;
+      }
       projectLoading = false;
       notice(
         stats.error
@@ -1525,12 +1612,17 @@ setInterval(() => {
   if (!document.hidden) refresh(true).catch(() => {});
 }, 5000);
 $('refresh').onclick = () => action(refresh);
-// 仅在数据源确认打开后调用。沿用单窗过渡，不写入布局偏好，也不改变分屏。
-function revealSourceIfHitsEmpty() {
-  if (displayOptions.layout !== 'hit' || views.hit.data?.count) return;
+// 清理当前项目或成功导入后显示原文。分屏已有原文窗口，不修改布局偏好。
+function revealAllInSingleView() {
   queryAutoSwitch = false;
+  if (displayOptions.layout !== 'hit') return;
   ++displayGeneration;
   applyDisplay({ ...displayOptions, layout: 'all' });
+}
+
+// 实时采集沿用原规则，有命中时继续查看命中结果。
+function revealSourceIfHitsEmpty() {
+  if (!views.hit.data?.count) revealAllInSingleView();
 }
 
 async function beginCapture(device) {
@@ -1674,7 +1766,7 @@ $('fullscreen').onclick = () =>
   });
 api.onFullscreen(focusMode);
 // 选文件、打开目录和拖入都在原生端确认成功后切换。追加时保留筛选和草稿，覆盖时已由清理事件重置。
-async function showOpenedLogs(result) {
+async function showOpenedLogs(result, reload = false) {
   if (!result) return;
   window.resultReview?.reset();
   document.body.classList.remove('show-device');
@@ -1691,8 +1783,8 @@ async function showOpenedLogs(result) {
   fullPageSelection = null;
   if (selectedLogBody()) getSelection().removeAllRanges();
   projectLoading = !result.lastSource;
-  // 后面的占位渲染会清零命中数，必须先判断原窗口是否为空。
-  if (!result.lastSource) revealSourceIfHitsEmpty();
+  if (!reload) revealAllInSingleView();
+  else if (!result.lastSource) revealSourceIfHitsEmpty();
   for (const name of ['all', 'hit']) {
     views[name].page = 1;
     stopFollowing(name);
@@ -2034,8 +2126,8 @@ async function detachProjectFiles(paths, options = {}) {
       !activePids().length &&
       !$('query-level').value)
   )
-    applyDisplay({ ...displayOptions, layout: 'all' });
-  await showOpenedLogs(result);
+    revealAllInSingleView();
+  await showOpenedLogs(result, true);
   return result;
 }
 function sourceMenuItems(path) {
@@ -2194,11 +2286,13 @@ for (const name of ['all', 'hit']) {
     window.appendSelectionSearch?.(copyMenu, selected);
     window.appendAnnotationAction?.(copyMenu, target);
     if (document.body.classList.contains('file-mode')) window.appendFilenameMenu(copyMenu);
-    else if (!preview && views[name].data?.count && !window.resultReview?.active) {
+    else if (!preview && $('live-dot').classList.contains('live') && views[name].data?.count && !window.resultReview?.active) {
       // 实时窗口仅删除该窗口当前的记录，不删除项目，也不停止后台采集。
       const clearLog = document.createElement('button');
       clearLog.textContent =
         document.documentElement.lang === 'en' ? 'Clear current logs…' : '清理当前日志…';
+      const shortcut = window.commandKey?.('clear-live-window');
+      if (shortcut) clearLog.textContent += '    ' + shortcut;
       clearLog.setAttribute('role', 'menuitem');
       clearLog.className = 'danger-action';
       clearLog.onclick = () => {
@@ -2208,6 +2302,7 @@ for (const name of ['all', 'hit']) {
           // clear-range 在宿主端统一确认范围，避免重复弹窗。
           const result = await clearLogRange({
             filtered: name === 'hit',
+            liveOnly: true,
             scope: 'window',
             revision: rev,
           });
@@ -2867,7 +2962,19 @@ function editFavorite(item = null, current = false) {
       color = row.querySelector('[type=color]'),
       term = row.querySelector('[type=text]'),
       remove = row.querySelector('button');
-    row.dataset.first = t('匹配', 'Match');
+    // Keep the operator slot identical when removing the first rule promotes the next one.
+    const operator = document.createElement('div');
+    operator.className = 'draft-operator';
+    const match = document.createElement('span');
+    match.textContent = t('匹配', 'Match');
+    operator.append(match, join);
+    const fields = document.createElement('div');
+    fields.className = 'draft-fields';
+    fields.append(operator, color, term);
+    const actions = document.createElement('div');
+    actions.className = 'draft-actions';
+    actions.append(remove);
+    row.append(fields, actions);
     join.setAttribute('aria-label', t('条件关系', 'Operator'));
     color.setAttribute('aria-label', t('高亮颜色', 'Highlight color'));
     remove.setAttribute('aria-label', t('移除条件', 'Remove condition'));
@@ -2897,7 +3004,7 @@ function editFavorite(item = null, current = false) {
         draft[key] = !draft[key];
         b.ariaPressed = String(draft[key]);
       };
-      row.insertBefore(b, remove);
+      actions.insertBefore(b, remove);
     }
     row.read = () => ({ ...draft, text: term.value.trim(), color: color.value, join: join.value });
     remove.onclick = () => {
@@ -3412,6 +3519,35 @@ $('clear').onclick = () => {
   if (cleanBar.hidden || cleanBar.dataset.uxClosing) ux.open(cleanBar);
   else ux.close(cleanBar);
 };
+// Split view targets the last panel clicked. Recheck the capture after confirmation in native code.
+let lastLogPanel = 'all';
+function shortcutPanel() {
+  const layout = displayOptions.layout;
+  return ['hit', 'all'].includes(layout) ? layout : lastLogPanel;
+}
+document.addEventListener('pointerdown', (event) => {
+  const panel = event.target.closest('#all-panel,#hit-panel');
+  if (panel) lastLogPanel = panel.id === 'hit-panel' ? 'hit' : 'all';
+}, true);
+function clearLiveWindow() {
+  if (document.querySelector('dialog[open]') || window.resultReview?.active ||
+      !$('live-dot').classList.contains('live')) return;
+  const name = shortcutPanel();
+  if (!views[name].data?.count) return;
+  action(async () => {
+    const stats = await api.stats();
+    if (!stats.running || stats.fileMode) return;
+    await finishLogClear(await clearLogRange({
+      scope: 'window', liveOnly: true, filtered: name === 'hit', revision: stats.revision,
+    }));
+  });
+}
+document.addEventListener('click',e=>{
+  const row=e.target.closest('.log-row,.report-row');
+  if(!row)return;
+  row.parentElement.querySelector('.clicked-log')?.classList.remove('clicked-log');
+  row.classList.add('clicked-log');
+});
 $('clean-close').onclick = () => ux.close(cleanBar);
 $('clean-run').onclick = () =>
   action(async () => {
@@ -3516,12 +3652,9 @@ document.addEventListener('keydown', (event) => {
 
 api.onExternalFiles((result) => {
   window.resultReview?.reset();
+  if (result.cleared && finishImportClear) shellScan = { found: 0 };
+  revealAllInSingleView();
   if (result.cleared) {
-    if (finishImportClear) {
-      // 命中窗口清空后没有结果，回到全部日志才能看到扫描和加载状态。
-      shellScan = { found: 0 };
-      if (displayOptions.layout !== 'all') applyDisplay({ ...displayOptions, layout: 'all' });
-    }
     dimensions = {};
     sourceFilters.clear();
     selectedPids = [];

@@ -475,7 +475,7 @@ h1 {
   white-space: pre;
   cursor: text;
 }
-.log-row:hover {
+.log-row.clicked-log {
   background: #1b2836;
 }
 .line-no {
@@ -1621,7 +1621,7 @@ body[data-theme='light'] .page-find {
 body[data-theme='light'] .log-row {
   border-bottom-color: color-mix(in srgb, var(--ui-border) 40%, var(--log-background));
 }
-body[data-theme='light'] .log-row:hover {
+body[data-theme='light'] .log-row.clicked-log {
   background: #dce7f1;
 }
 body[data-theme='light'] .line-no {
@@ -6633,7 +6633,7 @@ dialog.import-report #report-save:not(:disabled) {
 .report-row[data-index] span:nth-child(3) {
   color: var(--ui-accent);
 }
-.report-row[data-index]:hover {
+.report-row[data-index].clicked-log {
   background: color-mix(in srgb, var(--ui-accent) 8%, transparent);
 }
 .report-row[data-index]:has(input:not(:checked)) span,
@@ -8566,7 +8566,6 @@ body[data-theme='light'] #favorite-list .favorite-tags span {
   background: var(--chrome-active);
 }
 .draft-list {
-  container-type: inline-size;
   max-height: 36vh;
   margin-top: -9px;
   overflow: auto;
@@ -8576,36 +8575,50 @@ body[data-theme='light'] #favorite-list .favorite-tags span {
   border-radius: 8px;
   padding: 10px;
 }
-.draft-list > div {
-  display: grid;
-  grid-template-columns: max(68px, 5em) 28px minmax(82px, 1fr) repeat(5, max(29px, 2.1em));
+/* Let the actual control widths decide when to wrap, even on older WebView2 builds. */
+.draft-list > div,
+.draft-fields,
+.draft-actions {
+  display: flex;
   align-items: center;
   gap: 5px;
 }
-/* 当字号较大或窗口很窄时，将选项移到下一行，保留可输入的关键词宽度。 */
-@container (width < 32em) {
-  .draft-list > div {
-    grid-template-columns: max(65px, 5em) 28px minmax(0, 1fr) repeat(4, max(29px, 2.1em));
-  }
-  .draft-list input[type='text'] {
-    grid-column: 3/-1;
-  }
-  .draft-list button:first-of-type {
-    grid-column: 3;
-    justify-self: end;
-    width: max(29px, 2.1em);
-  }
+.draft-list > div {
+  flex-wrap: wrap;
 }
 .draft-list > div + div {
   margin-top: 8px;
 }
-.draft-list > div:first-child select {
+.draft-fields {
+  flex: 1 1 max(275px, 20em);
+  min-width: 0;
+}
+.draft-operator {
+  flex: 0 0 clamp(62px, 4.7em, 78px);
+  min-width: 0;
+  text-align: center;
+  color: var(--ui-muted);
+}
+.draft-list > div:first-child .draft-operator select,
+.draft-list > div:not(:first-child) .draft-operator span {
   display: none;
 }
-.draft-list > div:first-child::before {
-  content: attr(data-first);
-  color: var(--ui-muted);
-  padding-left: 9px;
+#favorite-editor .draft-fields input[type='text'] {
+  flex: 1 1 0;
+  width: 0;
+  max-width: none;
+  min-width: 0;
+}
+.draft-fields input[type='color'] {
+  flex: none;
+}
+.draft-actions {
+  margin-left: auto;
+  flex: none;
+}
+#favorite-editor .draft-actions button {
+  width: max(29px, 2.1em);
+  min-width: 0;
 }
 #favorite-editor .draft-list :is(select, input[type='text']) {
   height: max(33px, 2.4em);
@@ -9206,4 +9219,68 @@ body[data-theme] :is(.log-row, .around-line)[data-capture='stop'] {
 body[data-theme] [data-capture] > :is(.log-text, .around-text) {
   font-weight: 600;
   color: var(--marker-color) !important;
+}
+
+#import-report .report-list {overflow-anchor:none;display:block;contain:layout paint}
+#import-report .report-row {height:68px;box-sizing:border-box;align-content:center}
+#import-report .report-row :is(span,small){overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+#import-report .report-head small {margin-left:auto;color:var(--ui-muted)}
+#import-report, #import-report::backdrop {transition:none!important;animation:none!important}
+
+#import-report .report-expand {margin-left:auto;color:var(--ui-accent)}
+
+/* A single fixed-width reading column keeps long member names from shifting the counters. */
+body .log-body .import-progress {
+  width: min(390px, 85%);
+  min-width: 0;
+  text-align: left;
+  font: 1rem/1.55 var(--ui-font);
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.import-progress :is(.load-heading, .load-summary) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.import-progress .load-heading { margin-bottom: 14px; }
+.import-progress .load-heading b { display: flex; color: var(--ui-accent); }
+.import-progress .load-heading svg { width: 26px; height: 26px; }
+.import-progress .load-stage { color: var(--ui-ink); font-size: 1.2rem; }
+.import-progress :is(.load-time, .load-percent) { margin-left: auto; }
+.import-progress :is(.load-source, .load-file, .load-detail, .load-stage) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.import-progress .load-source { color: var(--ui-ink); font-weight: 500; }
+.import-progress .load-file { font-size: .95rem; }
+.import-progress .load-summary { font-size: .94rem; }
+.import-progress .load-percent { color: var(--ui-accent); font-weight: 600; }
+.import-progress .load-bar {
+  height: 4px;
+  margin: 16px 0 9px;
+  background: color-mix(in srgb, var(--ui-accent) 16%, transparent);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.load-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+  transform-origin: left;
+  transform: scaleX(var(--ratio));
+  transition: transform 180ms ease-out;
+}
+.load-bar.indeterminate i {
+  width: 42%;
+  animation: import-sweep 1.55s ease-in-out infinite alternate;
+}
+@keyframes import-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(138%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .load-bar.indeterminate i { animation: none; width: 100%; opacity: .45; }
 }

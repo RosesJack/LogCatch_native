@@ -40,12 +40,6 @@
   // 手动与滚动收起共用沉浸阅读的布局和动画。
   const toggle = () => window.toggleImmersiveBars();
   focus.onclick = toggle;
-  document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.shiftKey && e.code === 'KeyH') {
-      e.preventDefault();
-      toggle();
-    }
-  });
   let notes = {},
     editing = null;
   const panel = document.createElement('section');

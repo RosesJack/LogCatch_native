@@ -312,7 +312,8 @@
   window.addEventListener(
     'keydown',
     (e) => {
-      if (e.code === 'KeyH' && e.ctrlKey && e.shiftKey) return;
+      // Let the shortcut toggle the current state before any automatic reveal.
+      if (window.isToolbarShortcut(e)) return;
       if (['Control', 'Shift', 'Alt'].includes(e.key)) return;
       if (['Escape', 'Tab'].includes(e.key) || e.ctrlKey || e.altKey) reveal();
     },

@@ -330,6 +330,14 @@
       });
       const list = el('div', '', 'report-list');
       const more = el('button');
+      const expand = el('button',t('全部展开','Expand all'));
+      const count = el('small');
+      header.insertBefore(count,close);
+      expand.className = "report-expand";
+      let limit=0, first=0, repaint=0;
+      const height=68;
+      expand.onclick=()=>{limit=matches.length; paint()};
+      list.onscroll=()=>{if(!repaint) repaint=requestAnimationFrame(()=>{repaint=0;paint()})};
       const rows = [Object.keys(counts), plan.skipped || [], plan.failed || []];
       const labels = [
         t('项目文件', 'Project files'),
@@ -390,7 +398,7 @@
           if (initial.has(path) === checked) changed.add(path);
           else changed.delete(path);
           selected += checked ? 1 : -1;
-          const input = list.children[i]?.querySelector('input');
+          const input = list.children[i-first]?.querySelector('input');
           if (input) input.checked = checked;
         }
         sync();
@@ -451,7 +459,7 @@
         const step = y < r.top + 20 ? -12 : y > r.bottom - 20 ? 12 : 0;
         if (
           step > 0 &&
-          shown < matches.length &&
+          limit < matches.length &&
           list.scrollTop + list.clientHeight >= list.scrollHeight - 24
         )
           page();
@@ -498,12 +506,24 @@
         endDrag();
       };
       function page() {
-        const until = Math.min(shown + 80, matches.length);
+        limit=Math.min(limit+80,matches.length);
+        paint();
+      }
+      function paint(){
+        if(!matches.length){more.hidden=expand.hidden=true; return}
+        const start=Math.max(0,Math.floor(list.scrollTop/height)-10);
+        const until=Math.min(start+36,limit);
+        if(first===start && shown===until && Number(list.dataset.limit)===limit && list.childElementCount) return;
+        list.dataset.limit=limit;
+        shown=first=start;
         const fragment = document.createDocumentFragment();
         for (; shown < until; shown++) {
           const path = matches[shown],
             full = display(path);
           const item = el('div', '', 'report-row');
+          item.title=full;
+          if(shown===first) item.style.marginTop=first*height+'px';
+          if(shown===until-1) item.style.marginBottom=(limit-until)*height+'px';
           item.append(
             el('span', full.split(' › ').pop().split(/[\\/]/).pop()),
             el(
@@ -541,12 +561,12 @@
           }
           fragment.append(item);
         }
-        list.append(fragment);
-        more.hidden = shown >= matches.length;
-        more.textContent = t('显示更多', 'Show more') + '  ' + shown + ' / ' + matches.length;
+        list.replaceChildren(fragment);
+        more.hidden = expand.hidden = limit >= matches.length;
+        more.textContent = t('显示更多', 'Show more') + '  ' + limit + ' / ' + matches.length;
       }
       function render() {
-        [...tabs.children].forEach((tab, i) =>
+        [...tabs.children].slice(0, labels.length).forEach((tab, i) =>
           tab.setAttribute('aria-pressed', String(active === i)),
         );
         const key = search.value.trim();
@@ -590,7 +610,8 @@
             : t('全选', 'Select all');
           sync();
         }
-        shown = 0;
+        shown=first=limit=0;
+        count.textContent=t('匹配 ','Matches ')+num(matches.length)+' / '+num(rows[active].length);
         list.replaceChildren();
         list.scrollTop = 0;
         if (!matches.length) list.append(el('p', t('没有符合条件的文件', 'No matching files')));
@@ -729,9 +750,11 @@
           );
         box.append(el('p', totals.join(' · ')));
       }
+      tabs.append(expand);
       box.append(tabs, bar, hint, controls, list, more);
       box.onclose = () => {
         endDrag();
+        cancelAnimationFrame(repaint);
         box.remove();
       };
       document.body.append(box);

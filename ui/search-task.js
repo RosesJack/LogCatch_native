@@ -16,6 +16,9 @@
     // 预扫描未创建引擎任务。避免空闲轮询覆盖进度，也不显示无法取消的索引按钮。
     $('search-task-cancel').hidden = !!shellScan;
     if (shellScan) {
+      started = importStartedAt ?? performance.now();
+      wasRunning=wasScanning=true;
+      timing.textContent=L('loadElapsed')+' '+((performance.now()-started)/1000).toFixed(2)+' s';
       task.hidden = false;
       $('search-task-label').textContent = scanLabel();
       const progress = $('search-task-progress');
@@ -37,9 +40,13 @@
         (wasScanning ? L('loadElapsed') : L('searchElapsed')) + ' ' + elapsed.toFixed(2) + ' s';
     }
     wasRunning = !!running;
-    if (running) wasScanning = !!stats.scanning;
+    if (running) wasScanning = scanning || importStartedAt !== null;
     task.hidden = !running;
     if (!running) return;
+    if(scanning){
+      timing.textContent=L('loadElapsed')+' '+((performance.now()-started)/1000).toFixed(2)+' s';
+      paintLoad(stats);
+    }
     const total = stats.queryTotal || 0,
       done = stats.queryProcessed || 0;
     const progress = $('search-task-progress');

@@ -1,6 +1,9 @@
 // 可配置快捷键：命令目录、录入、冲突检查、持久化和默认绑定。
 (() => {
   const commands = [
+    { id: 'clear-live-window', label: L('clearLiveWindow'), run: clearLiveWindow },
+    { id: 'reading-focus', label: L('toggleToolbarShortcut'), run: () => window.toggleImmersiveBars() },
+    { id: 'follow-current', label: L('page0046').trim(), run: () => $(shortcutPanel() + '-follow').click() },
     {
       id: 'switch-log-view',
       label: L('text0429'),
@@ -27,7 +30,6 @@
     'favorites-toggle',
     'theme-toggle',
     'fullscreen',
-    'reading-focus',
     'demo',
     'adb',
     'hdc',
@@ -65,8 +67,6 @@
     'reading-layout',
     'mode',
     'query-level',
-    'all-follow',
-    'hit-follow',
   ];
   for (const id of ids) {
     const node = $(id);
@@ -74,6 +74,8 @@
     commands.push({
       id,
       label:
+        (id === 'all-last' && L('jumpAllBottom')) ||
+        (id === 'hit-last' && L('jumpHitBottom')) ||
         node.getAttribute('aria-label') ||
         node.title ||
         node.closest('label')?.textContent.trim() ||
@@ -99,10 +101,15 @@
       $('keyword').select();
     },
   });
-  const defaults = { 'switch-log-view': 'Alt+Q' };
+  const defaults = {
+    'switch-log-view': 'Alt+Q',
+    'reading-focus': 'Ctrl+Shift+H',
+    'clear-live-window': 'Ctrl+Shift+L',
+  };
   let bindings = { ...defaults },
     recording = null;
-  window.commandKey = (id) => bindings[id] || '';
+  window.commandKey = (id) => bindings[['all-follow', 'hit-follow'].includes(id) ? 'follow-current' : id] || '';
+  window.isToolbarShortcut = (event) => !!bindings['reading-focus'] && key(event) === bindings['reading-focus'];
   const overlay = document.createElement('div');
   overlay.className = 'shortcut-overlay';
   overlay.hidden = true;
@@ -212,8 +219,9 @@
         save({ ...bindings, [id]: combo });
         return;
       }
-      const combo = key(e),
-        command = commands.find((c) => bindings[c.id] === combo);
+      const combo = key(e);
+      if (!combo) return;
+      const command = commands.find((c) => bindings[c.id] === combo);
       if (command) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -228,7 +236,15 @@
   api
     .shortcuts()
     .then((saved) => {
-      bindings = { ...defaults, ...saved };
+      // Prefer existing user bindings over new defaults, including explicit unbindings.
+      const next = { ...saved };
+      next['follow-current'] ??= next['all-follow'] || next['hit-follow'] || '';
+      delete next['all-follow'];
+      delete next['hit-follow'];
+      for (const [id, combo] of Object.entries(defaults))
+        next[id] ??= Object.values(next).includes(combo) ? '' : combo;
+      bindings = next;
+      render();
     })
     .catch((error) => notice(error.message));
 })();

@@ -1,6 +1,6 @@
 // 按需从 Windows 系统目录加载解压组件。只读取普通文件，不让包内路径参与目录创建。
 #pragma once
-#include "common.h"
+#include "rar-reader.h"
 #include <functional>
 #include <set>
 
@@ -142,6 +142,8 @@ struct Batch {
     Json& failures;
     bool english;
     string source;
+    // Progress reports sample this name at most every 100 ms, never the file contents.
+    string currentMember;
 
     // 失败只记录用于展示的原始路径，缓存编号不暴露给用户。
     void fail(const string& member, const string& reason) {
@@ -149,6 +151,8 @@ struct Batch {
     }
 
     string reason(const string& error) const {
+        if (error == "Dictionary limit")
+            return english ? "RAR dictionary exceeds memory budget" : "RAR 解压字典超出内存预算";
         if (error.find("limit") != string::npos)
             return english ? "Extraction limit reached" : "超过解压限制";
         if (error.find("filename") != string::npos)
@@ -241,7 +245,14 @@ struct Batch {
             if (option)
                 reinterpret_cast<Option>(option)(ar, "zip", "hdrcharset", charset.c_str());
         }
-        require(api.open(ar, file.c_str(), 65536) == 0, "Cannot open archive");
+        // RAR5 large dictionaries can desynchronize the Windows reader. Detect nested
+        // members by signature too, and never retry damaged RAR data as another format.
+        char magic[7]{};
+        std::ifstream(file, std::ios::binary).read(magic, sizeof magic);
+        const bool rar = !memcmp(magic, "Rar!\x1a\x07", 6) && (magic[6] == 0 || magic[6] == 1);
+        RarReader rr;
+        if (rar) rr.open(file, root);
+        else require(api.open(ar, file.c_str(), 65536) == 0, "Cannot open archive");
 
         struct Candidate {
             fs::path file, original;
@@ -255,7 +266,7 @@ struct Batch {
         constexpr int warning = -20, retry = -10;
         for (;;) {
             entry = nullptr;
-            int status = api.next(ar, &entry);
+            int status = rar ? rr.next() : api.next(ar, &entry);
             for (int attempt = 0; status == retry && attempt < 3 && !closing; ++attempt)
                 status = api.next(ar, &entry);
             if (status == 1)
@@ -263,7 +274,7 @@ struct Batch {
             // 目录头损坏后无法安全定位下一项，仅终止这一层，保留已完成成员。
             if (closing)
                 return;
-            if ((status != 0 && status != warning) || !entry || ++entries > 50000) {
+            if ((status != 0 && status != warning) || (!rar && !entry) || ++entries > 50000) {
                 fail(prefix.empty() ? "" : prefix.substr(0, prefix.rfind(" › ")),
                      reason(entries > 50000 ? "limit" : "Invalid archive"));
                 break;
@@ -272,16 +283,16 @@ struct Batch {
                 fail(prefix + "#" + std::to_string(entries), reason("Invalid filename"));
                 continue;
             }
-            if (api.type(entry) != 0100000)
+            if (!rar && api.type(entry) != 0100000)
                 continue;
-            auto raw = api.name(entry);
+            auto raw = rar ? rr.header.FileNameW : api.name(entry);
             auto display = prefix + (raw ? utf8(raw) : "#" + std::to_string(entries));
             auto dir = root / std::to_wstring(entries);
             bool created = false, consumed = false;
             try {
                 require(raw != nullptr, "Invalid archive filename");
                 auto leaf = fs::path(raw).filename().wstring();
-                if (stream && api.format(ar) == 0x90000) { // ARCHIVE_FORMAT_RAW
+                if (!rar && stream && api.format(ar) == 0x90000) { // ARCHIVE_FORMAT_RAW
                     require(api.count(ar) > 1, "Invalid compressed stream");
                     leaf = file.stem().wstring();
                     display = prefix + utf8(leaf);
@@ -292,13 +303,31 @@ struct Batch {
                         "Invalid filename");
                 created = fs::create_directory(dir);
                 require(created, "Cannot create archive cache");
+                currentMember = utf8(leaf);
                 auto target = dir / leaf;
                 HANDLE handle = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                             FILE_ATTRIBUTE_NORMAL, nullptr);
                 require(handle != INVALID_HANDLE_VALUE, "Cannot cache file");
                 std::unique_ptr<void, decltype(&CloseHandle)> writer(handle, CloseHandle);
                 require(GetFileType(handle) == FILE_TYPE_DISK, "Invalid filename");
-                for (;;) {
+                if (rar) {
+                    uint64_t left = (uint64_t(rr.header.UnpSizeHigh) << 32) | rr.header.UnpSize;
+                    require(left <= remaining, "Archive size limit");
+                    rr.sink = [&](void* data, DWORD n) {
+                        DWORD written{};
+                        if (closing || n > left || !WriteFile(handle, data, n, &written, nullptr) || written != n)
+                            return false;
+                        remaining -= n;
+                        left -= n;
+                        progress(output.size());
+                        return true;
+                    };
+                    consumed = true;
+                    int result = rr.process(rr.archive, RAR_TEST, nullptr, nullptr);
+                    rr.sink = {};
+                    require(result != ERAR_LARGE_DICT && result != ERAR_USER_LIMIT, "Dictionary limit");
+                    require(!result && !left, "RAR read error");
+                } else for (;;) {
                     auto n = api.read(ar, buffer.get(), 131072);
                     if (!n)
                         break;
@@ -331,13 +360,13 @@ struct Batch {
                     fs::remove_all(dir, ec);
                 if (closing)
                     return;
-                string detail = api.error(ar) ? api.error(ar) : "";
+                string detail = rar ? ((rr.header.Flags & RHDF_ENCRYPTED) ? "encrypted" : "") : api.error(ar) ? api.error(ar) : "";
                 auto why = reason(error.what());
                 if (detail.find("assphrase") != string::npos || detail.find("ncrypt") != string::npos)
                     why = english ? "Password protected" : "文件已加密，需要密码";
                 fail(display, why);
                 // 内层压缩包失败时外层已读完该成员，不能再跳一次。
-                if (!consumed && api.skip(ar) < warning) {
+                if (!consumed && (rar ? rr.process(rr.archive, RAR_SKIP, nullptr, nullptr) != 0 : api.skip(ar) < warning)) {
                     fail(prefix.empty() ? "" : prefix.substr(0, prefix.rfind(" › ")),
                          english ? "Cannot continue reading remaining entries" : "无法继续读取剩余条目");
                     break;
